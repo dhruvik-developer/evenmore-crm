@@ -57,6 +57,9 @@ const useAppStoreBase = create((set) => ({
   // rather than on a role label.
   permissions: [],
   setPermissions: (permissions) => set({ permissions: permissions || [] }),
+  // Active tenant subscription plan features ({ [featureKey]: boolean }).
+  planFeatures: null,
+  setPlanFeatures: (planFeatures) => set({ planFeatures: planFeatures || null }),
   hasPermission: (code) => {
     if (!code) return true;
     const user = useAppStore.getState().currentUser;

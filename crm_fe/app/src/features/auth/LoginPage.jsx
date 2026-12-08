@@ -72,6 +72,7 @@ export default function LoginPage() {
   const currentUser = useAppStore((s) => s.currentUser);
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
   const setPermissions = useAppStore((s) => s.setPermissions);
+  const setPlanFeatures = useAppStore((s) => s.setPlanFeatures);
   const showToast = useAppStore((s) => s.showToast);
 
   const [email, setEmail] = useState('');
@@ -221,7 +222,7 @@ export default function LoginPage() {
     try {
       // The server owns the session. There is no local persona to fall back on:
       // if this throws, the user is not signed in and the form says why.
-      const { user, permissions } = await loginRequest({
+      const { user, permissions, tenant } = await loginRequest({
         email: emailValue,
         password: passwordValue,
         remember: rememberMe,
@@ -229,6 +230,7 @@ export default function LoginPage() {
 
       setCurrentUser(user);
       setPermissions(permissions);
+      setPlanFeatures(tenant?.features || null);
 
       showToast?.(`Signed in successfully as ${user?.name || emailValue}`);
       const isCustomer = Boolean(

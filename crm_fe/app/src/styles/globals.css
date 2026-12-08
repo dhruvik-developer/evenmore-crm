@@ -3420,6 +3420,197 @@ html.dark select option,
   align-items: center;
   gap: 10px;
   margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+/* ── Filter count badge ── */
+.filter-count-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--primary);
+  color: #fff;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 8px;
+}
+
+/* ── Filter chips ── */
+.filter-chips-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0;
+  padding: 8px 10px;
+  background: var(--soft);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  flex-wrap: wrap;
+}
+
+.chips-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.filter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.chip-remove {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  background: var(--muted-light);
+  border-radius: 50%;
+  color: var(--text-secondary);
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  line-height: 1;
+  padding: 0;
+}
+
+.chip-remove:hover {
+  background: var(--muted);
+  color: var(--text);
+}
+
+.btn-clear-chips {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.btn-clear-chips:hover {
+  background: var(--soft);
+  color: var(--text);
+}
+
+/* ── Checkbox section enhancements ── */
+.section-active-badge {
+  margin-left: auto;
+  padding: 1px 6px;
+  background: var(--primary-light);
+  color: var(--primary);
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.section-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.section-search {
+  flex: 1;
+  min-width: 140px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 8px;
+  font-size: 12px;
+  background: var(--card);
+}
+
+.section-search:focus {
+  outline: 0;
+  border-color: var(--primary);
+}
+
+.section-quick-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.btn-quick {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-quick:hover {
+  background: var(--soft);
+  border-color: var(--primary);
+}
+
+.no-matches {
+  padding: 12px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.filter-check-row.selected {
+  background: var(--primary-light);
+  border-radius: 6px;
+}
+
+.filter-check-row.selected input {
+  accent-color: var(--primary);
+}
+
+.filter-check-row.selected span {
+  font-weight: 600;
+  color: var(--primary);
+}
+
+/* ── Active filter badge on toolbar ── */
+.filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  background: var(--primary);
+  color: #fff;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 700;
+  margin-left: 4px;
 }
 
 /* ── Dashboard ───────────────────────────────────────────── */

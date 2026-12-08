@@ -617,6 +617,12 @@ export default function LeadsPage() {
         onChange={setActiveTab}
         isFilterOpen={isFilterOpen}
         onToggleFilter={() => (isFilterOpen ? closeFilterPanel() : openFilterPanel())}
+        activeFilterCount={
+          appliedFilters.statuses.length +
+          appliedFilters.sources.length +
+          appliedFilters.origins.length +
+          appliedFilters.systemDefined.length
+        }
         isSortOpen={isSortOpen}
         sortDraft={draftSort}
         sortApplied={appliedSort}

@@ -22,6 +22,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
     const navigate = useNavigate();
     const currentUser = useAppStore((s) => s.currentUser);
     const grantedPermissions = useAppStore((s) => s.permissions);
+    const planFeatures = useAppStore((s) => s.planFeatures);
     // The palette is mounted on every screen but searches only once it is open,
     // and reading a collection is what loads it — so the collections it
     // searches locally are pulled on the first Ctrl+K, not on every page.
@@ -100,7 +101,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         { label: 'Administration Roles', path: '/administration/roles', icon: Users, category: 'Navigation' },
         { label: 'System Settings', path: '/administration/settings', icon: Layers, category: 'Navigation' },
     ].filter((n) => {
-        return canOpenPath(n.path, grantedPermissions, currentUser);
+        return canOpenPath(n.path, grantedPermissions, currentUser, planFeatures);
     }).filter((n) => !cleanQuery || String(n.label ?? '').toLowerCase().includes(cleanQuery));
     const matchedItems = items
         .filter((i) => String(i.name ?? '').toLowerCase().includes(cleanQuery) ||
@@ -118,7 +119,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         ...(cleanQuery ? matchedItems : []),
         ...(cleanQuery ? serverResults : []),
         ...navigationItems,
-    ].filter((r) => !r.path || canOpenPath(r.path, grantedPermissions || []));
+    ].filter((r) => !r.path || canOpenPath(r.path, grantedPermissions || [], currentUser, planFeatures));
     const handleSelect = (result) => {
         navigate(result.path);
         onClose();

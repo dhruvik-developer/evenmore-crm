@@ -86,7 +86,9 @@ export default function SuperAdminPlansPage() {
     const mergedPrices = {};
     const mergedFeatures = {};
     catalogue.forEach((f) => {
-      mergedFeatures[f.key] = Boolean(plan.features?.[f.key]);
+      const hasExplicit =
+        plan.features && Object.prototype.hasOwnProperty.call(plan.features, f.key);
+      mergedFeatures[f.key] = hasExplicit ? Boolean(plan.features[f.key]) : Boolean(f.core);
       mergedPrices[f.key] =
         plan.featurePrices?.[f.key] !== undefined
           ? Number(plan.featurePrices[f.key])
@@ -116,6 +118,16 @@ export default function SuperAdminPlansPage() {
       ...prev,
       features: { ...prev.features, [key]: !prev.features[key] },
     }));
+  };
+
+  const setAllFeatures = (enabled) => {
+    setForm((prev) => {
+      const next = {};
+      catalogue.forEach((f) => {
+        next[f.key] = enabled;
+      });
+      return { ...prev, features: next };
+    });
   };
 
   const updateFeaturePrice = (key, val) => {
@@ -488,14 +500,30 @@ export default function SuperAdminPlansPage() {
                       Toggle which CRM modules are included and set individual feature values.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={calculatePriceFromFeatures}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text bg-soft hover:bg-primary/15 border border-primary/20 px-3 py-2 rounded-xl cursor-pointer"
-                  >
-                    <Calculator size={14} />
-                    Auto-Calculate Price from Features
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAllFeatures(true)}
+                      className="text-xs font-semibold text-primary-text bg-soft hover:bg-primary/15 border border-border px-2.5 py-2 rounded-xl cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAllFeatures(false)}
+                      className="text-xs font-semibold text-muted bg-soft hover:bg-card-alt border border-border px-2.5 py-2 rounded-xl cursor-pointer"
+                    >
+                      Deselect All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={calculatePriceFromFeatures}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text bg-soft hover:bg-primary/15 border border-primary/20 px-3 py-2 rounded-xl cursor-pointer"
+                    >
+                      <Calculator size={14} />
+                      Auto-Calculate Price from Features
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-4">

@@ -380,6 +380,7 @@ export default function Sidebar() {
 
   // Hide what the server would refuse (UX only -- the API is the real gate).
   const permissions = useAppStore((s) => s.permissions);
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -387,7 +388,7 @@ export default function Sidebar() {
   );
 
   const permittedNav = useMemo(() => {
-    let list = filterNavByPermission(NAV, permissions || [], currentUser);
+    let list = filterNavByPermission(NAV, permissions || [], currentUser, planFeatures);
     const userCanUseDashboard = canUseDashboard(currentUser, permissions || []);
     if (!userCanUseDashboard) {
       list = list.filter((item) => item.to !== '/dashboard');
@@ -401,7 +402,7 @@ export default function Sidebar() {
       list = list.filter((item) => item.to !== '/customer/projects' && item.to !== '/customer/estimates');
     }
     return list;
-  }, [permissions, isCustomer, currentUser]);
+  }, [permissions, isCustomer, currentUser, planFeatures]);
   const filteredNav = useMemo(
     () => filterNavTree(permittedNav, searchQuery),
     [permittedNav, searchQuery],
@@ -629,7 +630,7 @@ export default function Sidebar() {
             <div className="space-y-0.5 text-xs">
               {!isCustomer && (
                 <>
-                  {canOpenPath('/administration/users', permissions) && (
+                  {canOpenPath('/administration/users', permissions, currentUser, planFeatures) && (
                     <Link
                       to="/administration/users"
                       onClick={() => setIsProfileOpen(false)}

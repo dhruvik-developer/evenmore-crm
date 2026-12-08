@@ -82,9 +82,15 @@ class MeUserSerializer(BaseModelSerializer):
 
 
 class TenantSerializer(BaseModelSerializer):
+    features = serializers.SerializerMethodField()
+
     class Meta:
         model = Client
-        fields = ["id", "name", "plan"]
+        fields = ["id", "name", "plan", "features"]
+
+    def get_features(self, client):
+        from .plans import resolve_client_features
+        return resolve_client_features(client)
 
 
 class LoginSerializer(BaseSerializer):

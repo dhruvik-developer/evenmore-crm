@@ -214,6 +214,47 @@ const SELF_SERVICE_ROUTES = new Set([
   '/customer/estimates',
 ]);
 
+// SaaS subscription plan feature gating (longest matching prefix wins).
+const ROUTE_FEATURES = [
+  ['/crm/dashboard', 'leads_deals'],
+  ['/crm/reports', 'reports_export'],
+  ['/crm/leads/forms', 'public_forms'],
+  ['/crm/leads/form-builder', 'public_forms'],
+  ['/crm/leads/create-form', 'public_forms'],
+  ['/crm/leads/tasks-master', 'stage_tasks'],
+  ['/crm/leads/stage-tasks', 'stage_tasks'],
+  ['/crm/leads', 'leads_deals'],
+  ['/crm/tasks/calling-pools', 'calling_pools'],
+  ['/crm/tasks/calling-report', 'calling_pools'],
+  ['/crm/tasks/allocation', 'team_allocations'],
+  ['/crm/tasks', 'tasks_reminders'],
+  ['/crm/user-allocation', 'team_allocations'],
+  ['/crm/deals', 'leads_deals'],
+  ['/crm/contracts', 'contracts'],
+  ['/crm/system-setup', 'crm_setup'],
+  ['/parties', 'parties_products'],
+  ['/products', 'parties_products'],
+  ['/administration', 'administration'],
+  ['/settings/webhooks', 'webhooks'],
+];
+
+export function routeFeature(path) {
+  if (!path) return null;
+  let best = null;
+  for (const [prefix, featureKey] of ROUTE_FEATURES) {
+    const matches = path === prefix || path.startsWith(`${prefix}/`);
+    if (matches && (!best || prefix.length > best[0].length)) best = [prefix, featureKey];
+  }
+  return best ? best[1] : null;
+}
+
+export function isFeatureEnabled(path, planFeatures = null) {
+  if (!planFeatures || typeof planFeatures !== 'object') return true;
+  const featureKey = routeFeature(path);
+  if (!featureKey) return true;
+  return planFeatures[featureKey] !== false;
+}
+
 export function routePermission(path) {
   if (!path) return null;
   if (isAssignedRecordPath(path)) return null;
@@ -320,10 +361,11 @@ export function canUseDashboard(currentUser, granted = []) {
  * the page's own permission, plus its module's `menu_*` unless it is a
  * self-service page.
  */
-export function canOpenPath(path, granted = [], currentUser = null) {
+export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null) {
+  const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  if (!isFeatureEnabled(clean, planFeatures)) return false;
   if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
   const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
-  const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
   if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
     return false;
   }
@@ -336,15 +378,17 @@ export function canOpenPath(path, granted = [], currentUser = null) {
   return !menu || canUse(menu, list);
 }
 
-/** NAV filtered to what `granted` (the /auth/me permission ids) allows. */
-export function filterNavByPermission(items, granted, currentUser) {
-  if (currentUser?.isSuperuser || currentUser?.isAdmin) return items;
+/** NAV filtered to what `granted` (the /auth/me permission ids) and `planFeatures` allow. */
+export function filterNavByPermission(items, granted, currentUser, planFeatures = null) {
+  const isPrivileged = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin);
   function visit(item, inMenu) {
     if (item.children) {
       const children = item.children.map((child) => visit(child, true)).filter(Boolean);
       if (!children.length) return null;
       return { ...item, children };
     }
+    if (!isFeatureEnabled(item.to, planFeatures)) return null;
+    if (isPrivileged) return item;
     if (item.to === '/dashboard' && currentUser && !canUseDashboard(currentUser, granted)) {
       return null;
     }

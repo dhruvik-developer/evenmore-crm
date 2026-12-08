@@ -19,6 +19,7 @@ export default function RouteAccessGuard({ children }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const currentUser = useAppStore((s) => s.currentUser);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
@@ -27,7 +28,7 @@ export default function RouteAccessGuard({ children }) {
   );
   const customerOk = !isCustomer || CUSTOMER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-  if (customerOk && canOpenPath(pathname, permissions, currentUser)) return children;
+  if (customerOk && canOpenPath(pathname, permissions, currentUser, planFeatures)) return children;
 
   const roleName = currentUser?.role?.name || currentUser?.role || '';
   const homeLink = '/crm/dashboard';
@@ -44,7 +45,7 @@ export default function RouteAccessGuard({ children }) {
           {roleName ? `Your role (${roleName}) does not include this section.` : 'Your role does not include this section.'}{' '}
           Ask an administrator if you need it.
         </p>
-        {pathname !== homeLink && canOpenPath(homeLink, permissions, currentUser) ? (
+        {pathname !== homeLink && canOpenPath(homeLink, permissions, currentUser, planFeatures) ? (
           <Link
             to={homeLink}
             className="inline-flex items-center justify-center mt-5 h-9 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold"

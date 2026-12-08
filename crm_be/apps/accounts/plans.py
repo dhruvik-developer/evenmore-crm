@@ -29,6 +29,22 @@ SAAS_FEATURE_CATALOGUE = [
         "core": True,
     },
     {
+        "key": "crm_setup",
+        "label": "CRM System Setup",
+        "category": "Core CRM",
+        "description": "Configure CRM pipelines, stages, lead sources, and workflow setup.",
+        "defaultPrice": 199,
+        "core": True,
+    },
+    {
+        "key": "administration",
+        "label": "Administration (Users, Roles & Settings)",
+        "category": "Administration",
+        "description": "Manage tenant users, roles, company profile settings, and support tickets.",
+        "defaultPrice": 299,
+        "core": True,
+    },
+    {
         "key": "contracts",
         "label": "Contracts Management",
         "category": "Sales & Delivery",
@@ -156,6 +172,8 @@ def ensure_default_plans():
         "leads_deals": True,
         "tasks_reminders": True,
         "parties_products": True,
+        "crm_setup": True,
+        "administration": True,
         "contracts": False,
         "projects": False,
         "stage_tasks": False,
@@ -229,3 +247,49 @@ def ensure_default_plans():
         is_active=True,
         sort_order=3,
     )
+
+
+def resolve_client_features(client):
+    """Return a ``{feature_key: bool}`` map for ``client`` from its subscription plan.
+
+    Falls back to ``Plan`` matching ``client.plan`` by code/name if no
+    ``Subscription`` row exists, and defaults core features to ``True`` when
+    an older plan record predates newly added catalogue keys.
+    """
+    from django.db.models import Q
+    from apps.core.tenancy import bypass_rls_context
+    from .models import Subscription
+
+    if client is None:
+        return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
+
+    plan_features = None
+    with bypass_rls_context():
+        sub = (
+            Subscription.objects.filter(client_id=client.id)
+            .select_related("plan")
+            .first()
+        )
+        if sub and sub.plan and isinstance(sub.plan.features, dict):
+            plan_features = sub.plan.features
+        elif getattr(client, "plan", None):
+            plan_obj = Plan.objects.filter(
+                Q(code__iexact=str(client.plan).strip())
+                | Q(name__iexact=str(client.plan).strip())
+            ).first()
+            if plan_obj and isinstance(plan_obj.features, dict):
+                plan_features = plan_obj.features
+
+    if not plan_features:
+        return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
+
+    resolved = {}
+    for item in SAAS_FEATURE_CATALOGUE:
+        key = item["key"]
+        if key in plan_features:
+            resolved[key] = bool(plan_features[key])
+        else:
+            # Older plans saved before a new core module was added to the catalogue
+            # keep core modules enabled until explicitly toggled off.
+            resolved[key] = bool(item.get("core", False))
+    return resolved

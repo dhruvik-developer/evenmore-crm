@@ -25,6 +25,7 @@ import AppSplash from '../components/common/AppSplash';
 export default function SessionGate({ children }) {
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
   const setPermissions = useAppStore((s) => s.setPermissions);
+  const setPlanFeatures = useAppStore((s) => s.setPlanFeatures);
   const [resolving, setResolving] = useState(() => Boolean(getStoredToken()));
   // The first `/auth/me/` failed without a verdict (network error, timeout or
   // 5xx) while the token is still stored: say so instead of opening the shell
@@ -43,6 +44,7 @@ export default function SessionGate({ children }) {
       if (!getStoredToken()) {
         setCurrentUser(null);
         setPermissions([]);
+        setPlanFeatures(null);
         setResolving(false);
         isInitialRef.current = false;
         return;
@@ -69,6 +71,7 @@ export default function SessionGate({ children }) {
         lastUserIdRef.current = nextId;
         setCurrentUser(session?.user || null);
         setPermissions(session?.permissions || []);
+        setPlanFeatures(session?.tenant?.features || null);
         setUnreachable(false);
       } else if (isInitialRef.current && getStoredToken()) {
         setUnreachable(true);
@@ -88,6 +91,7 @@ export default function SessionGate({ children }) {
       if (!getStoredToken()) {
         setCurrentUser(null);
         setPermissions([]);
+        setPlanFeatures(null);
       }
     };
     window.addEventListener('evenmore:unauthorized', onSignedOut);
@@ -118,7 +122,7 @@ export default function SessionGate({ children }) {
       window.removeEventListener('storage', resolve);
       window.removeEventListener('focus', resolve);
     };
-  }, [setCurrentUser, setPermissions, attempt]);
+  }, [setCurrentUser, setPermissions, setPlanFeatures, attempt]);
 
   if (resolving) {
     return <AppSplash message="Restoring your session…" />;

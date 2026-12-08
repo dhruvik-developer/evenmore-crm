@@ -235,6 +235,12 @@ CRM_APPROVAL_PERMISSIONS = [
 #: Default CRM organizational roles.
 DEFAULT_ROLES = [
     (
+        "AD",
+        "Administrator",
+        "Full tenant administrator with access to all enabled modules, users, roles, and workspace settings.",
+        ["*"],
+    ),
+    (
         "SMH",
         "Sales & Marketing Head",
         "SWEVEN B2B Revenue Engine Handbook: Funnel Discipline, Lead Qualification, Strict Quote Follow-Up, Rate Card Compliance, and Agency ROI.",
