@@ -343,7 +343,7 @@ export function UsersPage() {
   const isAdmin = isTenantAdmin(currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
   const canManageRoles = isAdmin && grantedPermissions.includes('manage_roles');
-  const canCreateStaff = isAdmin || grantedPermissions.includes('create_staff');
+  const canCreateStaff = Boolean(currentUser?.isSuperuser);
   const permissionLabelMap = useMemo(() => permissionLabels(permissionModules), [permissionModules]);
 
   useEffect(() => {
@@ -857,7 +857,11 @@ export function UsersPage() {
       <InfoBanner
         storageKey="adminUsersInfoBannerV1"
         title="Why use User Management?"
-        text="Create user accounts, assign roles and manage active or inactive status. Keep team details up to date so each person has the right access for their responsibilities."
+        text={
+          canCreateStaff
+            ? 'Create user accounts, assign roles and manage active or inactive status. Keep team details up to date so each person has the right access for their responsibilities.'
+            : 'View team members, assign roles and manage active or inactive status. New employees are added by Super Admin via the Admin Portal.'
+        }
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">

@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { KeyRound, Shield, Search, RefreshCw } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Building2, ChevronDown, ChevronRight, KeyRound, LayoutList, RefreshCw, Search, Shield } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
 
@@ -221,13 +221,19 @@ export function SuperAdminUsersPage() {
 
 export function SuperAdminLeadsPage() {
   const [leads, setLeads] = useState([]);
+  const [tenants, setTenants] = useState([]);
   const [search, setSearch] = useState('');
+  const [selectedTenant, setSelectedTenant] = useState('');
+  const [viewMode, setViewMode] = useState('grouped'); // 'grouped' | 'flat'
+  const [collapsedTenants, setCollapsedTenants] = useState({});
   const [loading, setLoading] = useState(true);
 
-  const load = async () => {
+  const load = async (tenantId = selectedTenant) => {
     setLoading(true);
     try {
-      const res = await superadminService.listLeads({ search });
+      const params = { search };
+      if (tenantId) params.clientId = tenantId;
+      const res = await superadminService.listLeads(params);
       setLeads(res.results || res.data || res || []);
     } finally {
       setLoading(false);
@@ -236,8 +242,64 @@ export function SuperAdminLeadsPage() {
 
   useEffect(() => {
     load();
+    superadminService
+      .listTenants({ page_size: 200 })
+      .then((res) => {
+        const list = res?.results || res?.data || res || [];
+        setTenants(Array.isArray(list) ? list : []);
+      })
+      .catch(() => setTenants([]));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const tenantGroups = useMemo(() => {
+    const map = new Map();
+    for (const lead of leads) {
+      const key = lead.clientId || lead.clientName || 'unknown';
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          clientName: lead.clientName || 'Unknown Tenant',
+          leads: [],
+          totalAmount: 0,
+        });
+      }
+      const group = map.get(key);
+      group.leads.push(lead);
+      group.totalAmount += Number(lead.amount || 0);
+    }
+    return Array.from(map.values()).sort((a, b) => a.clientName.localeCompare(b.clientName));
+  }, [leads]);
+
+  const toggleTenantCollapse = (key) => {
+    setCollapsedTenants((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
+  const renderLeadRow = (l, showTenantColumn) => (
+    <tr key={l.id} className="hover:bg-table-row-hover">
+      <td className="py-3 px-5">
+        <div className="font-bold text-text">
+          {l.name}{' '}
+          <span className="text-xs font-normal text-muted">({l.leadNumber})</span>
+        </div>
+        <div className="text-xs text-muted">
+          {l.company || '—'} • {l.email || l.phone || '—'}
+        </div>
+      </td>
+      {showTenantColumn && (
+        <td className="py-3 px-4 font-medium text-text-secondary">{l.clientName}</td>
+      )}
+      <td className="py-3 px-4">
+        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
+          {l.stageName || '—'}
+        </span>
+      </td>
+      <td className="py-3 px-4 font-semibold text-text">
+        ₹{Number(l.amount || 0).toLocaleString('en-IN')}
+      </td>
+      <td className="py-3 px-4 text-xs text-muted">{l.ownerName || '—'}</td>
+    </tr>
+  );
 
   return (
     <div className="space-y-5">
@@ -255,9 +317,9 @@ export function SuperAdminLeadsPage() {
           e.preventDefault();
           load();
         }}
-        className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3 shadow-card"
+        className="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center gap-3 shadow-card"
       >
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-[220px]">
           <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             value={search}
@@ -266,6 +328,52 @@ export function SuperAdminLeadsPage() {
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
           />
         </div>
+
+        <select
+          value={selectedTenant}
+          onChange={(e) => {
+            const nextTenant = e.target.value;
+            setSelectedTenant(nextTenant);
+            load(nextTenant);
+          }}
+          aria-label="Filter by tenant"
+          className="px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary min-w-[180px]"
+        >
+          <option value="">All Tenants</option>
+          {tenants.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+
+        <div className="inline-flex rounded-xl border border-border bg-soft p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewMode('grouped')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors ${
+              viewMode === 'grouped'
+                ? 'bg-card text-text shadow-xs'
+                : 'text-muted hover:text-text'
+            }`}
+          >
+            <Building2 size={13} />
+            By Tenant
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('flat')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] text-xs font-semibold cursor-pointer transition-colors ${
+              viewMode === 'flat'
+                ? 'bg-card text-text shadow-xs'
+                : 'text-muted hover:text-text'
+            }`}
+          >
+            <LayoutList size={13} />
+            Flat List
+          </button>
+        </div>
+
         <button
           type="submit"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
@@ -275,60 +383,88 @@ export function SuperAdminLeadsPage() {
         </button>
       </form>
 
-      <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
-                <th className="py-3.5 px-5">Lead</th>
-                <th className="py-3.5 px-4">Tenant</th>
-                <th className="py-3.5 px-4">Stage</th>
-                <th className="py-3.5 px-4">Value</th>
-                <th className="py-3.5 px-4">Owner</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border-subtle text-sm">
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="py-10 text-center text-muted">
-                    Loading leads...
-                  </td>
-                </tr>
-              ) : leads.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-10 text-center text-muted">
-                    No leads found.
-                  </td>
-                </tr>
-              ) : (
-                leads.map((l) => (
-                  <tr key={l.id} className="hover:bg-table-row-hover">
-                    <td className="py-3 px-5">
-                      <div className="font-bold text-text">
-                        {l.name}{' '}
-                        <span className="text-xs font-normal text-muted">({l.leadNumber})</span>
-                      </div>
-                      <div className="text-xs text-muted">
-                        {l.company || '—'} • {l.email || l.phone || '—'}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 font-medium text-text-secondary">{l.clientName}</td>
-                    <td className="py-3 px-4">
-                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
-                        {l.stageName || '—'}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-text">
-                      ₹{Number(l.amount || 0).toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3 px-4 text-xs text-muted">{l.ownerName || '—'}</td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+      {loading ? (
+        <div className="bg-card rounded-2xl border border-border shadow-card py-10 text-center text-sm text-muted">
+          Loading leads...
         </div>
-      </div>
+      ) : leads.length === 0 ? (
+        <div className="bg-card rounded-2xl border border-border shadow-card py-10 text-center text-sm text-muted">
+          No leads found.
+        </div>
+      ) : viewMode === 'grouped' ? (
+        <div className="space-y-4">
+          {tenantGroups.map((group) => {
+            const isCollapsed = !!collapsedTenants[group.key];
+            return (
+              <div
+                key={group.key}
+                className="bg-card rounded-2xl border border-border shadow-card overflow-hidden"
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleTenantCollapse(group.key)}
+                  className="w-full px-5 py-3.5 bg-table-head border-b border-border flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-table-row-hover transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {isCollapsed ? (
+                      <ChevronRight size={16} className="text-muted shrink-0" />
+                    ) : (
+                      <ChevronDown size={16} className="text-muted shrink-0" />
+                    )}
+                    <Building2 size={16} className="text-primary shrink-0" />
+                    <span className="font-bold text-sm text-text truncate">
+                      {group.clientName}
+                    </span>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-soft text-primary-text shrink-0">
+                      {group.leads.length} {group.leads.length === 1 ? 'lead' : 'leads'}
+                    </span>
+                  </div>
+                  <div className="text-xs font-semibold text-text-secondary shrink-0">
+                    Total Value: ₹{group.totalAmount.toLocaleString('en-IN')}
+                  </div>
+                </button>
+
+                {!isCollapsed && (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse">
+                      <thead>
+                        <tr className="border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
+                          <th className="py-3 px-5">Lead</th>
+                          <th className="py-3 px-4">Stage</th>
+                          <th className="py-3 px-4">Value</th>
+                          <th className="py-3 px-4">Owner</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-border-subtle text-sm">
+                        {group.leads.map((l) => renderLeadRow(l, false))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
+                  <th className="py-3.5 px-5">Lead</th>
+                  <th className="py-3.5 px-4">Tenant</th>
+                  <th className="py-3.5 px-4">Stage</th>
+                  <th className="py-3.5 px-4">Value</th>
+                  <th className="py-3.5 px-4">Owner</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border-subtle text-sm">
+                {leads.map((l) => renderLeadRow(l, true))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

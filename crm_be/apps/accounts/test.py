@@ -311,14 +311,24 @@ class RbacApiTests(AccountsBase):
         self.assertEqual(resp.json()["code"], "RSL")
         self.assertEqual(resp.json()["permissions"], ["view_lead"])
 
-    def test_admin_creates_user_without_password_is_invited(self):
-        # Regression: this used to 500 because UserSerializer.validate()
-        # imported apps.hrms unconditionally. The import is now guarded
-        # for the CRM-only build (no HRMS app).
+    def test_tenant_admin_cannot_create_user_and_superadmin_can_via_portal(self):
         em_role = Role.objects.get(client=self.tenant, code="EM")
+        denied = as_user(self.admin).post(
+            f"{API}/admin/users/",
+            {"name": "Ravi", "email": "ravi@acc.test", "roleId": str(em_role.id)},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 403, denied.content)
+
+        superadmin = User.objects.create_superuser(
+            email="superadmin-usercreate@acc.test",
+            password="Password123!",
+            name="Platform Admin",
+            client=self.tenant,
+        )
         with self.captureOnCommitCallbacks(execute=True):
-            resp = as_user(self.admin).post(
-                f"{API}/admin/users/",
+            resp = as_user(superadmin).post(
+                f"{API}/superadmin/clients/{self.tenant.id}/users/",
                 {"name": "Ravi", "email": "ravi@acc.test", "roleId": str(em_role.id)},
                 format="json",
             )

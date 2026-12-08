@@ -46,6 +46,20 @@ def _room_queryset(client_id):
     )
 
 
+def _is_chat_admin(user):
+    """Only tenant admins (AD/FC/Administrator) or superusers may create/manage groups."""
+    if user is None or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    role = getattr(user, "role", None) if getattr(user, "role_id", None) else None
+    if role is None:
+        return False
+    code = (getattr(role, "code", "") or "").upper()
+    name = (getattr(role, "name", "") or "").strip().lower()
+    return code in ("AD", "FC") or name in ("admin", "administrator")
+
+
 def _require_participant(room, user):
     participant = ChatParticipant.live_objects.filter(
         room=room, user=user
@@ -208,6 +222,9 @@ class ChatRoomListCreateView(APIView):
             )
 
         # Group chat (optionally scoped/populated by department)
+        if not _is_chat_admin(request.user):
+            raise PermissionDenied("Only admins can create groups.")
+
         name = (request.data.get("name") or "").strip()
         department = (request.data.get("department") or "").strip() or None
         description = (request.data.get("description") or "").strip() or None
@@ -298,8 +315,8 @@ class ChatRoomDetailView(APIView):
         room, participant = self._get_room(request, pk)
         if room.type != ChatRoom.TYPE_GROUP:
             raise ValidationError("Only group chats can be edited.")
-        if participant.role != ChatParticipant.ROLE_ADMIN and not request.user.is_superuser:
-            raise PermissionDenied("Only group admins can update group details.")
+        if not _is_chat_admin(request.user):
+            raise PermissionDenied("Only admins can update group details.")
 
         changed = []
         if "name" in request.data:
@@ -342,8 +359,8 @@ class ChatRoomMembersView(APIView):
         participant = _require_participant(room, request.user)
         if room.type != ChatRoom.TYPE_GROUP:
             raise ValidationError("Cannot add members to a direct chat.")
-        if participant.role != ChatParticipant.ROLE_ADMIN and not request.user.is_superuser:
-            raise PermissionDenied("Only group admins can add members.")
+        if not _is_chat_admin(request.user):
+            raise PermissionDenied("Only admins can add members to groups.")
 
         employees_qs = _active_employees_qs(request.client_id)
         member_ids = {str(uid) for uid in (request.data.get("memberIds") or []) if uid}
@@ -419,8 +436,8 @@ class ChatRoomMemberRemoveView(APIView):
             raise ValidationError("Cannot remove members from a direct chat.")
 
         is_self = str(user_id) == str(request.user.id)
-        if not is_self and actor_part.role != ChatParticipant.ROLE_ADMIN and not request.user.is_superuser:
-            raise PermissionDenied("Only group admins can remove other members.")
+        if not is_self and not _is_chat_admin(request.user):
+            raise PermissionDenied("Only admins can remove other members.")
 
         target_part = ChatParticipant.live_objects.filter(room=room, user_id=user_id).select_related("user").first()
         if target_part is None:

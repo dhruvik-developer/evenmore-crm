@@ -23,6 +23,7 @@ CATALOGUE = [
             ("edit_lead", "Edit lead"),
             ("delete_lead", "Delete lead"),
             ("move_lead", "Move lead between stages"),
+            ("manage_lead_forms", "Manage lead forms & form builder"),
         ],
     ),
     (
@@ -45,6 +46,7 @@ CATALOGUE = [
             ("delete_task", "Delete task"),
             ("assign_task", "Assign task"),
             ("manage_task_allocation", "Manage task allocation"),
+            ("view_crm_calendar", "View CRM calendar"),
         ],
     ),
     (
@@ -69,6 +71,8 @@ CATALOGUE = [
         "Deals & Contracts",
         [
             ("manage_deals", "Create, edit and delete deals and contracts"),
+            ("view_contracts", "View contracts"),
+            ("manage_contracts", "Create, edit and delete contracts"),
         ],
     ),
     (
@@ -78,6 +82,30 @@ CATALOGUE = [
             ("approve_lead", "Approve or reject leads"),
             ("approve_deal", "Approve or reject deals"),
             ("approve_crm_task", "Approve or reject CRM tasks"),
+        ],
+    ),
+    (
+        "CRM",
+        "Team & Field Tracking",
+        [
+            ("manage_user_allocations", "Manage user & industry allocations"),
+            ("view_user_locations", "View field-user live locations"),
+        ],
+    ),
+    (
+        "CRM",
+        "Communication & Engagement",
+        [
+            ("use_live_chat", "Use CRM live chat"),
+            ("manage_greetings", "Manage greeting templates & logs"),
+        ],
+    ),
+    (
+        "CRM",
+        "Reports & Integrations",
+        [
+            ("view_crm_reports", "View CRM reports"),
+            ("manage_integrations", "Manage CRM lead & channel integrations"),
         ],
     ),
     (
@@ -127,6 +155,8 @@ CATALOGUE = [
             ("system_backup", "System backup"),
             ("manage_company_profile", "Manage company profile"),
             ("manage_support_tickets", "Manage support tickets"),
+            ("manage_webhooks", "Manage outgoing webhooks"),
+            ("manage_custom_fields", "Manage custom fields"),
         ],
     ),
 ]
@@ -247,13 +277,18 @@ DEFAULT_ROLES = [
         [
             "menu_crm",
             "show_crm_dashboard",
-            "view_lead", "create_lead", "edit_lead", "delete_lead", "move_lead",
+            "view_crm_reports",
+            "view_lead", "create_lead", "edit_lead", "delete_lead", "move_lead", "manage_lead_forms",
             "manage_pipeline", "create_pipeline", "edit_pipeline", "delete_pipeline",
             "view_task", "create_task", "edit_task", "delete_task", "assign_task", "manage_task_allocation",
+            "view_crm_calendar",
             "view_all_crm_tasks",
             "manage_calling_pool", "reassign_crm_task", "view_calling_report",
-            "manage_deals",
+            "manage_deals", "view_contracts", "manage_contracts",
             "approve_lead", "approve_deal", "approve_crm_task",
+            "manage_user_allocations", "view_user_locations",
+            "use_live_chat", "manage_greetings",
+            "manage_integrations",
             "view_masters", "view_parties", "manage_parties",
             "export_excel",
         ],
@@ -268,9 +303,11 @@ DEFAULT_ROLES = [
             "view_lead", "create_lead", "edit_lead", "delete_lead", "move_lead",
             # Own records only (decision 2026-11-27): no pipeline setup, task
             # assignment or allocation management -- those make a manager.
-            "manage_deals",
+            "manage_deals", "view_contracts",
             "view_task", "create_task", "edit_task", "delete_task",
+            "view_crm_calendar",
             "view_own_crm_tasks",
+            "use_live_chat",
             "view_masters", "view_parties", "manage_parties",
             "export_excel",
         ],
@@ -285,7 +322,9 @@ DEFAULT_ROLES = [
             "view_lead", "create_lead", "edit_lead", "move_lead",
             "manage_deals",
             "view_task", "create_task", "edit_task",
+            "view_crm_calendar",
             "view_own_crm_tasks",
+            "use_live_chat",
             "export_excel",
         ],
     ),

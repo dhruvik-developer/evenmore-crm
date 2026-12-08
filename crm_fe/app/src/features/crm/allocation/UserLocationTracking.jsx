@@ -1,5 +1,6 @@
 import Pagination from '../../../components/ui/Pagination';
 import CrmKpiCard from '../common/CrmKpiCard';
+import EmployeeLocationMap from './EmployeeLocationMap';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
@@ -16,10 +17,6 @@ import {
   RefreshCw,
   FileSpreadsheet,
   FileText,
-  Plus,
-  Minus,
-  Crosshair,
-  Layers,
   X,
   Phone,
   MessageCircle,
@@ -129,8 +126,6 @@ function toStaff(member, userPings = []) {
     lastSeen: latest ? formatPingTime(latest.recordedAt) : (member?.lastSeen || '—'),
     lat: Number.isFinite(lat) ? lat : null,
     lng: Number.isFinite(lng) ? lng : null,
-    x: member?.x ?? null,
-    y: member?.y ?? null,
     color: avatarColorFor(member?.id ?? name),
     loc: latest ? formatCoords(lat, lng, acc) : (member?.location || ''),
     dist: sorted.length > 1 ? `${totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : (member?.distance || '—')),
@@ -147,26 +142,6 @@ function toStaff(member, userPings = []) {
     })),
     logs: sorted.map(toLogEntry),
   };
-}
-
-function projectStaffCoordinates(staffList) {
-  const withCoords = staffList.filter((s) => s.lat != null && s.lng != null);
-  if (withCoords.length === 0) return staffList;
-  const lats = withCoords.map((s) => s.lat);
-  const lngs = withCoords.map((s) => s.lng);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLng = Math.min(...lngs);
-  const maxLng = Math.max(...lngs);
-  const latSpan = maxLat - minLat;
-  const lngSpan = maxLng - minLng;
-
-  return staffList.map((s) => {
-    if (s.lat == null || s.lng == null) return s;
-    const x = lngSpan > 0.0001 ? 15 + ((s.lng - minLng) / lngSpan) * 70 : 50;
-    const y = latSpan > 0.0001 ? 15 + ((maxLat - s.lat) / latSpan) * 70 : 50;
-    return { ...s, x: +x.toFixed(2), y: +y.toFixed(2) };
-  });
 }
 
 function todayISO() {
@@ -206,7 +181,7 @@ export default function UserLocationTracking() {
   const [dept, setDept] = useState('All');
   const [status, setStatus] = useState('All');
   const [mapType, setMapType] = useState('map');
-  const [zoom, setZoom] = useState(1);
+  const [focusRequest, setFocusRequest] = useState(null);
   const [live, setLive] = useState(true);
   const [selectedId, setSelectedId] = useState('');
   const [tab, setTab] = useState('live');
@@ -214,7 +189,6 @@ export default function UserLocationTracking() {
   const [perPage, setPerPage] = useState(10);
   const [reportsOpen, setReportsOpen] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(nowLabel);
-  const [ping, setPing] = useState(0);
 
   const [toastMessage, setToastMessage] = useState(null);
   const [activeCallStaff, setActiveCallStaff] = useState(null);
@@ -229,7 +203,6 @@ export default function UserLocationTracking() {
       const rows = await listUserLocations({ date });
       setPings(rows);
       setUpdatedAt(nowLabel());
-      setPing((p) => p + 1);
     } catch {
       // Keep existing pings visible if a background poll fails.
     }
@@ -274,7 +247,7 @@ export default function UserLocationTracking() {
       byUser.get(uid).push(row);
     }
     const seen = new Set();
-    const mapped = (roster || [])
+    return (roster || [])
       .filter((m) => {
         const key = String(m?.id ?? m?.email ?? m?.name ?? '');
         if (!key || seen.has(key)) return false;
@@ -282,7 +255,6 @@ export default function UserLocationTracking() {
         return true;
       })
       .map((m) => toStaff(m, byUser.get(String(m?.id ?? '')) || []));
-    return projectStaffCoordinates(mapped);
   }, [roster, pings]);
   const DEPTS = useMemo(() => [...new Set(STAFF.map((s) => s.dept).filter(Boolean))], [STAFF]);
 
@@ -304,7 +276,7 @@ export default function UserLocationTracking() {
   const online = STAFF.filter((s) => s.status === 'Online');
   const offline = STAFF.filter((s) => s.status !== 'Online');
   const selected = STAFF.find((s) => s.id === selectedId) || filtered[0] || STAFF[0] || null;
-  const located = filtered.filter((s) => s.x != null && s.y != null);
+  const located = filtered.filter((s) => s.lat != null && s.lng != null);
   const pct = (n) => `${STAFF.length ? ((n / STAFF.length) * 100).toFixed(1) : '0.0'}%`;
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
@@ -317,7 +289,11 @@ export default function UserLocationTracking() {
 
   function handleLocateStaff(staff) {
     setSelectedId(staff.id);
-    setZoom(1.4);
+    if (staff.lat == null || staff.lng == null) {
+      showToast(`No GPS coordinates recorded for ${staff.name}`);
+      return;
+    }
+    setFocusRequest({ id: staff.id, seq: Date.now() });
     showToast(`Focused map location for ${staff.name}`);
   }
 
@@ -404,8 +380,6 @@ export default function UserLocationTracking() {
     showToast('PDF print preview generated.');
   }
 
-  const dark = mapType === 'sat';
-
   return (
     <div className="space-y-4">
       {toastMessage && (
@@ -454,7 +428,7 @@ export default function UserLocationTracking() {
         <CrmKpiCard label="Total Employees" value={STAFF.length} icon={Users} tone="blue" />
         <CrmKpiCard label="Online Now" value={online.length} icon={Wifi} tone="emerald"> <em className="not-italic text-[11px] font-bold text-emerald-600">{pct(online.length)}</em></CrmKpiCard>
         <CrmKpiCard label="Offline" value={offline.length} icon={WifiOff} tone="rose"> <em className="not-italic text-[11px] font-bold text-slate-400">{pct(offline.length)}</em></CrmKpiCard>
-        <CrmKpiCard label="Tracked with Location" value={STAFF.filter((s) => s.x != null && s.y != null).length} icon={Navigation} tone="purple" />
+        <CrmKpiCard label="Tracked with Location" value={STAFF.filter((s) => s.lat != null && s.lng != null).length} icon={Navigation} tone="purple" />
         <CrmKpiCard label="Out of Office" value={STAFF.filter((s) => s.atSite === 'Out of Office').length} icon={Briefcase} tone="amber" />
       </div>
 
@@ -497,49 +471,13 @@ export default function UserLocationTracking() {
                 <button type="button" onClick={() => setMapType('sat')} className={`px-3 py-1 rounded-md transition cursor-pointer ${mapType === 'sat' ? 'bg-blue-600 text-white' : 'text-slate-500'}`}>Satellite</button>
               </div>
             </div>
-            <div className={`relative overflow-hidden ${dark ? 'bg-[#1e293b]' : 'bg-[#dcebf7]'}`} style={{ height: 380 }}>
-              <svg viewBox="0 0 800 400" preserveAspectRatio="xMidYMid slice" className="absolute inset-0 w-full h-full">
-                <rect x="0" y="0" width="800" height="400" fill={dark ? '#1e293b' : '#cfe3f5'} />
-                <path d="M40,90 Q120,40 220,70 T380,60 T520,90 T700,60 L760,90 L740,180 L620,220 L560,300 L430,340 L300,320 L180,340 L80,280 L30,190 Z" fill={dark ? '#334155' : '#d9e9d4'} />
-                <path d="M120,140 Q200,120 280,150 T420,170 T600,160 L640,200 L560,260 L400,280 L240,260 L140,220 Z" fill={dark ? '#3f4f63' : '#c8dfc2'} />
-                <path d="M480,240 Q580,220 660,260 T700,330 L560,360 L480,320 Z" fill={dark ? '#334155' : '#d9e9d4'} />
-                {Array.from({ length: 9 }).map((_, i) => (
-                  <line key={`v${i}`} x1={i * 100} y1="0" x2={i * 100} y2="400" stroke={dark ? '#2b3a4f' : '#ffffff'} strokeOpacity="0.5" strokeWidth="1" />
-                ))}
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <line key={`h${i}`} x1="0" y1={i * 100} x2="800" y2={i * 100} stroke={dark ? '#2b3a4f' : '#ffffff'} strokeOpacity="0.5" strokeWidth="1" />
-                ))}
-              </svg>
-              <div className="absolute inset-0 transition-transform" style={{ transform: `scale(${zoom})` }}>
-                {located.map((s) => (
-                  <button
-                    key={s.id + ping}
-                    type="button"
-                    onClick={() => handleLocateStaff(s)}
-                    className="absolute flex flex-col items-center -translate-x-1/2 -translate-y-full group cursor-pointer"
-                    style={{ left: `${s.x}%`, top: `${s.y}%` }}
-                  >
-                    <span className={`flex items-center gap-1.5 pl-1 pr-2 py-0.5 rounded-full border text-[11px] font-bold shadow-sm whitespace-nowrap ${selectedId === s.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200'}`}>
-                      <span className="w-5 h-5 rounded-full grid place-items-center text-[10px] font-bold text-white" style={{ background: s.color }}>{initials(s.name)}</span>
-                      {s.short}
-                    </span>
-                    <span className="text-[11px] font-mono text-slate-500 bg-white/80 rounded px-1">{s.lastSeen}</span>
-                    <span className={`w-0 h-0 border-l-[7px] border-r-[7px] border-t-[10px] border-l-transparent border-r-transparent ${s.status === 'Online' ? 'border-t-emerald-500' : 'border-t-slate-400'}`} />
-                  </button>
-                ))}
-              </div>
-              <div className="absolute left-3 top-3 flex flex-col gap-1">
-                <button type="button" onClick={() => setZoom((z) => Math.min(2, +(z + 0.2).toFixed(1)))} className="w-8 h-8 grid place-items-center bg-white border border-slate-200 rounded-lg shadow-sm text-slate-600 hover:bg-slate-50 cursor-pointer" aria-label="Zoom in"><Plus size={15} /></button>
-                <button type="button" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(1)))} className="w-8 h-8 grid place-items-center bg-white border border-slate-200 rounded-lg shadow-sm text-slate-600 hover:bg-slate-50 cursor-pointer" aria-label="Zoom out"><Minus size={15} /></button>
-              </div>
-              <button type="button" onClick={() => setZoom(1)} className="absolute left-3 bottom-3 w-8 h-8 grid place-items-center bg-white border border-slate-200 rounded-lg shadow-sm text-slate-600 hover:bg-slate-50 cursor-pointer" aria-label="Reset view"><Crosshair size={15} /></button>
-              {located.length === 0 && (
-                <div className="absolute inset-0 grid place-items-center pointer-events-none">
-                  <span className="text-[11px] font-semibold text-slate-500 bg-white/85 rounded-lg px-3 py-1.5 border border-slate-200">No live location data yet</span>
-                </div>
-              )}
-              <span className="absolute right-3 bottom-3 inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 bg-white/85 rounded-md px-2 py-1 border border-slate-200"><Layers size={11} /> {located.length} markers</span>
-            </div>
+            <EmployeeLocationMap
+              staff={located}
+              selectedId={selected?.id || ''}
+              mapType={mapType}
+              focusRequest={focusRequest}
+              onSelectStaff={handleLocateStaff}
+            />
           </div>
 
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">

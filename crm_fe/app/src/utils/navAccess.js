@@ -39,20 +39,23 @@ const ROUTE_PERMISSIONS = [
 
   // CRM
   ['/crm/dashboard', 'show_crm_dashboard'],
-  ['/crm/reports', 'show_crm_dashboard'],
+  ['/crm/reports', ['view_crm_reports', 'show_crm_dashboard']],
   ['/crm/chat', null],
   ['/crm/deals', 'manage_deals'],
-  ['/crm/contracts', 'manage_deals'],
+  ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_deals']],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
-  ['/crm/calendar', ['view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
+  ['/crm/calendar', ['view_crm_calendar', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
   ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
-  ['/crm/leads/forms', ['manage_pipeline', 'create_lead']],
-  ['/crm/leads/form-builder', 'manage_pipeline'],
-  ['/crm/leads/create-form', 'manage_pipeline'],
+  ['/crm/leads/forms', ['manage_lead_forms', 'manage_pipeline', 'create_lead']],
+  ['/crm/leads/form-builder', ['manage_lead_forms', 'manage_pipeline']],
+  ['/crm/leads/create-form', ['manage_lead_forms', 'manage_pipeline']],
   ['/crm/leads/tasks-master', 'view_task'],
   ['/crm/leads/stage-tasks', 'view_task'],
   ['/crm/leads', 'view_lead'],
+  ['/crm/user-allocation', ['manage_user_allocations', 'manage_task_allocation', 'view_task']],
+  ['/crm/integrations', ['manage_integrations', 'manage_pipeline', 'view_lead']],
+  ['/crm/greetings', ['manage_greetings', 'manage_pipeline']],
   ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],
   ['/crm/projects', ['manage_deals', 'view_lead']],
   ['/crm', ['view_lead', 'show_crm_dashboard', 'manage_deals', 'view_task']],
@@ -161,11 +164,12 @@ const ROUTE_PERMISSIONS = [
   // Administration
   ['/administration/users', 'menu_admin'],
   ['/administration/roles', 'menu_admin'],
+  ['/administration/custom-fields', ['manage_custom_fields', 'menu_admin']],
   ['/administration/settings', 'menu_admin'],
   ['/administration/support-tickets', 'manage_support_tickets'],
   ['/administration', 'menu_admin'],
   // Outgoing webhooks: admin data (the API answers 403 to anyone else).
-  ['/settings/webhooks', ['manage_company_profile', 'menu_admin']],
+  ['/settings/webhooks', ['manage_webhooks', 'manage_company_profile', 'menu_admin']],
   ['/settings', 'menu_admin'],
 ];
 
@@ -394,6 +398,9 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
   if (clean === '/crm/chat' && isCustomer) {
     return false;
   }
+  if (clean === '/crm/integrations' || clean.startsWith('/crm/integrations/')) {
+    return false;
+  }
   if (clean === '/staff') {
     return !isCustomer;
   }
@@ -424,6 +431,7 @@ export function filterNavByPermission(items, granted, currentUser, planFeatures 
       if (!children.length) return null;
       return { ...item, children };
     }
+    if (item.to === '/crm/integrations') return null;
     if (item.to === '/staff') {
       // Admins already have Administration -> Users; non-admin staff see Staff Details only.
       return isAdmin ? null : item;

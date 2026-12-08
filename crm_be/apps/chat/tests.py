@@ -10,11 +10,23 @@ class ChatApiTests(TestCase):
         self.client_a = Client.objects.create(name="Acme Corp", slug="acme-chat-test")
         self.client_b = Client.objects.create(name="Other Corp", slug="other-chat-test")
 
+        self.admin_role = Role.objects.create(
+            client=self.client_a, code="AD", name="Administrator", is_system=True
+        )
         self.staff_role = Role.objects.create(
             client=self.client_a, code="ST", name="Staff", is_system=True
         )
         self.customer_role = Role.objects.create(
             client=self.client_a, code="CU", name="Customer", is_system=True
+        )
+
+        self.tenant_admin = User.objects.create_user(
+            email="admin@acme.test",
+            password="Password123!",
+            name="Acme Admin",
+            client=self.client_a,
+            role=self.admin_role,
+            department="Management",
         )
 
         self.alice = User.objects.create_user(
@@ -71,8 +83,11 @@ class ChatApiTests(TestCase):
         res = self.api.get("/api/v1/chat/employees/")
         self.assertEqual(res.status_code, 200)
         emails = {e["email"] for e in res.data["employees"]}
-        self.assertEqual(emails, {"alice@acme.test", "bob@acme.test", "carol@acme.test"})
-        self.assertEqual(res.data["departments"], ["Sales", "Support"])
+        self.assertEqual(
+            emails,
+            {"admin@acme.test", "alice@acme.test", "bob@acme.test", "carol@acme.test"},
+        )
+        self.assertEqual(res.data["departments"], ["Management", "Sales", "Support"])
 
     def test_customer_cannot_access_chat(self):
         self._auth(self.customer)
@@ -116,7 +131,17 @@ class ChatApiTests(TestCase):
         self.assertEqual(forbidden.status_code, 403)
 
     def test_department_group_creation_and_membership_management(self):
+        # Regular employee cannot create groups
         self._auth(self.alice)
+        forbidden_create = self.api.post(
+            "/api/v1/chat/rooms/",
+            {"type": "group", "name": "Unauthorized Group"},
+            format="json",
+        )
+        self.assertEqual(forbidden_create.status_code, 403)
+
+        # Tenant admin can create groups and add members
+        self._auth(self.tenant_admin)
         res = self.api.post(
             "/api/v1/chat/rooms/",
             {
@@ -131,9 +156,19 @@ class ChatApiTests(TestCase):
         room_id = res.data["id"]
         self.assertEqual(res.data["department"], "Sales")
         member_ids = {p["userId"] for p in res.data["participants"]}
-        self.assertEqual(member_ids, {str(self.alice.id), str(self.bob.id)})
+        self.assertEqual(member_ids, {str(self.tenant_admin.id), str(self.alice.id), str(self.bob.id)})
 
-        # Add Support department to the group
+        # Regular employee cannot add members to the group
+        self._auth(self.alice)
+        forbidden_add = self.api.post(
+            f"/api/v1/chat/rooms/{room_id}/members/",
+            {"department": "Support"},
+            format="json",
+        )
+        self.assertEqual(forbidden_add.status_code, 403)
+
+        # Tenant admin adds Support department to the group
+        self._auth(self.tenant_admin)
         add_res = self.api.post(
             f"/api/v1/chat/rooms/{room_id}/members/",
             {"department": "Support"},
@@ -141,7 +176,10 @@ class ChatApiTests(TestCase):
         )
         self.assertEqual(add_res.status_code, 200)
         member_ids_after = {p["userId"] for p in add_res.data["participants"]}
-        self.assertEqual(member_ids_after, {str(self.alice.id), str(self.bob.id), str(self.carol.id)})
+        self.assertEqual(
+            member_ids_after,
+            {str(self.tenant_admin.id), str(self.alice.id), str(self.bob.id), str(self.carol.id)},
+        )
 
         # Carol leaves group
         self._auth(self.carol)

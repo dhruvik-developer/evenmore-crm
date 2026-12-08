@@ -65,7 +65,18 @@ export default function SuperAdminTenantsPage() {
   });
   const [assigning, setAssigning] = useState(false);
 
-  const [usersModal, setUsersModal] = useState({ open: false, tenant: null, users: [] });
+  const [usersModal, setUsersModal] = useState({ open: false, tenant: null, users: [], roles: [] });
+  const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
+  const [addEmployeeForm, setAddEmployeeForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    phone: '',
+    department: '',
+    roleId: '',
+  });
+  const [addingEmployee, setAddingEmployee] = useState(false);
+  const [addEmployeeError, setAddEmployeeError] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -185,11 +196,56 @@ export default function SuperAdminTenantsPage() {
 
   const handleViewUsers = async (tenant) => {
     try {
-      const res = await superadminService.listTenantUsers(tenant.id);
-      const users = res.results || res.data || res || [];
-      setUsersModal({ open: true, tenant, users: Array.isArray(users) ? users : [] });
+      const [usersRes, rolesRes] = await Promise.all([
+        superadminService.listTenantUsers(tenant.id),
+        superadminService.listTenantRoles(tenant.id).catch(() => ({ results: [] })),
+      ]);
+      const users = usersRes.results || usersRes.data || usersRes || [];
+      const roles = rolesRes.results || rolesRes.data || rolesRes || [];
+      setAddEmployeeOpen(false);
+      setAddEmployeeError('');
+      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '' });
+      setUsersModal({
+        open: true,
+        tenant,
+        users: Array.isArray(users) ? users : [],
+        roles: Array.isArray(roles) ? roles : [],
+      });
     } catch (err) {
       setError(err?.message || 'Failed to load tenant users.');
+    }
+  };
+
+  const handleAddTenantEmployee = async (e) => {
+    e.preventDefault();
+    if (!usersModal.tenant) return;
+    setAddEmployeeError('');
+    if (!addEmployeeForm.name.trim() || !addEmployeeForm.email.trim()) {
+      setAddEmployeeError('Name and email are required.');
+      return;
+    }
+    setAddingEmployee(true);
+    try {
+      const payload = {
+        name: addEmployeeForm.name.trim(),
+        email: addEmployeeForm.email.trim(),
+        phone: addEmployeeForm.phone.trim() || undefined,
+        department: addEmployeeForm.department.trim() || undefined,
+        roleId: addEmployeeForm.roleId || undefined,
+      };
+      if (addEmployeeForm.password.trim()) {
+        payload.password = addEmployeeForm.password.trim();
+      }
+      await superadminService.createTenantUser(usersModal.tenant.id, payload);
+      const usersRes = await superadminService.listTenantUsers(usersModal.tenant.id);
+      const users = usersRes.results || usersRes.data || usersRes || [];
+      setUsersModal((prev) => ({ ...prev, users: Array.isArray(users) ? users : [] }));
+      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '' });
+      setAddEmployeeOpen(false);
+    } catch (err) {
+      setAddEmployeeError(err?.message || 'Failed to add employee.');
+    } finally {
+      setAddingEmployee(false);
     }
   };
 
@@ -874,20 +930,106 @@ export default function SuperAdminTenantsPage() {
       {/* Tenant Users Modal */}
       {usersModal.open && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-xl max-h-[80vh] flex flex-col overflow-hidden">
+          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">
                 Users in {usersModal.tenant?.name}
               </h2>
-              <button
-                type="button"
-                onClick={() => setUsersModal({ open: false, tenant: null, users: [] })}
-                className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddEmployeeError('');
+                    setAddEmployeeOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark cursor-pointer"
+                >
+                  <Plus size={14} />
+                  {addEmployeeOpen ? 'Cancel' : 'Add Employee'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUsersModal({ open: false, tenant: null, users: [], roles: [] })}
+                  className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
-            <div className="p-6 overflow-y-auto space-y-2">
+            <div className="p-6 overflow-y-auto space-y-3">
+              {addEmployeeOpen && (
+                <form
+                  onSubmit={handleAddTenantEmployee}
+                  className="p-4 rounded-xl bg-soft border border-border space-y-3 mb-2"
+                >
+                  <div className="text-xs font-bold text-text">Add New Employee to {usersModal.tenant?.name}</div>
+                  {addEmployeeError && (
+                    <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                      {addEmployeeError}
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      placeholder="Full Name *"
+                      value={addEmployeeForm.name}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, name: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    />
+                    <input
+                      type="email"
+                      required
+                      placeholder="Email Address *"
+                      value={addEmployeeForm.email}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, email: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    />
+                    <input
+                      type="password"
+                      placeholder="Password (optional - sends invite if blank)"
+                      value={addEmployeeForm.password}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, password: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    />
+                    <select
+                      value={addEmployeeForm.roleId}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, roleId: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    >
+                      <option value="">Default Role (Staff)</option>
+                      {usersModal.roles.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Department (e.g. Sales)"
+                      value={addEmployeeForm.department}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, department: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Phone"
+                      value={addEmployeeForm.phone}
+                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, phone: e.target.value }))}
+                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
+                    />
+                  </div>
+                  <div className="flex justify-end">
+                    <button
+                      type="submit"
+                      disabled={addingEmployee}
+                      className="px-4 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark disabled:opacity-50 cursor-pointer"
+                    >
+                      {addingEmployee ? 'Adding...' : 'Create Employee'}
+                    </button>
+                  </div>
+                </form>
+              )}
               {usersModal.users.length === 0 ? (
                 <div className="text-sm text-muted text-center py-6">
                   No users found in this tenant.
@@ -900,7 +1042,7 @@ export default function SuperAdminTenantsPage() {
                   >
                     <div>
                       <div className="text-sm font-bold text-text">{u.name}</div>
-                      <div className="text-xs text-muted">{u.email}</div>
+                      <div className="text-xs text-muted">{u.email}{u.department ? ` · ${u.department}` : ''}</div>
                     </div>
                     <div className="text-right">
                       <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-card text-primary-text border border-border">

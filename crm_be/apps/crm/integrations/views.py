@@ -114,7 +114,7 @@ class AiGenPostConnectView(APIView):
     """
 
     permission_classes = [HasModulePermission]
-    permission_map = {"read": ["view_lead"], "write": ["manage_pipeline"]}
+    permission_map = {"read": [("view_lead", "manage_integrations")], "write": [("manage_integrations", "manage_pipeline")]}
 
     def get(self, request):
         client_id = request.client_id
@@ -212,7 +212,7 @@ class AiGenPostDisconnectView(APIView):
     """Deactivate an Ai_gen_post CMS integration for the authenticated Sweven tenant."""
 
     permission_classes = [HasModulePermission]
-    permission_map = {"write": ["manage_pipeline"]}
+    permission_map = {"write": [("manage_integrations", "manage_pipeline")]}
 
     def post(self, request):
         company_id = str(request.data.get("company_id") or "").strip()
@@ -233,7 +233,7 @@ class MetaLeadIntegrationStatusView(APIView):
     """Read-only status view for connected Meta Ads lead integrations and inbound lead counts."""
 
     permission_classes = [HasModulePermission]
-    permission_map = {"read": [("view_lead", "manage_pipeline")]}
+    permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")]}
 
     def get(self, request):
         client_id = request.client_id
@@ -299,7 +299,7 @@ class IntegrationCatalogView(APIView):
     """
 
     permission_classes = [HasModulePermission]
-    permission_map = {"read": [("view_lead", "manage_pipeline")]}
+    permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")]}
 
     def get(self, request):
         from .catalog import get_categories
@@ -326,7 +326,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
     """
 
     permission_classes = [HasModulePermission]
-    permission_map = {"read": [("view_lead", "manage_pipeline")], "write": ["manage_pipeline"]}
+    permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")], "write": [("manage_integrations", "manage_pipeline")]}
 
     def list(self, request):
         client_id = request.client_id

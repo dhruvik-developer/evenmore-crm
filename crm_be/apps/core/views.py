@@ -879,7 +879,7 @@ class CustomFieldDefinitionViewSet(TenantModelViewSet):
     status_field = None
     ordering = ["sort_order", "created_at"]
     filter_map = {"entityType": "entity_type", "isActive": "is_active"}
-    permission_map = {"read": [], "write": ["manage_company_profile"]}
+    permission_map = {"read": [], "write": [("manage_custom_fields", "manage_company_profile")]}
 
 
 class WebhookEndpointViewSet(TenantModelViewSet):
@@ -892,8 +892,8 @@ class WebhookEndpointViewSet(TenantModelViewSet):
     # V2 Phase 13: endpoint URLs and delivery payloads are admin data; any
     # signed-in user could list them before.
     permission_map = {
-        "read": [("manage_company_profile", "menu_admin")],
-        "write": ["manage_company_profile"],
+        "read": [("manage_webhooks", "manage_company_profile", "menu_admin")],
+        "write": [("manage_webhooks", "manage_company_profile")],
     }
 
     @action(detail=True, methods=["post"], url_path="test-ping")

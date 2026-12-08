@@ -908,6 +908,14 @@ class UserViewSet(TenantModelViewSet):
             return
         require_permission(self.request.user, "reset_staff_password")
 
+    def create(self, request, *args, **kwargs):
+        if not request.user.is_superuser:
+            raise PermissionDenied(
+                "Only Super Admin can add new employees via the Admin Portal.",
+                code="SUPERUSER_ONLY",
+            )
+        return super().create(request, *args, **kwargs)
+
     @transaction.atomic
     def perform_create(self, serializer):
         self._guard_role(serializer.validated_data.get("role"))

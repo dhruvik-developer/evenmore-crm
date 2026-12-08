@@ -1992,7 +1992,7 @@ class ContractViewSet(TenantModelViewSet):
     ordering = ["-start_date"]
     filter_map = {"customerId": "party_id", "dealId": "deal_id"}
     # Read is scoped by ``get_queryset``: the contracts of deals the user sees.
-    permission_map = {"read": [], "write": ["manage_deals"]}
+    permission_map = {"read": [], "write": [("manage_contracts", "manage_deals")]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -2325,7 +2325,7 @@ class UserAllocationViewSet(TenantModelViewSet):
     audit_entity_type = "CrmUserAllocation"
     status_field = None
     ordering = ["user__name"]
-    permission_map = {"read": ["view_task"], "write": ["manage_task_allocation"]}
+    permission_map = {"read": [("view_task", "manage_user_allocations")], "write": [("manage_user_allocations", "manage_task_allocation")]}
 
 
 class UserLocationViewSet(ReadOnlyTenantViewSet):
@@ -2338,7 +2338,7 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
     status_field = None
     filter_map = {"userId": "user_id"}
     ordering = ["-recorded_at"]
-    permission_map = {"read": ["view_staff"]}
+    permission_map = {"read": [("view_user_locations", "view_staff")]}
 
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
@@ -2386,7 +2386,7 @@ class FormViewSet(TenantModelViewSet):
     ordering = ["name"]
     filter_map = {"kind": "kind", "isPublished": "is_published", "isActive": "is_active"}
     # Lookup data a lead or deal page renders; any employee assigned one reads it.
-    permission_map = {"read": [], "write": ["manage_pipeline"]}
+    permission_map = {"read": [], "write": [("manage_lead_forms", "manage_pipeline")]}
 
     @action(detail=False, methods=["get"], url_path="field-library")
     def field_library(self, request):
@@ -2888,7 +2888,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
     audit_entity_type = "GreetingTemplate"
     audit_label_field = "name"
     status_field = None
-    permission_map = {"read": [], "write": ["manage_pipeline"]}
+    permission_map = {"read": [], "write": [("manage_greetings", "manage_pipeline")]}
 
     def get_queryset(self):
         qs = super().get_queryset()

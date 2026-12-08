@@ -622,16 +622,62 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             client.subscription.save(update_fields=["status", "updated_at"])
         return Response(SuperAdminClientDetailSerializer(client).data)
 
-    @action(detail=True, methods=["get"])
+    @action(detail=True, methods=["get", "post"])
     def users(self, request, pk=None):
         client = self.get_object()
-        users = (
-            User.objects.filter(client=client, deleted_at__isnull=True)
-            .select_related("role")
-            .order_by("name")
-        )
-        data = UserSerializer(users, many=True).data
-        return Response(envelope(data))
+        if request.method == "GET":
+            users = (
+                User.objects.filter(client=client, deleted_at__isnull=True)
+                .select_related("role")
+                .order_by("name")
+            )
+            data = UserSerializer(users, many=True).data
+            return Response(envelope(data))
+
+        with tenant_context(client.id, push_to_db=True):
+            data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data or {})
+            if not data.get("roleId"):
+                default_role = (
+                    Role.objects.filter(client=client, code="ST", is_active=True, deleted_at__isnull=True).first()
+                    or Role.objects.filter(client=client, is_active=True, deleted_at__isnull=True).exclude(code="CU").first()
+                )
+                if default_role is not None:
+                    data["roleId"] = str(default_role.id)
+            serializer = UserSerializer(data=data, context={"request": request, "client_id": client.id})
+            serializer.is_valid(raise_exception=True)
+            with transaction.atomic():
+                user = serializer.save(client=client, created_by=request.user)
+                try:
+                    from apps.hrms import user_link
+                except ImportError:
+                    user_link = None
+                if user_link is not None and not user.is_customer:
+                    employee = user_link.linked_employee(user)
+                    if employee is not None:
+                        user_link.reconcile(user, employee)
+                    elif data.get("createEmployee", True) not in (False, "false", "0", 0):
+                        employee = user_link.create_employee_for(user, actor=request.user)
+                        user.employee = employee
+                        user.save(update_fields=["employee", "updated_at"])
+            return Response(
+                UserSerializer(user, context={"request": request, "client_id": client.id}).data,
+                status=status.HTTP_201_CREATED,
+            )
+
+    @action(detail=True, methods=["get"])
+    def roles(self, request, pk=None):
+        client = self.get_object()
+        with tenant_context(client.id, push_to_db=True):
+            roles = (
+                Role.objects.filter(client=client, is_active=True, deleted_at__isnull=True)
+                .exclude(code="CU")
+                .order_by("name")
+            )
+            data = [
+                {"id": str(r.id), "code": r.code, "name": r.name}
+                for r in roles
+            ]
+            return Response(envelope(data))
 
     @action(detail=True, methods=["post"], url_path="switch-token")
     def switch_token(self, request, pk=None):

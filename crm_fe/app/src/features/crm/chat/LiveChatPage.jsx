@@ -18,6 +18,7 @@ import {
   Hash,
 } from 'lucide-react';
 import { useAppStore } from '../../../stores/appStore';
+import { isTenantAdmin } from '../../../utils/navAccess';
 import { chatService } from '../../../services/chatService';
 import {
   emitChatTyping,
@@ -68,6 +69,7 @@ function getRoomTitle(room, currentUserId) {
 export default function LiveChatPage() {
   const currentUser = useAppStore((s) => s.currentUser);
   const currentUserId = currentUser?.id ? String(currentUser.id) : '';
+  const canManageGroups = isTenantAdmin(currentUser);
   const realtimeStatus = useRealtimeStatus();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -410,14 +412,16 @@ export default function LiveChatPage() {
                 <Plus className="w-3.5 h-3.5" />
                 Employee Chat
               </button>
-              <button
-                type="button"
-                onClick={() => setIsGroupModalOpen(true)}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors"
-              >
-                <Users className="w-3.5 h-3.5" />
-                Dept Group
-              </button>
+              {canManageGroups && (
+                <button
+                  type="button"
+                  onClick={() => setIsGroupModalOpen(true)}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white transition-colors"
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  Dept Group
+                </button>
+              )}
             </div>
 
             {/* Search & Department Filter */}
@@ -600,14 +604,16 @@ export default function LiveChatPage() {
                   <Plus className="w-4 h-4" />
                   Chat with Employee
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setIsGroupModalOpen(true)}
-                  className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white"
-                >
-                  <Users className="w-4 h-4" />
-                  Create Department Group
-                </button>
+                {canManageGroups && (
+                  <button
+                    type="button"
+                    onClick={() => setIsGroupModalOpen(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-blue-600 hover:bg-blue-700 text-white"
+                  >
+                    <Users className="w-4 h-4" />
+                    Create Department Group
+                  </button>
+                )}
               </div>
             </div>
           ) : (
@@ -891,15 +897,17 @@ export default function LiveChatPage() {
         </section>
       </div>
 
-      <CreateGroupModal
-        isOpen={isGroupModalOpen}
-        onClose={() => setIsGroupModalOpen(false)}
-        employees={employees}
-        departments={departments}
-        currentUserId={currentUserId}
-        onlineIds={onlineIds}
-        onCreated={handleRoomOpenedOrCreated}
-      />
+      {canManageGroups && (
+        <CreateGroupModal
+          isOpen={isGroupModalOpen}
+          onClose={() => setIsGroupModalOpen(false)}
+          employees={employees}
+          departments={departments}
+          currentUserId={currentUserId}
+          onlineIds={onlineIds}
+          onCreated={handleRoomOpenedOrCreated}
+        />
+      )}
 
       <NewDirectChatModal
         isOpen={isDirectModalOpen}
@@ -918,6 +926,7 @@ export default function LiveChatPage() {
         employees={employees}
         departments={departments}
         currentUserId={currentUserId}
+        canManageGroups={canManageGroups}
         onlineIds={onlineIds}
         onUpdated={(updated) => {
           setRooms((prev) =>

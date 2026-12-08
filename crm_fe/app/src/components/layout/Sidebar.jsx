@@ -105,7 +105,6 @@ const NAV = [
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
   { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
   { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
-  { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
   {
     label: 'Parties',

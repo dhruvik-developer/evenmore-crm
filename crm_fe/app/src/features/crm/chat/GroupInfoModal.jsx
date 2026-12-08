@@ -18,6 +18,7 @@ export default function GroupInfoModal({
   employees = [],
   departments = [],
   currentUserId,
+  canManageGroups = false,
   onlineIds = new Set(),
   onUpdated,
   onLeft,
@@ -27,7 +28,7 @@ export default function GroupInfoModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const isAdmin = room?.myRole === 'admin';
+  const isAdmin = Boolean(canManageGroups);
   const participants = room?.participants || [];
   const memberIdSet = useMemo(
     () => new Set(participants.map((p) => String(p.userId))),
