@@ -1,0 +1,149 @@
+"""Tests for live employee chat & department groups."""
+from django.test import TestCase
+from rest_framework.test import APIClient
+
+from apps.accounts.models import Client, Role, User
+
+
+class ChatApiTests(TestCase):
+    def setUp(self):
+        self.client_a = Client.objects.create(name="Acme Corp", slug="acme-chat-test")
+        self.client_b = Client.objects.create(name="Other Corp", slug="other-chat-test")
+
+        self.staff_role = Role.objects.create(
+            client=self.client_a, code="ST", name="Staff", is_system=True
+        )
+        self.customer_role = Role.objects.create(
+            client=self.client_a, code="CU", name="Customer", is_system=True
+        )
+
+        self.alice = User.objects.create_user(
+            email="alice@acme.test",
+            password="Password123!",
+            name="Alice Sales",
+            client=self.client_a,
+            role=self.staff_role,
+            department="Sales",
+        )
+        self.bob = User.objects.create_user(
+            email="bob@acme.test",
+            password="Password123!",
+            name="Bob Sales",
+            client=self.client_a,
+            role=self.staff_role,
+            department="Sales",
+        )
+        self.carol = User.objects.create_user(
+            email="carol@acme.test",
+            password="Password123!",
+            name="Carol Support",
+            client=self.client_a,
+            role=self.staff_role,
+            department="Support",
+        )
+        self.customer = User.objects.create_user(
+            email="cust@acme.test",
+            password="Password123!",
+            name="Customer User",
+            client=self.client_a,
+            role=self.customer_role,
+        )
+        self.outsider = User.objects.create_user(
+            email="outsider@other.test",
+            password="Password123!",
+            name="Outsider",
+            client=self.client_b,
+        )
+
+        self.api = APIClient()
+
+    def _auth(self, user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        refresh = RefreshToken.for_user(user)
+        refresh["client_id"] = str(user.client_id)
+        access = refresh.access_token
+        access["client_id"] = str(user.client_id)
+        self.api.credentials(HTTP_AUTHORIZATION=f"Bearer {str(access)}")
+
+    def test_employees_and_departments_exclude_customers_and_other_tenants(self):
+        self._auth(self.alice)
+        res = self.api.get("/api/v1/chat/employees/")
+        self.assertEqual(res.status_code, 200)
+        emails = {e["email"] for e in res.data["employees"]}
+        self.assertEqual(emails, {"alice@acme.test", "bob@acme.test", "carol@acme.test"})
+        self.assertEqual(res.data["departments"], ["Sales", "Support"])
+
+    def test_customer_cannot_access_chat(self):
+        self._auth(self.customer)
+        res = self.api.get("/api/v1/chat/rooms/")
+        self.assertEqual(res.status_code, 403)
+
+    def test_direct_chat_deduplication_and_messaging(self):
+        self._auth(self.alice)
+        r1 = self.api.post("/api/v1/chat/rooms/", {"type": "direct", "recipientId": str(self.bob.id)}, format="json")
+        self.assertEqual(r1.status_code, 201)
+        room_id = r1.data["id"]
+
+        # Second call returns the same room
+        r2 = self.api.post("/api/v1/chat/rooms/", {"type": "direct", "recipientId": str(self.bob.id)}, format="json")
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.data["id"], room_id)
+
+        # Send message from Alice
+        msg_res = self.api.post(
+            f"/api/v1/chat/rooms/{room_id}/messages/",
+            {"body": "Hello Bob!"},
+            format="json",
+        )
+        self.assertEqual(msg_res.status_code, 201)
+
+        # Bob sees 1 unread
+        self._auth(self.bob)
+        rooms_bob = self.api.get("/api/v1/chat/rooms/")
+        self.assertEqual(rooms_bob.status_code, 200)
+        self.assertEqual(rooms_bob.data["rooms"][0]["unreadCount"], 1)
+
+        # Bob marks read
+        read_res = self.api.post(f"/api/v1/chat/rooms/{room_id}/read/", {}, format="json")
+        self.assertEqual(read_res.status_code, 200)
+        rooms_bob2 = self.api.get("/api/v1/chat/rooms/")
+        self.assertEqual(rooms_bob2.data["rooms"][0]["unreadCount"], 0)
+
+        # Carol (not a participant) cannot read messages
+        self._auth(self.carol)
+        forbidden = self.api.get(f"/api/v1/chat/rooms/{room_id}/messages/")
+        self.assertEqual(forbidden.status_code, 403)
+
+    def test_department_group_creation_and_membership_management(self):
+        self._auth(self.alice)
+        res = self.api.post(
+            "/api/v1/chat/rooms/",
+            {
+                "type": "group",
+                "name": "Sales Squad",
+                "department": "Sales",
+                "includeDepartmentMembers": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201)
+        room_id = res.data["id"]
+        self.assertEqual(res.data["department"], "Sales")
+        member_ids = {p["userId"] for p in res.data["participants"]}
+        self.assertEqual(member_ids, {str(self.alice.id), str(self.bob.id)})
+
+        # Add Support department to the group
+        add_res = self.api.post(
+            f"/api/v1/chat/rooms/{room_id}/members/",
+            {"department": "Support"},
+            format="json",
+        )
+        self.assertEqual(add_res.status_code, 200)
+        member_ids_after = {p["userId"] for p in add_res.data["participants"]}
+        self.assertEqual(member_ids_after, {str(self.alice.id), str(self.bob.id), str(self.carol.id)})
+
+        # Carol leaves group
+        self._auth(self.carol)
+        leave_res = self.api.delete(f"/api/v1/chat/rooms/{room_id}/members/{self.carol.id}/")
+        self.assertEqual(leave_res.status_code, 200)

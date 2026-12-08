@@ -107,6 +107,7 @@ INSTALLED_APPS = [
     "apps.accounts",
     "apps.masters",
     "apps.crm",
+    "apps.chat",
     "apps.reports",
 ]
 

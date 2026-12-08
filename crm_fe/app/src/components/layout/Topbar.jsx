@@ -28,6 +28,7 @@ import {
   FolderKanban,
   Users,
   Landmark,
+  MessagesSquare,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath, canUse } from '../../utils/navAccess';
@@ -36,6 +37,8 @@ import { CompanyAvatar, useCompanyBrand } from '../common/CompanyBrand';
 import { useNotifications } from '../../features/notifications/useNotifications';
 import { NotificationDropdown } from '../../features/notifications/NotificationDropdown';
 import { IS_MAC, SEARCH_SHORTCUT } from '../../utils/platform';
+import { chatService } from '../../services/chatService';
+import { onRealtime } from '../../services/realtime';
 
 // The bell groups notifications by the module they come from, in this order.
 const NOTIF_MODULES = [
@@ -74,6 +77,7 @@ export default function Topbar() {
 
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
 
   const quickAddRef = useRef(null);
   const notifRef = useRef(null);
@@ -98,6 +102,34 @@ export default function Topbar() {
   // NotificationsProvider (MainLayout), so the bell matches every page.
   const notificationsState = useNotifications();
   const totalUnreadCount = notificationsState.counts.unread;
+
+  useEffect(() => {
+    if (isCustomer || !currentUser?.id) return undefined;
+    let active = true;
+    const refreshChatUnread = async () => {
+      try {
+        const res = await chatService.listRooms();
+        if (!active) return;
+        const count = (res?.rooms || []).reduce(
+          (sum, r) => sum + (Number(r.unreadCount) || 0),
+          0
+        );
+        setChatUnreadCount(count);
+      } catch {
+        // ignore
+      }
+    };
+    refreshChatUnread();
+    const offActivity = onRealtime('chat:activity', refreshChatUnread);
+    const offRead = onRealtime('chat:read', refreshChatUnread);
+    const offRoom = onRealtime('chat:room_changed', refreshChatUnread);
+    return () => {
+      active = false;
+      offActivity();
+      offRead();
+      offRoom();
+    };
+  }, [isCustomer, currentUser?.id]);
 
   const storeShowToast = useAppStore((s) => s.showToast || s.setToast);
   const showToast = erp?.showToast || storeShowToast;
@@ -267,6 +299,21 @@ export default function Topbar() {
 
           {!isCustomer && (
             <>
+              {/* Live Chat Shortcut */}
+              <Link
+                to="/crm/chat"
+                className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text flex items-center justify-center transition relative shadow-2xs"
+                aria-label={chatUnreadCount > 0 ? `Live Chat (${chatUnreadCount} unread)` : 'Live Chat'}
+                title="Live Chat"
+              >
+                <MessagesSquare size={16} />
+                {chatUnreadCount > 0 && (
+                  <span className="topbar-count-badge" aria-hidden="true">
+                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                  </span>
+                )}
+              </Link>
+
               {/* Messages & Tasks Shortcut */}
               {canOpenPath('/crm/tasks', grantedPermissions) && (
                 <Link
