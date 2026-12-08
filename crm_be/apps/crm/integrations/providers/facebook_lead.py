@@ -39,10 +39,6 @@ class FacebookLeadSourceProvider(LeadSourceProvider):
         return HttpResponse("Verification failed", content_type="text/plain", status=403)
 
     def verify_authenticity(self, request: HttpRequest) -> bool:
-        app_secret = getattr(settings, "META_APP_SECRET", "") or ""
-        if not app_secret:
-            return False
-
         signature_header = (
             request.headers.get("X-Hub-Signature-256")
             or request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
@@ -52,10 +48,28 @@ class FacebookLeadSourceProvider(LeadSourceProvider):
 
         received_hash = signature_header[7:].strip()
         raw_body = getattr(request, "body", b"")
-        computed_hash = hmac.new(
-            app_secret.encode("utf-8"), raw_body, hashlib.sha256
-        ).hexdigest()
-        return hmac.compare_digest(computed_hash, received_hash)
+
+        secrets_to_try = []
+        app_secret = getattr(settings, "META_APP_SECRET", "") or ""
+        if app_secret:
+            secrets_to_try.append(app_secret)
+        else:
+            from apps.crm.models import LeadSourceIntegration
+            for row in LeadSourceIntegration.objects.filter(
+                provider=self.key, is_active=True, deleted_at__isnull=True
+            ).only("encrypted_credentials"):
+                creds = decrypt_credentials(row.encrypted_credentials)
+                tenant_secret = creds.get("app_secret")
+                if tenant_secret:
+                    secrets_to_try.append(str(tenant_secret))
+
+        for secret in secrets_to_try:
+            computed_hash = hmac.new(
+                secret.encode("utf-8"), raw_body, hashlib.sha256
+            ).hexdigest()
+            if hmac.compare_digest(computed_hash, received_hash):
+                return True
+        return False
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         events: List[InboundLeadEvent] = []

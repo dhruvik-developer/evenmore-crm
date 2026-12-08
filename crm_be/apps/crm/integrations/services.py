@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.accounts.models import Client, User
+from apps.accounts.plans import is_integration_allowed_for_client
 from apps.core.numbering import allocate_number
 from apps.core.tenancy import tenant_context
 from apps.core.validators import validate_email_format, validate_phone_number
@@ -303,6 +304,20 @@ def process_lead_event(event_id: str) -> bool:
             "Could not resolve active integration for event %s (provider=%s)",
             event.id,
             event.provider,
+        )
+        return False
+
+    allowed, reason = is_integration_allowed_for_client(integration.client, event.provider)
+    if not allowed:
+        event.status = "failed"
+        event.error_message = reason
+        event.save(update_fields=["status", "error_message", "updated_at"])
+        logger.warning(
+            "Blocked inbound lead event %s for client=%s provider=%s: %s",
+            event.id,
+            integration.client_id,
+            event.provider,
+            reason,
         )
         return False
 

@@ -60,36 +60,49 @@ class MetaLeadSourceProvider(LeadSourceProvider):
     def verify_authenticity(self, request: HttpRequest) -> bool:
         """
         Validates the incoming request using HMAC-SHA256 signature in X-Hub-Signature-256.
+        Uses platform settings.META_APP_SECRET first, or falls back to active tenant
+        integration app_secret credentials when platform secret is not set.
         """
-        app_secret = getattr(settings, "META_APP_SECRET", "") or ""
-        if not app_secret:
-            logger.error("META_APP_SECRET is not configured in settings. Cannot verify authenticity.")
-            return False
-
         signature_header = (
             request.headers.get("X-Hub-Signature-256")
             or request.META.get("HTTP_X_HUB_SIGNATURE_256", "")
         )
-        if not signature_header:
-            logger.warning("Missing X-Hub-Signature-256 header in Meta webhook request.")
-            return False
-
-        if not signature_header.startswith("sha256="):
-            logger.warning("Invalid X-Hub-Signature-256 prefix: %s", signature_header[:10])
+        if not signature_header or not signature_header.startswith("sha256="):
+            logger.warning("Missing or invalid X-Hub-Signature-256 header in Meta webhook request.")
             return False
 
         received_hash = signature_header[7:].strip()
         raw_body = getattr(request, "body", b"")
-        computed_hash = hmac.new(
-            app_secret.encode("utf-8"),
-            raw_body,
-            hashlib.sha256,
-        ).hexdigest()
 
-        is_valid = hmac.compare_digest(computed_hash, received_hash)
-        if not is_valid:
-            logger.warning("Meta webhook signature mismatch.")
-        return is_valid
+        secrets_to_try = []
+        app_secret = getattr(settings, "META_APP_SECRET", "") or ""
+        if app_secret:
+            secrets_to_try.append(app_secret)
+        else:
+            from apps.crm.models import LeadSourceIntegration
+            for row in LeadSourceIntegration.objects.filter(
+                provider=self.key, is_active=True, deleted_at__isnull=True
+            ).only("encrypted_credentials"):
+                creds = decrypt_credentials(row.encrypted_credentials)
+                tenant_secret = creds.get("app_secret")
+                if tenant_secret:
+                    secrets_to_try.append(str(tenant_secret))
+
+        if not secrets_to_try:
+            logger.error("META_APP_SECRET is not configured in settings or tenant credentials.")
+            return False
+
+        for secret in secrets_to_try:
+            computed_hash = hmac.new(
+                secret.encode("utf-8"),
+                raw_body,
+                hashlib.sha256,
+            ).hexdigest()
+            if hmac.compare_digest(computed_hash, received_hash):
+                return True
+
+        logger.warning("Meta webhook signature mismatch.")
+        return False
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         """

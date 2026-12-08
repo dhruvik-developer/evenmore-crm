@@ -15,7 +15,11 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 from rest_framework.views import APIView
 
-from apps.core.exceptions import NotFound, ValidationFailed
+from apps.accounts.plans import (
+    get_allowed_integrations_for_client,
+    is_integration_allowed_for_client,
+)
+from apps.core.exceptions import NotFound, PermissionDenied, ValidationFailed
 from apps.core.permissions import HasModulePermission
 from apps.core.pagination import envelope
 from apps.core.tenancy import tenant_context
@@ -299,7 +303,15 @@ class IntegrationCatalogView(APIView):
 
     def get(self, request):
         from .catalog import get_categories
-        return Response({"categories": get_categories()})
+        client = getattr(request.user, "client", None)
+        allowed = get_allowed_integrations_for_client(client)
+        allow_all = "*" in allowed
+        categories = get_categories()
+        for cat in categories:
+            for item in cat.get("integrations", []):
+                key = str(item.get("key") or "").lower()
+                item["is_subscribed"] = allow_all or key in allowed
+        return Response({"categories": categories, "allowed_integrations": allowed})
 
 
 class LeadSourceIntegrationViewSet(ViewSet):
@@ -376,6 +388,10 @@ class LeadSourceIntegrationViewSet(ViewSet):
         if not get_provider(provider):
             raise ValidationFailed(f"Provider '{provider}' is not supported.")
 
+        allowed, reason = is_integration_allowed_for_client(getattr(request.user, "client", None), provider)
+        if not allowed:
+            raise PermissionDenied(reason, code="INTEGRATION_NOT_SUBSCRIBED")
+
         encrypted = encrypt_credentials(credentials) if credentials else ""
 
         with tenant_context(client_id):
@@ -436,7 +452,14 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 item.settings = request.data["settings"]
                 fields.append("settings")
             if "is_active" in request.data:
-                item.is_active = bool(request.data["is_active"])
+                new_active = bool(request.data["is_active"])
+                if new_active:
+                    allowed, reason = is_integration_allowed_for_client(
+                        getattr(request.user, "client", None), item.provider
+                    )
+                    if not allowed:
+                        raise PermissionDenied(reason, code="INTEGRATION_NOT_SUBSCRIBED")
+                item.is_active = new_active
                 fields.append("is_active")
 
             if fields:

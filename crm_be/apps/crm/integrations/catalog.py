@@ -17,11 +17,24 @@ INTEGRATION_CATALOGUE: List[Dict] = [
     # ── LEADS & ADS ──────────────────────────────────────────────
     {
         "key": "meta",
+        "label": "Meta Lead Ads",
+        "category": "leads_ads",
+        "description": "Connect Meta Lead Ads (Facebook & Instagram) to automatically capture lead form submissions in real time.",
+        "icon": "facebook",
+        "requires": ["access_token", "page_id", "app_secret"],
+        "external_account_field": "page_id",
+        "external_account_label": "Facebook Page ID",
+        "feature_key": "webhooks",
+    },
+    {
+        "key": "meta_conversions_api",
         "label": "Meta Conversions API",
         "category": "leads_ads",
-        "description": "Connect Meta Conversions API to capture server-side lead events from Facebook & Instagram ad campaigns.",
+        "description": "Connect Meta Conversions API (CAPI) to capture server-side lead events from Facebook & Instagram ad campaigns.",
         "icon": "share2",
         "requires": ["access_token", "pixel_id", "app_secret"],
+        "external_account_field": "pixel_id",
+        "external_account_label": "Meta Pixel ID",
         "feature_key": "webhooks",
     },
     {

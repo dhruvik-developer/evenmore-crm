@@ -52,6 +52,9 @@ class PlanSerializer(serializers.ModelSerializer):
     maxLeads = serializers.IntegerField(source="max_leads")
     maxStorageMb = serializers.IntegerField(source="max_storage_mb")
     featurePrices = serializers.JSONField(source="feature_prices", required=False)
+    allowedIntegrations = serializers.ListField(
+        child=serializers.CharField(), source="allowed_integrations", required=False
+    )
     isActive = serializers.BooleanField(source="is_active", required=False)
     sortOrder = serializers.IntegerField(source="sort_order", required=False)
     tenantCount = serializers.SerializerMethodField()
@@ -73,6 +76,7 @@ class PlanSerializer(serializers.ModelSerializer):
             "maxStorageMb",
             "features",
             "featurePrices",
+            "allowedIntegrations",
             "isActive",
             "sortOrder",
             "tenantCount",
@@ -96,6 +100,9 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     trialEndsAt = serializers.DateTimeField(source="trial_ends_at", allow_null=True, required=False)
     currentPeriodStart = serializers.DateTimeField(source="current_period_start", required=False)
     currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
+    allowedIntegrations = serializers.ListField(
+        child=serializers.CharField(), source="allowed_integrations", required=False
+    )
 
     class Meta:
         model = Subscription
@@ -111,6 +118,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "trialEndsAt",
             "currentPeriodStart",
             "currentPeriodEnd",
+            "allowedIntegrations",
             "notes",
         ]
 
@@ -167,6 +175,9 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
     admin_name = serializers.CharField(max_length=150, required=False, default="Administrator")
     admin_email = serializers.EmailField()
     admin_password = serializers.CharField(write_only=True, min_length=8)
+    allowed_integrations = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
 
     def validate_slug(self, value):
         cleaned = slugify(value or "")
@@ -191,6 +202,9 @@ class AssignPlanSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
     notes = serializers.CharField(required=False, allow_blank=True, default="")
+    allowed_integrations = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
 
 
 def _unique_slug(name, explicit_slug=""):
@@ -252,6 +266,10 @@ def provision_tenant(validated_data):
             )
 
             if plan:
+                raw_allowed = validated_data.get("allowed_integrations") or []
+                allowed_integrations = [
+                    str(k).strip().lower() for k in raw_allowed if str(k).strip()
+                ]
                 Subscription.objects.create(
                     client=client,
                     plan=plan,
@@ -261,6 +279,7 @@ def provision_tenant(validated_data):
                     trial_ends_at=period_end if sub_status == "trialing" else None,
                     current_period_start=now,
                     current_period_end=period_end,
+                    allowed_integrations=allowed_integrations,
                 )
 
             with tenant_context(client.id, push_to_db=True):
@@ -553,18 +572,24 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         now = timezone.now()
         period_end = now + timedelta(days=duration_days)
 
+        sub_defaults = {
+            "plan": plan,
+            "status": sub_status,
+            "billing_cycle": billing_cycle,
+            "custom_price": data.get("custom_price"),
+            "trial_ends_at": period_end if sub_status == "trialing" else None,
+            "current_period_start": now,
+            "current_period_end": period_end,
+            "notes": data.get("notes", ""),
+        }
+        if "allowed_integrations" in request.data:
+            raw_allowed = data.get("allowed_integrations") or []
+            sub_defaults["allowed_integrations"] = [
+                str(k).strip().lower() for k in raw_allowed if str(k).strip()
+            ]
         sub, _ = Subscription.objects.update_or_create(
             client=client,
-            defaults={
-                "plan": plan,
-                "status": sub_status,
-                "billing_cycle": billing_cycle,
-                "custom_price": data.get("custom_price"),
-                "trial_ends_at": period_end if sub_status == "trialing" else None,
-                "current_period_start": now,
-                "current_period_end": period_end,
-                "notes": data.get("notes", ""),
-            },
+            defaults=sub_defaults,
         )
         client.plan = plan.name
         if sub_status in ("active", "trialing"):
@@ -767,15 +792,23 @@ class SuperAdminIntegrationCatalogView(APIView):
 
 class SuperAdminTenantIntegrationsView(APIView):
     """
-    List all integrations for a specific tenant (SuperAdmin view).
-    GET /api/v1/superadmin/clients/{client_id}/integrations/
+    List or provision integrations for a specific tenant (SuperAdmin view).
+    GET  /api/v1/superadmin/clients/{client_id}/integrations/
+    POST /api/v1/superadmin/clients/{client_id}/integrations/
     """
 
     permission_classes = [IsPlatformSuperAdmin]
 
     def get(self, request, client_id):
+        from .plans import get_allowed_integrations_for_client
+
         with bypass_rls_context():
             from apps.crm.models import LeadSourceIntegration
+
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+
             qs = (
                 LeadSourceIntegration.objects.filter(
                     client_id=client_id, deleted_at__isnull=True
@@ -796,21 +829,170 @@ class SuperAdminTenantIntegrationsView(APIView):
                 }
                 for item in qs
             ]
-        return Response(envelope(data))
+            allowed_integrations = get_allowed_integrations_for_client(client)
+        payload = envelope(data)
+        payload["allowedIntegrations"] = allowed_integrations
+        return Response(payload)
+
+    def post(self, request, client_id):
+        from apps.crm.integrations.catalog import get_integration_by_key
+        from apps.crm.integrations.crypto import encrypt_credentials
+        from apps.crm.integrations.registry import get_provider
+        from apps.crm.models import LeadSourceIntegration
+
+        provider = str(request.data.get("provider") or "").strip().lower()
+        if not provider:
+            raise ValidationFailed("provider is required.")
+        if not get_provider(provider):
+            raise ValidationFailed(f"Provider '{provider}' is not supported.")
+
+        cat_entry = get_integration_by_key(provider) or {}
+        name = str(request.data.get("name") or cat_entry.get("label") or provider).strip()
+        external_account_id = str(request.data.get("external_account_id") or "").strip()
+        credentials = request.data.get("credentials") or {}
+        if not isinstance(credentials, dict):
+            raise ValidationFailed("credentials must be a JSON object.")
+
+        # Convenience: allow page_id / pixel_id inside credentials to populate external_account_id
+        if not external_account_id:
+            external_account_id = str(
+                credentials.get("page_id")
+                or credentials.get("pixel_id")
+                or credentials.get("form_id")
+                or credentials.get("shop_domain")
+                or ""
+            ).strip()
+
+        settings_dict = request.data.get("settings") or {}
+        if not isinstance(settings_dict, dict):
+            raise ValidationFailed("settings must be a JSON object.")
+        is_active = bool(request.data.get("is_active", True))
+        subscribe_tenant = bool(request.data.get("subscribe_tenant", True))
+
+        encrypted = encrypt_credentials(credentials) if credentials else ""
+
+        with bypass_rls_context():
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+
+            with transaction.atomic():
+                existing = LeadSourceIntegration.objects.filter(
+                    client_id=client_id,
+                    provider=provider,
+                    external_account_id=external_account_id,
+                    deleted_at__isnull=True,
+                ).first()
+                if existing:
+                    existing.name = name
+                    if encrypted:
+                        existing.encrypted_credentials = encrypted
+                    existing.settings = settings_dict
+                    existing.is_active = is_active
+                    existing.save(
+                        update_fields=[
+                            "name",
+                            "encrypted_credentials",
+                            "settings",
+                            "is_active",
+                            "updated_at",
+                        ]
+                    )
+                    item = existing
+                else:
+                    item = LeadSourceIntegration.objects.create(
+                        client_id=client_id,
+                        provider=provider,
+                        name=name,
+                        external_account_id=external_account_id,
+                        encrypted_credentials=encrypted,
+                        settings=settings_dict,
+                        is_active=is_active,
+                    )
+
+                if subscribe_tenant:
+                    sub = Subscription.objects.filter(client_id=client_id).select_related("plan").first()
+                    if sub:
+                        current = [str(k).strip().lower() for k in (sub.allowed_integrations or []) if str(k).strip()]
+                        if "*" not in current and provider not in current:
+                            if "none" in current:
+                                current = [k for k in current if k != "none"]
+                            current.append(provider)
+                            sub.allowed_integrations = current
+                            sub.save(update_fields=["allowed_integrations", "updated_at"])
+
+        return Response(
+            {
+                "id": str(item.id),
+                "provider": item.provider,
+                "name": item.name,
+                "external_account_id": item.external_account_id,
+                "is_active": item.is_active,
+                "has_credentials": bool(item.encrypted_credentials),
+                "settings": item.settings if isinstance(item.settings, dict) else {},
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class SuperAdminTenantIntegrationSubscriptionsView(APIView):
+    """
+    Set the allowed/subscribed integration keys for a tenant's subscription.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/subscriptions/
+    Body: { "allowed_integrations": ["meta", "facebook_lead"] }  (or ["*"] or ["none"])
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id):
+        raw_allowed = request.data.get("allowed_integrations")
+        if not isinstance(raw_allowed, list):
+            raise ValidationFailed("allowed_integrations must be a list of provider keys.")
+        cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+
+        with bypass_rls_context():
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+            sub = Subscription.objects.filter(client_id=client_id).first()
+            if not sub:
+                plan = _resolve_plan(None, client.plan)
+                if not plan:
+                    raise ValidationFailed("Tenant has no subscription or plan.")
+                sub = Subscription.objects.create(
+                    client=client,
+                    plan=plan,
+                    status="active",
+                    allowed_integrations=cleaned,
+                )
+            else:
+                sub.allowed_integrations = cleaned
+                sub.save(update_fields=["allowed_integrations", "updated_at"])
+
+            from .plans import get_allowed_integrations_for_client
+            effective = get_allowed_integrations_for_client(client)
+
+        return Response(
+            {
+                "clientId": str(client_id),
+                "allowedIntegrations": sub.allowed_integrations,
+                "effectiveIntegrations": effective,
+            }
+        )
 
 
 class SuperAdminSetIntegrationCredentialsView(APIView):
     """
-    Set / update API keys and credentials for a tenant's integration.
+    Set / update API keys, external_account_id, and settings for a tenant's integration.
     POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/credentials/
-    Body: { "credentials": { "access_token": "...", "api_key": "...", ... } }
+    Body: { "credentials": { "access_token": "...", ... }, "external_account_id": "...", "name": "..." }
     """
 
     permission_classes = [IsPlatformSuperAdmin]
 
     def post(self, request, client_id, integration_id):
         credentials = request.data.get("credentials")
-        if not isinstance(credentials, dict):
+        if credentials is not None and not isinstance(credentials, dict):
             raise ValidationFailed("credentials must be a JSON object.")
 
         from apps.crm.models import LeadSourceIntegration
@@ -823,15 +1005,42 @@ class SuperAdminSetIntegrationCredentialsView(APIView):
             if not item:
                 raise NotFound("Integration not found for this tenant.")
 
-            item.encrypted_credentials = encrypt_credentials(credentials)
-            item.is_active = True
-            item.save(update_fields=["encrypted_credentials", "is_active", "updated_at"])
+            update_fields = ["is_active", "updated_at"]
+            if isinstance(credentials, dict) and credentials:
+                item.encrypted_credentials = encrypt_credentials(credentials)
+                update_fields.append("encrypted_credentials")
+                if not request.data.get("external_account_id") and not item.external_account_id:
+                    inferred_account = str(
+                        credentials.get("page_id")
+                        or credentials.get("pixel_id")
+                        or credentials.get("form_id")
+                        or credentials.get("shop_domain")
+                        or ""
+                    ).strip()
+                    if inferred_account:
+                        item.external_account_id = inferred_account
+                        update_fields.append("external_account_id")
+
+            if "external_account_id" in request.data:
+                item.external_account_id = str(request.data.get("external_account_id") or "").strip()
+                if "external_account_id" not in update_fields:
+                    update_fields.append("external_account_id")
+            if "name" in request.data and str(request.data.get("name") or "").strip():
+                item.name = str(request.data["name"]).strip()
+                update_fields.append("name")
+            if "settings" in request.data and isinstance(request.data["settings"], dict):
+                item.settings = request.data["settings"]
+                update_fields.append("settings")
+
+            item.is_active = bool(request.data.get("is_active", True))
+            item.save(update_fields=update_fields)
 
         return Response({
             "id": str(item.id),
             "provider": item.provider,
             "name": item.name,
-            "has_credentials": True,
+            "external_account_id": item.external_account_id,
+            "has_credentials": bool(item.encrypted_credentials),
             "is_active": item.is_active,
         })
 

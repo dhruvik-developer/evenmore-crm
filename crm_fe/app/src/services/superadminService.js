@@ -72,8 +72,19 @@ export const superadminService = {
   listTenantIntegrations(clientId) {
     return api.get(`/superadmin/clients/${clientId}/integrations/`);
   },
-  setIntegrationCredentials(clientId, integrationId, credentials) {
-    return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/credentials/`, { credentials });
+  createTenantIntegration(clientId, payload) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/`, payload);
+  },
+  setTenantAllowedIntegrations(clientId, allowedIntegrations) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/subscriptions/`, {
+      allowed_integrations: allowedIntegrations,
+    });
+  },
+  setIntegrationCredentials(clientId, integrationId, credentials, extra = {}) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/credentials/`, {
+      credentials,
+      ...extra,
+    });
   },
   toggleIntegration(clientId, integrationId, isActive) {
     return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/toggle/`, { is_active: isActive });

@@ -533,3 +533,87 @@ class CrmApprovalWorkflowTests(TestCase):
             self.assertEqual(rej_resp.json()["approvalNote"], "Needs discount revision")
 
 
+class CalendarAndMeetingsTests(CrmBase):
+    slug = "crm-calendar"
+
+    def test_meeting_crud_scoping_and_calendar_feed(self):
+        now = timezone.now().replace(microsecond=0)
+        start_at = (now + timedelta(hours=1)).isoformat()
+        end_at = (now + timedelta(hours=2)).isoformat()
+        today = timezone.localdate().isoformat()
+
+        # Manager creates a meeting with se1 as attendee
+        create_resp = self.post(
+            "/meetings/",
+            {
+                "title": "Demo Call with Acme",
+                "meetingType": "Video Call",
+                "status": "Scheduled",
+                "startAt": start_at,
+                "endAt": end_at,
+                "meetingLink": "https://meet.example.com/demo",
+                "attendeeIds": [str(self.se1.id)],
+            },
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.content)
+        meeting_id = create_resp.json()["id"]
+
+        # Manager creates a lead + task due today assigned to se2
+        lead = Lead.objects.create(
+            client=self.tenant, name="Acme Lead", owner=self.se2, stage=self.new
+        )
+        Task.objects.create(
+            client=self.tenant,
+            lead=lead,
+            title="Follow up Acme",
+            assignee=self.se2,
+            due_date=timezone.localdate(),
+            priority="High",
+        )
+        # Task allocation due today assigned to se1
+        TaskAllocation.objects.create(
+            client=self.tenant,
+            title="Prepare deck",
+            assignee=self.se1,
+            assigned_by=self.manager,
+            deadline=now + timedelta(hours=3),
+        )
+
+        # Manager sees meeting, task, and allocation on unified calendar feed
+        feed_resp = self.api.get(
+            f"{API}/calendar/",
+            {"start": today, "end": today, "types": "meeting,task,allocation"},
+        )
+        self.assertEqual(feed_resp.status_code, 200, feed_resp.content)
+        kinds = {ev["kind"] for ev in feed_resp.json()["events"]}
+        self.assertEqual(kinds, {"meeting", "task", "allocation"})
+
+        # se1 (own scope) sees the meeting they attend and their allocation, not se2's task
+        se1_api = as_user(self.se1)
+        se1_feed = se1_api.get(
+            f"{API}/calendar/",
+            {"start": today, "end": today, "types": "meeting,task,allocation"},
+        )
+        self.assertEqual(se1_feed.status_code, 200, se1_feed.content)
+        se1_kinds = {ev["kind"] for ev in se1_feed.json()["events"]}
+        self.assertEqual(se1_kinds, {"meeting", "allocation"})
+
+        # Tenant isolation: other_manager sees 0 events
+        other_api = as_user(self.other_manager)
+        other_feed = other_api.get(
+            f"{API}/calendar/",
+            {"start": today, "end": today, "types": "meeting,task,allocation"},
+        )
+        self.assertEqual(other_feed.status_code, 200, other_feed.content)
+        self.assertEqual(other_feed.json()["events"], [])
+
+        # Update and delete meeting
+        patch_resp = self.patch(f"/meetings/{meeting_id}/", {"status": "Completed"})
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.content)
+        self.assertEqual(patch_resp.json()["status"], "Completed")
+
+        del_resp = self.api.delete(f"{API}/meetings/{meeting_id}/")
+        self.assertEqual(del_resp.status_code, 204, del_resp.content)
+
+
+

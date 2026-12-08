@@ -456,7 +456,7 @@ export default function DashboardView() {
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Today Calendar</h3>
-            <Link to="/crm/tasks" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
+            <Link to="/crm/calendar" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
           </div>
           <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
             {calendar.length === 0 && (
@@ -498,7 +498,7 @@ export default function DashboardView() {
               <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Task</span>
             </Link>
             <Link
-              to="/crm/tasks"
+              to="/crm/calendar"
               className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
             >
               <span className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
