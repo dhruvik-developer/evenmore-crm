@@ -27,6 +27,7 @@ const STATUS_BADGE = {
 export default function SuperAdminTenantsPage() {
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
+  const [featureCatalogue, setFeatureCatalogue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -49,7 +50,9 @@ export default function SuperAdminTenantsPage() {
     admin_name: '',
     admin_email: '',
     admin_password: '',
+    allowed_integrations: [],
   });
+  const [integrationCatalogue, setIntegrationCatalogue] = useState([]);
 
   const [planModalTenant, setPlanModalTenant] = useState(null);
   const [planForm, setPlanForm] = useState({
@@ -68,16 +71,21 @@ export default function SuperAdminTenantsPage() {
     setLoading(true);
     setError('');
     try {
-      const [tenantsRes, plansRes] = await Promise.all([
+      const [tenantsRes, plansRes, catRes] = await Promise.all([
         superadminService.listTenants({ search, status: statusFilter }),
         superadminService.listPlans(),
+        superadminService.getIntegrationCatalogue().catch(() => ({ categories: [] })),
       ]);
       const tList = tenantsRes.results || tenantsRes.data || tenantsRes || [];
       const pList = plansRes.results || [];
+      const cats = catRes.categories || catRes.data?.categories || [];
+      setIntegrationCatalogue(cats.flatMap((c) => c.integrations || []));
       setTenants(Array.isArray(tList) ? tList : []);
       setPlans(pList);
-      if (pList.length > 0 && !createForm.plan_id) {
-        setCreateForm((prev) => ({ ...prev, plan_id: pList[0].id }));
+      setFeatureCatalogue(plansRes.featureCatalogue || []);
+      const activePlans = pList.filter((p) => p.isActive !== false);
+      if ((activePlans.length > 0 || pList.length > 0) && !createForm.plan_id) {
+        setCreateForm((prev) => ({ ...prev, plan_id: (activePlans[0] || pList[0]).id }));
       }
     } catch (err) {
       setError(err?.message || 'Failed to load tenants.');
@@ -468,11 +476,13 @@ export default function SuperAdminTenantsPage() {
                       onChange={(e) => setCreateForm({ ...createForm, plan_id: e.target.value })}
                       className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
                     >
-                      {plans.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} (₹{Number(p.priceMonthly).toLocaleString('en-IN')}/mo)
-                        </option>
-                      ))}
+                      {plans
+                        .filter((p) => p.isActive !== false || p.id === createForm.plan_id)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} (₹{Number(p.priceMonthly).toLocaleString('en-IN')}/mo)
+                          </option>
+                        ))}
                     </select>
                   </div>
                   <div>
@@ -544,6 +554,104 @@ export default function SuperAdminTenantsPage() {
                       className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
                     />
                   </div>
+                </div>
+                {(() => {
+                  const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
+                  if (!selectedPlan) return null;
+                  const enabledMods = featureCatalogue.filter((f) =>
+                    Boolean(selectedPlan.features?.[f.key])
+                  );
+                  return (
+                    <div className="pt-2 border-t border-border-subtle">
+                      <div className="text-[11px] font-bold text-text-secondary mb-1.5">
+                        Modules Visible to This Tenant ({enabledMods.length}):
+                      </div>
+                      {enabledMods.length === 0 ? (
+                        <div className="text-[11px] text-muted">No modules enabled in this plan.</div>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {enabledMods.map((mod) => (
+                            <span
+                              key={mod.key}
+                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-success-text border border-emerald-500/20"
+                            >
+                              {mod.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-muted">
+                    Subscribed Lead Integrations (Optional)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCreateForm((prev) => ({
+                          ...prev,
+                          allowed_integrations: ['meta', 'facebook_lead'],
+                        }))
+                      }
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      Meta Ads Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCreateForm((prev) => ({ ...prev, allowed_integrations: ['*'] }))
+                      }
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCreateForm((prev) => ({ ...prev, allowed_integrations: [] }))
+                      }
+                      className="px-2 py-1 rounded-lg border border-border bg-card text-[11px] font-semibold text-muted hover:bg-soft cursor-pointer"
+                    >
+                      Inherit from Plan
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {integrationCatalogue.map((integ) => {
+                    const list = createForm.allowed_integrations || [];
+                    const selected = list.includes('*') || list.includes(integ.key);
+                    return (
+                      <button
+                        key={integ.key}
+                        type="button"
+                        onClick={() => {
+                          let next;
+                          if (list.includes('*')) {
+                            next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
+                          } else if (list.includes(integ.key)) {
+                            next = list.filter((k) => k !== integ.key);
+                          } else {
+                            next = [...list, integ.key];
+                          }
+                          setCreateForm((prev) => ({ ...prev, allowed_integrations: next }));
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
+                            : 'bg-card text-muted border-border hover:bg-soft'
+                        }`}
+                      >
+                        {integ.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -718,6 +826,30 @@ export default function SuperAdminTenantsPage() {
                   />
                 </div>
               </div>
+              {(() => {
+                const selectedPlan = plans.find((p) => p.id === planForm.plan_id);
+                if (!selectedPlan) return null;
+                const enabledMods = featureCatalogue.filter((f) =>
+                  Boolean(selectedPlan.features?.[f.key])
+                );
+                return (
+                  <div className="bg-soft border border-border rounded-xl p-3">
+                    <div className="text-[11px] font-bold text-text-secondary mb-1.5">
+                      Included Modules ({enabledMods.length}):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {enabledMods.map((mod) => (
+                        <span
+                          key={mod.key}
+                          className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-success-text border border-emerald-500/20"
+                        >
+                          {mod.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"

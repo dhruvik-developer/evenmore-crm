@@ -14,6 +14,7 @@ import {
   describeError,
 } from '../../services/adminSync';
 import { useAppStore } from '../../stores/appStore';
+import { isTenantAdmin } from '../../utils/navAccess';
 import { PermissionPicker, permissionLabels } from './PermissionPicker';
 import { validateEmail, validatePhone } from '../../utils/validators';
 import { useERP } from '../../context/ERPContext';
@@ -338,8 +339,11 @@ export function UsersPage() {
 
   // Only `manage_roles` may change per-user permissions; the server enforces
   // it, the screen just doesn't offer an editor that can only fail.
+  const currentUser = useAppStore((s) => s.currentUser);
+  const isAdmin = isTenantAdmin(currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
-  const canManageRoles = grantedPermissions.includes('manage_roles');
+  const canManageRoles = isAdmin && grantedPermissions.includes('manage_roles');
+  const canCreateStaff = isAdmin || grantedPermissions.includes('create_staff');
   const permissionLabelMap = useMemo(() => permissionLabels(permissionModules), [permissionModules]);
 
   useEffect(() => {
@@ -348,12 +352,20 @@ export function UsersPage() {
     adminSync.pull('users').then((rows) => {
       if (cancelled) return;
       setUsersLoaded(true);
-      if (!rows) { setUsersError(true); return; }
+      if (!rows) {
+        if (!isAdmin && currentUser) {
+          setUsers([currentUser]);
+          setSelectedUserId((current) => current || currentUser.id || null);
+          return;
+        }
+        setUsersError(true);
+        return;
+      }
       setUsers(rows);
       setSelectedUserId((current) => current || rows[0]?.id || null);
     });
     return () => { cancelled = true; };
-  }, [usersReloadKey]);
+  }, [usersReloadKey, isAdmin, currentUser]);
 
   // ── State for Filter & Search ────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -815,23 +827,29 @@ export function UsersPage() {
               Dashboard
             </Link>
             <span>&gt;</span>
-            <span className="text-slate-700 font-medium">Users</span>
+            <span className="text-slate-700 font-medium">{isAdmin ? 'Users' : 'Staff Details'}</span>
           </div>
-          <h1 className="text-2xl font-bold text-[#0f172a] tracking-tight">Manage Users</h1>
+          <h1 className="text-2xl font-bold text-[#0f172a] tracking-tight">
+            {isAdmin ? 'Manage Users' : 'Staff Details'}
+          </h1>
           <p className="text-xs md:text-sm text-slate-500 mt-0.5">
-            View, manage and assign roles to your team members.
+            {isAdmin
+              ? 'View, manage and assign roles to your team members.'
+              : 'View staff profiles and contact details.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">
-          <AdministrationGuideButton entity="user" />
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs hover:shadow transition-all duration-150 active:scale-[0.99] cursor-pointer"
-        >
-          <Plus size={16} strokeWidth={2.4} />
-          <span>Create User</span>
-        </button>
+          {isAdmin && <AdministrationGuideButton entity="user" />}
+          {canCreateStaff && (
+            <button
+              onClick={openCreateModal}
+              className="inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs hover:shadow transition-all duration-150 active:scale-[0.99] cursor-pointer"
+            >
+              <Plus size={16} strokeWidth={2.4} />
+              <span>Create User</span>
+            </button>
+          )}
         </div>
       </div>
 

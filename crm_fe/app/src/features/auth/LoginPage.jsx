@@ -239,12 +239,17 @@ export default function LoginPage() {
         String(user?.role?.name || user?.role || '').toLowerCase() === 'customer'
       );
       const userCanUseDashboard = canUseDashboard(user, permissions);
-      const defaultDest = isCustomer
+      const defaultDest = user?.isSuperuser
+        ? '/superadmin/dashboard'
+        : isCustomer
         ? '/customer/projects'
         : userCanUseDashboard
-        ? '/dashboard'
-        : '/employee/portal';
-      const destination = returnToParam && canOpenPath(returnToParam, permissions, user) ? returnToParam : defaultDest;
+        ? '/crm'
+        : '/staff';
+      const destination =
+        returnToParam && canOpenPath(returnToParam, permissions, user, tenant?.features || null)
+          ? returnToParam
+          : defaultDest;
       navigate(destination, { replace: true });
     } catch (err) {
       setError(describeError(err));

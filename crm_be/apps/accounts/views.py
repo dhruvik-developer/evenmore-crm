@@ -1110,6 +1110,7 @@ class UserViewSet(TenantModelViewSet):
 # api.md §3.2 -- Roles and permissions
 # ---------------------------------------------------------------------------
 class RoleViewSet(TenantModelViewSet):
+    required_feature = "administration"
     queryset = Role.objects.all()
     serializer_class = RoleSerializer
     audit_entity_type = "Role"
@@ -1304,6 +1305,7 @@ class ClientViewSet(TenantModelViewSet):
     outside this tenant-scoped API.
     """
 
+    required_feature = "administration"
     queryset = Client.objects.all()
     serializer_class = ClientSerializer
     audit_entity_type = "Client"

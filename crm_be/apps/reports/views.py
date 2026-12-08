@@ -141,6 +141,7 @@ class ReportCatalogueView(APIView):
     """Lists only the reports the caller can open."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "reports_export"
 
     def get(self, request):
         return Response(
@@ -158,6 +159,7 @@ class ReportView(APIView):
     """``GET /reports/{reportKey}/``."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "reports_export"
 
     def get(self, request, report_key):
         check_report_permission(request.user, report_key)
@@ -528,6 +530,7 @@ class ReportExportView(APIView):
     """``POST /reports/{reportKey}/export/`` -> ``{ downloadUrl }`` (api.md §12)."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "reports_export"
     required_permissions = ["export_excel"]
 
     def post(self, request, report_key):

@@ -302,7 +302,7 @@ class IntegrationCatalogView(APIView):
         return Response({"categories": get_categories()})
 
 
-class LeadSourceIntegrationViewSet(viewsets.ViewSet):
+class LeadSourceIntegrationViewSet(ViewSet):
     """
     Tenant-scoped CRUD for connected lead-source integrations.
 

@@ -30,7 +30,7 @@ import {
   Boxes,
   MapPin,
   ArrowLeftRight,
-  Link,
+  Link2,
   Wrench,
   AlertTriangle,
   PieChart,
@@ -61,6 +61,7 @@ import {
   Percent,
   Cpu,
   Tag,
+  Gift,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useERP } from '../../context/ERPContext';
@@ -97,11 +98,14 @@ const NAV = [
       { label: 'Calling Report', to: '/crm/tasks/calling-report' },
     ],
   },
+  { label: 'Calendar', icon: Calendar, to: '/crm/calendar' },
+  { label: 'Live Chat', icon: MessagesSquare, to: '/crm/chat' },
   { label: 'User Tracking', icon: Users, to: '/crm/user-allocation' },
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
   { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
-  { label: 'Integrations', icon: Link, to: '/crm/integrations' },
+  { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
+  { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
   {
     label: 'Parties',
@@ -125,6 +129,11 @@ const NAV = [
       { label: 'System Settings', to: '/administration/settings' },
       { label: 'Support Tickets', to: '/administration/support-tickets' },
     ],
+  },
+  {
+    label: 'Staff Details',
+    icon: Users,
+    to: '/staff',
   },
 ];
 
@@ -632,7 +641,7 @@ export default function Sidebar() {
             <div className="space-y-0.5 text-xs">
               {!isCustomer && (
                 <>
-                  {canOpenPath('/administration/users', permissions, currentUser, planFeatures) && (
+                  {canOpenPath('/administration/users', permissions, currentUser, planFeatures) ? (
                     <Link
                       to="/administration/users"
                       onClick={() => setIsProfileOpen(false)}
@@ -641,7 +650,16 @@ export default function Sidebar() {
                       <ShieldCheck size={13} className="text-emerald-400 group-hover:scale-110 transition-transform" />
                       <span className="text-[11px] font-medium">Administration & Roles</span>
                     </Link>
-                  )}
+                  ) : canOpenPath('/staff', permissions, currentUser, planFeatures) ? (
+                    <Link
+                      to="/staff"
+                      onClick={() => setIsProfileOpen(false)}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-slate-200 hover:text-white transition group"
+                    >
+                      <Users size={13} className="text-emerald-400 group-hover:scale-110 transition-transform" />
+                      <span className="text-[11px] font-medium">Staff Details</span>
+                    </Link>
+                  ) : null}
                 </>
               )}
               {!isCustomer && (

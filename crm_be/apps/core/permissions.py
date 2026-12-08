@@ -126,6 +126,27 @@ class HasModulePermission(IsAuthenticatedInTenant):
         if getattr(user, "is_superuser", False):
             return True
 
+        required_feature = getattr(view, "required_feature", None)
+        feature_map = getattr(view, "feature_map", None) or {}
+        action = getattr(view, "action", None)
+        if action and action in feature_map:
+            required_feature = feature_map[action]
+        elif request.method not in ("GET", "HEAD", "OPTIONS") and "write" in feature_map:
+            required_feature = feature_map["write"]
+        if required_feature and getattr(request, "client_id", None):
+            features = getattr(request, "_plan_features", None)
+            if features is None:
+                from apps.accounts.plans import resolve_client_features_by_id
+
+                features = resolve_client_features_by_id(request.client_id)
+                request._plan_features = features
+            if not features.get(required_feature, False):
+                raise PermissionDenied(
+                    "This module is not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Requires plan module: {required_feature}.",
+                )
+
         granted = granted_permissions(user)
         if not user.role_id and not granted:
             raise PermissionDenied(

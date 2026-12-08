@@ -244,6 +244,7 @@ def ensure_default_plans():
         max_storage_mb=102400,
         features=enterprise_features,
         feature_prices=DEFAULT_FEATURE_PRICES,
+        allowed_integrations=["*"],
         is_active=True,
         sort_order=3,
     )
@@ -280,16 +281,96 @@ def resolve_client_features(client):
             if plan_obj and isinstance(plan_obj.features, dict):
                 plan_features = plan_obj.features
 
-    if not plan_features:
+    if plan_features is None:
         return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
-    resolved = {}
-    for item in SAAS_FEATURE_CATALOGUE:
-        key = item["key"]
-        if key in plan_features:
-            resolved[key] = bool(plan_features[key])
-        else:
-            # Older plans saved before a new core module was added to the catalogue
-            # keep core modules enabled until explicitly toggled off.
-            resolved[key] = bool(item.get("core", False))
-    return resolved
+    return {
+        item["key"]: bool(plan_features.get(item["key"], False))
+        for item in SAAS_FEATURE_CATALOGUE
+    }
+
+
+def resolve_client_features_by_id(client_id):
+    """Resolve ``{feature_key: bool}`` for a tenant UUID."""
+    from apps.core.tenancy import bypass_rls_context
+    from .models import Client
+
+    if not client_id:
+        return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
+    with bypass_rls_context():
+        client = Client.objects.filter(pk=client_id).first()
+    return resolve_client_features(client)
+
+
+def get_allowed_integrations_for_client(client):
+    """Return allowed integration provider keys for ``client``.
+
+    Returns:
+        ``["*"]`` when all integrations are allowed,
+        a list of allowed provider keys (e.g. ``["meta", "facebook_lead"]``),
+        or ``[]`` when no integrations are subscribed or subscription is inactive.
+    """
+    from django.db.models import Q
+    from apps.core.tenancy import bypass_rls_context
+    from .models import Subscription
+
+    if client is None:
+        return ["*"]
+
+    if getattr(client, "status", "Active") != "Active":
+        return []
+
+    with bypass_rls_context():
+        sub = (
+            Subscription.objects.filter(client_id=client.id)
+            .select_related("plan")
+            .first()
+        )
+        if sub:
+            if sub.status not in ("active", "trialing"):
+                return []
+            sub_allowed = getattr(sub, "allowed_integrations", None) or []
+            if isinstance(sub_allowed, list) and len(sub_allowed) > 0:
+                if "none" in sub_allowed:
+                    return []
+                return [str(k).strip().lower() for k in sub_allowed if str(k).strip()]
+            if sub.plan:
+                plan_allowed = getattr(sub.plan, "allowed_integrations", None) or []
+                if isinstance(plan_allowed, list) and len(plan_allowed) > 0:
+                    if "none" in plan_allowed:
+                        return []
+                    return [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                if isinstance(sub.plan.features, dict) and sub.plan.features.get("webhooks"):
+                    return ["*"]
+                return []
+
+        if getattr(client, "plan", None):
+            plan_obj = Plan.objects.filter(
+                Q(code__iexact=str(client.plan).strip())
+                | Q(name__iexact=str(client.plan).strip())
+            ).first()
+            if plan_obj:
+                plan_allowed = getattr(plan_obj, "allowed_integrations", None) or []
+                if isinstance(plan_allowed, list) and len(plan_allowed) > 0:
+                    if "none" in plan_allowed:
+                        return []
+                    return [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                if isinstance(plan_obj.features, dict) and plan_obj.features.get("webhooks"):
+                    return ["*"]
+                return []
+
+    return []
+
+
+def is_integration_allowed_for_client(client, provider_key: str):
+    """Check whether ``client`` is entitled to use ``provider_key``."""
+    key = (provider_key or "").strip().lower()
+    if not key:
+        return False, "Provider is required."
+    allowed = get_allowed_integrations_for_client(client)
+    if "*" in allowed or key in allowed:
+        return True, ""
+    return (
+        False,
+        f"Your current subscription does not include the '{key}' integration. Please contact support or upgrade your plan.",
+    )

@@ -67,6 +67,7 @@ def money_sum(field, filter=None):
 # Parties (api.md §4.1)
 # ---------------------------------------------------------------------------
 class PartyViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Party.objects.select_related("owner").prefetch_related("contacts", "users")
     serializer_class = PartySerializer
     audit_entity_type = "Party"
@@ -1009,6 +1010,7 @@ class PartyViewSet(TenantModelViewSet):
 # Items (api.md §4.2)
 # ---------------------------------------------------------------------------
 class ItemViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Item.objects.select_related("category", "vendor", "default_location", "image_file")
     serializer_class = ItemSerializer
     audit_entity_type = "Item"

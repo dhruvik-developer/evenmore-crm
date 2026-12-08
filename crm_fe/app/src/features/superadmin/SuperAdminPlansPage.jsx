@@ -28,11 +28,13 @@ const EMPTY_FORM = {
   sortOrder: 1,
   features: {},
   featurePrices: {},
+  allowedIntegrations: [],
 };
 
 export default function SuperAdminPlansPage() {
   const [plans, setPlans] = useState([]);
   const [catalogue, setCatalogue] = useState([]);
+  const [integrationCatalogue, setIntegrationCatalogue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -45,9 +47,14 @@ export default function SuperAdminPlansPage() {
     setLoading(true);
     setError('');
     try {
-      const res = await superadminService.listPlans();
+      const [res, intRes] = await Promise.all([
+        superadminService.listPlans(),
+        superadminService.getIntegrationCatalogue().catch(() => ({ categories: [] })),
+      ]);
       setPlans(res.results || []);
       setCatalogue(res.featureCatalogue || []);
+      const cats = intRes.categories || intRes.data?.categories || [];
+      setIntegrationCatalogue(cats.flatMap((c) => c.integrations || []));
     } catch (err) {
       setError(err?.message || 'Failed to load subscription plans.');
     } finally {
@@ -76,6 +83,7 @@ export default function SuperAdminPlansPage() {
       sortOrder: plans.length + 1,
       features: defaultFeatures,
       featurePrices: defaultPrices,
+      allowedIntegrations: [],
       priceMonthly: calcMonthly,
       priceYearly: calcMonthly * 10,
     });
@@ -109,15 +117,30 @@ export default function SuperAdminPlansPage() {
       sortOrder: Number(plan.sortOrder || 0),
       features: mergedFeatures,
       featurePrices: mergedPrices,
+      allowedIntegrations: Array.isArray(plan.allowedIntegrations) ? plan.allowedIntegrations : [],
     });
     setModalOpen(true);
   };
 
+  const computePlanPrices = (featuresMap, pricesMap) => {
+    const monthly = catalogue.reduce((sum, f) => {
+      if (!featuresMap[f.key]) return sum;
+      return sum + Number(pricesMap[f.key] ?? f.defaultPrice ?? 0);
+    }, 0);
+    return { priceMonthly: monthly, priceYearly: monthly * 10 };
+  };
+
   const toggleFeature = (key) => {
-    setForm((prev) => ({
-      ...prev,
-      features: { ...prev.features, [key]: !prev.features[key] },
-    }));
+    setForm((prev) => {
+      const nextFeatures = { ...prev.features, [key]: !prev.features[key] };
+      const { priceMonthly, priceYearly } = computePlanPrices(nextFeatures, prev.featurePrices);
+      return {
+        ...prev,
+        features: nextFeatures,
+        priceMonthly,
+        priceYearly,
+      };
+    });
   };
 
   const setAllFeatures = (enabled) => {
@@ -126,27 +149,33 @@ export default function SuperAdminPlansPage() {
       catalogue.forEach((f) => {
         next[f.key] = enabled;
       });
-      return { ...prev, features: next };
+      const { priceMonthly, priceYearly } = computePlanPrices(next, prev.featurePrices);
+      return { ...prev, features: next, priceMonthly, priceYearly };
     });
   };
 
   const updateFeaturePrice = (key, val) => {
-    setForm((prev) => ({
-      ...prev,
-      featurePrices: { ...prev.featurePrices, [key]: Number(val || 0) },
-    }));
+    setForm((prev) => {
+      const nextPrices = { ...prev.featurePrices, [key]: Number(val || 0) };
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, nextPrices);
+      return {
+        ...prev,
+        featurePrices: nextPrices,
+        priceMonthly,
+        priceYearly,
+      };
+    });
   };
 
   const calculatePriceFromFeatures = () => {
-    const total = catalogue.reduce((sum, f) => {
-      if (!form.features[f.key]) return sum;
-      return sum + Number(form.featurePrices[f.key] ?? f.defaultPrice ?? 0);
-    }, 0);
-    setForm((prev) => ({
-      ...prev,
-      priceMonthly: total,
-      priceYearly: total * 10,
-    }));
+    setForm((prev) => {
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, prev.featurePrices);
+      return {
+        ...prev,
+        priceMonthly,
+        priceYearly,
+      };
+    });
   };
 
   const handleSave = async (e) => {
@@ -223,7 +252,8 @@ export default function SuperAdminPlansPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {plans.map((plan) => {
-            const enabledCount = Object.values(plan.features || {}).filter(Boolean).length;
+            const enabledFeatures = catalogue.filter((f) => Boolean(plan.features?.[f.key]));
+            const enabledCount = enabledFeatures.length;
             return (
               <div
                 key={plan.id}
@@ -306,32 +336,37 @@ export default function SuperAdminPlansPage() {
                     </div>
                   </div>
 
-                  {/* Enabled Features */}
+                  {/* Enabled Modules Only */}
                   <div className="space-y-1.5 mt-3">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
-                      Included Features ({enabledCount}/{catalogue.length})
+                      Selected Modules ({enabledCount})
                     </div>
                     <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
-                      {catalogue.map((f) => {
-                        const enabled = Boolean(plan.features?.[f.key]);
-                        return (
-                          <div
-                            key={f.key}
-                            className={`flex items-center justify-between text-xs py-1 px-2 rounded-lg ${
-                              enabled ? 'text-text bg-emerald-500/5' : 'text-muted opacity-65'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 truncate">
-                              {enabled ? (
+                      {enabledFeatures.length === 0 ? (
+                        <div className="text-xs text-muted py-2 px-2 rounded-lg bg-card-alt">
+                          No modules selected for this plan.
+                        </div>
+                      ) : (
+                        enabledFeatures.map((f) => {
+                          const modPrice = Number(
+                            plan.featurePrices?.[f.key] ?? f.defaultPrice ?? 0
+                          );
+                          return (
+                            <div
+                              key={f.key}
+                              className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg text-text bg-emerald-500/5"
+                            >
+                              <span className="flex items-center gap-2 truncate">
                                 <Check size={13} className="text-success shrink-0" />
-                              ) : (
-                                <X size={13} className="text-muted shrink-0" />
-                              )}
-                              <span className="truncate">{f.label}</span>
-                            </span>
-                          </div>
-                        );
-                      })}
+                                <span className="truncate">{f.label}</span>
+                              </span>
+                              <span className="text-[11px] font-semibold text-muted shrink-0">
+                                ₹{modPrice.toLocaleString('en-IN')}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 </div>
@@ -577,6 +612,75 @@ export default function SuperAdminPlansPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Allowed Lead Integrations */}
+              <div className="border border-border rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-primary-text">
+                      Included Lead Integrations
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      Select specific integrations for this plan (e.g. Meta Ads only), or Allow All.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, allowedIntegrations: ['meta', 'facebook_lead'] }))
+                      }
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      Meta Ads Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: ['*'] }))}
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: [] }))}
+                      className="px-2 py-1 rounded-lg border border-border bg-card text-[11px] font-semibold text-muted hover:bg-soft cursor-pointer"
+                    >
+                      None / Feature-based
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {integrationCatalogue.map((integ) => {
+                    const list = form.allowedIntegrations || [];
+                    const selected = list.includes('*') || list.includes(integ.key);
+                    return (
+                      <button
+                        key={integ.key}
+                        type="button"
+                        onClick={() => {
+                          let next;
+                          if (list.includes('*')) {
+                            next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
+                          } else if (list.includes(integ.key)) {
+                            next = list.filter((k) => k !== integ.key);
+                          } else {
+                            next = [...list, integ.key];
+                          }
+                          setForm((prev) => ({ ...prev, allowedIntegrations: next }));
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
+                            : 'bg-card text-muted border-border hover:bg-soft'
+                        }`}
+                      >
+                        {integ.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

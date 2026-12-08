@@ -16,6 +16,7 @@ const LeadFormBuilderPage = lazy(() => import('../features/crm/leads/LeadFormBui
 const LeadFormsPage = lazy(() => import('../features/crm/leads/LeadFormsPage'));
 const DynamicLeadFormPage = lazy(() => import('../features/crm/leads/DynamicLeadFormPage'));
 const TasksPage = lazy(() => import('../features/crm/tasks/TasksPage'));
+const CalendarPage = lazy(() => import('../features/crm/calendar/CalendarPage'));
 const TaskAllocationPage = lazy(() => import('../features/crm/tasks/allocation/TaskAllocationPage'));
 const TaskAllocationDetailPage = lazy(() => import('../features/crm/tasks/allocation/TaskAllocationDetailPage'));
 const CallingPoolsPage = lazy(() => import('../features/crm/tasks/allocation/CallingPoolsPage'));
@@ -31,6 +32,8 @@ const UserAllocationPage = lazy(() => import('../features/crm/allocation/UserAll
 const CRMSystemSetupPage = lazy(() => import('../features/crm/setup/CRMSystemSetupPage'));
 const CRMReportsPage = lazy(() => import('../features/crm/reports/CRMReportsPage'));
 const TenantIntegrationsPage = lazy(() => import('../features/crm/integrations/TenantIntegrationsPage'));
+const LiveChatPage = lazy(() => import('../features/crm/chat/LiveChatPage'));
+const GreetingTemplatesPage = lazy(() => import('../features/crm/greetings/GreetingTemplatesPage'));
 
 // ── Parties & Product Inventory (Lazy Loaded) ───────────────
 const PartiesPage = lazy(() => import('../features/parties/PartiesPage'));
@@ -137,11 +140,25 @@ function RootRedirect() {
  * `/crm` — the CRM breadcrumb root (BUG-017). Lands on the CRM Dashboard, or
  * the first CRM screen this user may open, instead of a hard-coded page.
  */
-const CRM_HOME_CANDIDATES = ['/crm/dashboard', '/crm/leads', '/crm/deals', '/crm/tasks', '/crm/contracts', '/crm/reports'];
+const CRM_HOME_CANDIDATES = [
+  '/crm/dashboard',
+  '/crm/leads',
+  '/crm/deals',
+  '/crm/tasks',
+  '/crm/contracts',
+  '/crm/reports',
+  '/parties',
+  '/products',
+  '/staff',
+];
 function CrmHomeRedirect() {
   const currentUser = useAppStore((s) => s.currentUser);
   const permissions = useAppStore((s) => s.permissions) || [];
-  const target = CRM_HOME_CANDIDATES.find((path) => canOpenPath(path, permissions, currentUser)) || '/crm/dashboard';
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const target =
+    CRM_HOME_CANDIDATES.find((path) =>
+      canOpenPath(path, permissions, currentUser, planFeatures)
+    ) || '/staff';
   return <Navigate to={target} replace />;
 }
 
@@ -188,6 +205,7 @@ const router = createBrowserRouter([
       { path: 'crm/leads/form-builder', element: <Page component={LeadFormBuilderPage} /> },
       { path: 'crm/leads/create-form', element: <Page component={DynamicLeadFormPage} /> },
       { path: 'crm/tasks', element: <Page component={TasksPage} /> },
+      { path: 'crm/calendar', element: <Page component={CalendarPage} /> },
       { path: 'crm/tasks/allocation', element: <Page component={TaskAllocationPage} /> },
       { path: 'crm/tasks/allocation/:id', element: <Page component={TaskAllocationDetailPage} /> },
       { path: 'crm/tasks/calling-pools', element: <Page component={CallingPoolsPage} /> },
@@ -201,10 +219,15 @@ const router = createBrowserRouter([
       { path: 'crm/system-setup', element: <Page component={CRMSystemSetupPage} /> },
       { path: 'crm/reports', element: <Page component={CRMReportsPage} /> },
       { path: 'crm/integrations', element: <Page component={TenantIntegrationsPage} /> },
+      { path: 'crm/chat', element: <Page component={LiveChatPage} /> },
+      { path: 'crm/greetings', element: <Page component={GreetingTemplatesPage} /> },
 
       // ── Parties & Product Inventory ───────────────────────
       { path: 'parties', element: <Page component={PartiesPage} /> },
       { path: 'products', element: <Page component={ProductsPage} /> },
+
+      // ── Staff Details (non-admin view) ────────────────────
+      { path: 'staff', element: <Page component={UsersPage} /> },
 
       // ── Administration & Settings ─────────────────────────
       { path: 'administration', element: <Navigate to="/administration/settings" replace /> },

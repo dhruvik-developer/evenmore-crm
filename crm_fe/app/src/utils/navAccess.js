@@ -26,6 +26,7 @@ const POLICY_LIBRARY = ['view_staff', 'view_all_policies', 'manage_company_polic
 const ROUTE_PERMISSIONS = [
   ['/dashboard', null],
   ['/my-profile', null],
+  ['/staff', null],
   ['/project-chats', ['view_projects', 'view_pms']],
 
   // Customer Tracking & Estimates portal
@@ -39,9 +40,11 @@ const ROUTE_PERMISSIONS = [
   // CRM
   ['/crm/dashboard', 'show_crm_dashboard'],
   ['/crm/reports', 'show_crm_dashboard'],
+  ['/crm/chat', null],
   ['/crm/deals', 'manage_deals'],
   ['/crm/contracts', 'manage_deals'],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
+  ['/crm/calendar', ['view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
   ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
   ['/crm/leads/forms', ['manage_pipeline', 'create_lead']],
@@ -209,6 +212,7 @@ function isAssignedRecordPath(path) {
 }
 
 const SELF_SERVICE_ROUTES = new Set([
+  '/crm/chat',
   '/employee/portal',
   '/customer/projects',
   '/customer/estimates',
@@ -228,15 +232,34 @@ const ROUTE_FEATURES = [
   ['/crm/tasks/calling-report', 'calling_pools'],
   ['/crm/tasks/allocation', 'team_allocations'],
   ['/crm/tasks', 'tasks_reminders'],
+  ['/crm/calendar', 'tasks_reminders'],
+  ['/crm/chat', 'leads_deals'],
   ['/crm/user-allocation', 'team_allocations'],
   ['/crm/deals', 'leads_deals'],
   ['/crm/contracts', 'contracts'],
+  ['/crm/projects', 'projects'],
   ['/crm/system-setup', 'crm_setup'],
   ['/parties', 'parties_products'],
   ['/products', 'parties_products'],
+  ['/administration/custom-fields', 'custom_fields'],
   ['/administration', 'administration'],
   ['/settings/webhooks', 'webhooks'],
 ];
+
+const ADMIN_ONLY_PREFIXES = ['/administration', '/settings'];
+
+export function isTenantAdmin(currentUser) {
+  if (!currentUser) return false;
+  if (currentUser.isSuperuser || currentUser.isAdmin) return true;
+  const roleCode = String(currentUser?.role?.code || '').toUpperCase();
+  const roleName = String(currentUser?.role?.name || currentUser?.role || '').toLowerCase();
+  return roleCode === 'AD' || roleName === 'admin' || roleName === 'administrator';
+}
+
+function isAdminOnlyPath(path) {
+  if (!path) return false;
+  return ADMIN_ONLY_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
 
 export function routeFeature(path) {
   if (!path) return null;
@@ -363,7 +386,19 @@ export function canUseDashboard(currentUser, granted = []) {
  */
 export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null) {
   const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  const isCustomer = Boolean(
+    currentUser?.isCustomer ||
+    currentUser?.role?.code === 'CU' ||
+    String(currentUser?.role?.name || currentUser?.role || '').toLowerCase() === 'customer'
+  );
+  if (clean === '/crm/chat' && isCustomer) {
+    return false;
+  }
+  if (clean === '/staff') {
+    return !isCustomer;
+  }
   if (!isFeatureEnabled(clean, planFeatures)) return false;
+  if (isAdminOnlyPath(clean) && !isTenantAdmin(currentUser)) return false;
   if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
   const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
   if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
@@ -380,14 +415,21 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
 
 /** NAV filtered to what `granted` (the /auth/me permission ids) and `planFeatures` allow. */
 export function filterNavByPermission(items, granted, currentUser, planFeatures = null) {
+  const isAdmin = isTenantAdmin(currentUser);
   const isPrivileged = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin);
   function visit(item, inMenu) {
     if (item.children) {
+      if (item.menu === 'menu_admin' && !isAdmin) return null;
       const children = item.children.map((child) => visit(child, true)).filter(Boolean);
       if (!children.length) return null;
       return { ...item, children };
     }
+    if (item.to === '/staff') {
+      // Admins already have Administration -> Users; non-admin staff see Staff Details only.
+      return isAdmin ? null : item;
+    }
     if (!isFeatureEnabled(item.to, planFeatures)) return null;
+    if (isAdminOnlyPath(item.to) && !isAdmin) return null;
     if (isPrivileged) return item;
     if (item.to === '/dashboard' && currentUser && !canUseDashboard(currentUser, granted)) {
       return null;
