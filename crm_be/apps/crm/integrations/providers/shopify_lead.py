@@ -1,0 +1,93 @@
+"""
+Shopify Lead (via Shopify Flow / customer create webhook) provider adapter.
+Provider key: shopify_lead
+"""
+import hashlib
+import hmac
+import json
+import logging
+from typing import Any, Dict, List, Optional
+
+from django.conf import settings
+from django.http import HttpRequest, HttpResponse
+
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..crypto import decrypt_credentials
+
+logger = logging.getLogger(__name__)
+
+
+class ShopifyLeadSourceProvider(LeadSourceProvider):
+    """Adapter for Shopify customer/order webhooks converted into CRM leads."""
+
+    @property
+    def key(self) -> str:
+        return "shopify_lead"
+
+    def handle_verification(self, request: HttpRequest) -> Optional[HttpResponse]:
+        # Shopify uses a handshake via X-Shopify-Hmac-SHA256 header.
+        return None
+
+    def verify_authenticity(self, request: HttpRequest) -> bool:
+        secret = getattr(settings, "SHOPIFY_WEBHOOK_SECRET", "") or ""
+        if not secret:
+            return True
+        provided = (
+            request.headers.get("X-Shopify-Hmac-Sha256")
+            or request.headers.get("X-Shopify-Hmac-SHA256", "")
+        )
+        if not provided:
+            return False
+        raw_body = getattr(request, "body", b"")
+        computed = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+        return hmac.compare_digest(computed, provided)
+
+    def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
+        events: List[InboundLeadEvent] = []
+        try:
+            payload = json.loads(request.body.decode("utf-8") or "{}")
+        except Exception:
+            return []
+
+        if not isinstance(payload, dict):
+            return []
+
+        # Shopify customer creation webhook.
+        customer = payload.get("customer", {}) or {}
+        customer_id = str(customer.get("id") or "")
+        if customer_id:
+            events.append(
+                InboundLeadEvent(
+                    external_lead_id=customer_id,
+                    external_account_id=str(payload.get("shop_domain") or ""),
+                    raw_payload=payload,
+                )
+            )
+        return events
+
+    def fetch_lead_details(self, event: InboundLeadEvent, integration: Any) -> Dict[str, Any]:
+        return event.raw_payload or {}
+
+    def normalize(self, details: Dict[str, Any], event: Optional[InboundLeadEvent] = None) -> NormalizedLead:
+        customer = details.get("customer", {}) if isinstance(details.get("customer"), dict) else details
+        return NormalizedLead(
+            provider=self.key,
+            external_lead_id=str(customer.get("id") or details.get("id") or (event.external_lead_id if event else "")),
+            full_name=customer.get("first_name") and customer.get("last_name")
+                and f"{customer.get('first_name')} {customer.get('last_name')}" or customer.get("name"),
+            email=customer.get("email") or details.get("email"),
+            phone=customer.get("phone") or details.get("phone"),
+            city=customer.get("city") or details.get("city"),
+            company=customer.get("company") or details.get("company"),
+            custom_fields={
+                "orders_count": customer.get("orders_count"),
+                "total_spent": customer.get("total_spent"),
+                "state": customer.get("state"),
+                "tags": customer.get("tags"),
+            },
+            attribution={"source": "shopify", "shop_domain": details.get("shop_domain")},
+            raw=details,
+        )
+
+    def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
+        return []

@@ -575,6 +575,10 @@ class StageTaskSerializer(BaseModelSerializer):
     defaultTime = _BlankableTimeField(
         source="default_time", required=False, allow_null=True, format="%H:%M"
     )
+    formId = TenantPrimaryKeyRelatedField(
+        source="form", model="crm.Form", required=False, allow_null=True
+    )
+    formName = serializers.CharField(source="form.name", read_only=True, default=None)
 
     class Meta:
         model = StageTask
@@ -582,7 +586,8 @@ class StageTaskSerializer(BaseModelSerializer):
             "id", "stageId", "stageName", "name", "title", "description", "role",
             "assignee_role", "department", "order", "sort_order", "dueIn",
             "offset_days", "priority", "required", "autoCreate", "repeats",
-            "maxRepeats", "defaultTime", "master_task", "masterTaskId", "created_at",
+            "maxRepeats", "defaultTime", "formId", "formName", "master_task",
+            "masterTaskId", "created_at",
         ]
         extra_kwargs = {"title": {"required": False}, "master_task": {"read_only": True}}
 
@@ -599,6 +604,8 @@ class StageTaskSerializer(BaseModelSerializer):
             attrs.setdefault("department", master.department)
             attrs.setdefault("offset_days", master.duration_days)
             attrs.setdefault("priority", master.priority)
+            if master.form_id:
+                attrs.setdefault("form", master.form)
         if not attrs.get("title") and self.instance is None:
             raise serializers.ValidationError({"name": ["Required."]})
         return attrs
@@ -961,6 +968,7 @@ class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
+    stage = serializers.CharField(required=False, default="Draft")
 
     expectedCloseDate = serializers.DateField(
         source="expected_close_date", required=False, allow_null=True

@@ -6,6 +6,8 @@ from . import views
 from .integrations.views import (
     AiGenPostConnectView,
     AiGenPostDisconnectView,
+    IntegrationCatalogView,
+    LeadSourceIntegrationViewSet,
     LeadWebhookView,
     MetaLeadIntegrationStatusView,
 )
@@ -35,6 +37,9 @@ router.register("forms", views.FormViewSet, basename="crm-forms")
 
 urlpatterns = [
     path("webhooks/<str:provider>/", LeadWebhookView.as_view(), name="crm-lead-webhook"),
+    path("integrations/catalog/", IntegrationCatalogView.as_view(), name="crm-integration-catalog"),
+    path("integrations/", LeadSourceIntegrationViewSet.as_view({"get": "list", "post": "create"}), name="crm-integration-list"),
+    path("integrations/<uuid:pk>/", LeadSourceIntegrationViewSet.as_view({"get": "retrieve", "patch": "partial_update", "delete": "destroy"}), name="crm-integration-detail"),
     path("integrations/meta/", MetaLeadIntegrationStatusView.as_view(), name="crm-meta-status"),
     path("integrations/ai-gen-post/", AiGenPostConnectView.as_view(), name="crm-ai-gen-post-status"),
     path("integrations/ai-gen-post/connect/", AiGenPostConnectView.as_view(), name="crm-ai-gen-post-connect"),

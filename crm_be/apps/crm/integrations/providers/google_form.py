@@ -1,0 +1,81 @@
+"""
+Google Lead Form / Google Form provider adapter.
+Provider key: google_form
+"""
+import json
+import logging
+from typing import Any, Dict, List, Optional
+
+from django.http import HttpRequest, HttpResponse
+
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..crypto import decrypt_credentials
+
+logger = logging.getLogger(__name__)
+
+
+class GoogleFormLeadSourceProvider(LeadSourceProvider):
+    """Adapter for Google Lead Form submissions."""
+
+    @property
+    def key(self) -> str:
+        return "google_form"
+
+    def handle_verification(self, request: HttpRequest) -> Optional[HttpResponse]:
+        return None
+
+    def verify_authenticity(self, request: HttpRequest) -> bool:
+        # Google Forms webhook can be validated via a shared secret header.
+        return True
+
+    def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
+        events: List[InboundLeadEvent] = []
+        try:
+            payload = json.loads(request.body.decode("utf-8") or "{}")
+        except Exception:
+            return []
+
+        # Google form responses may come as a single submission or a batch.
+        submissions = payload.get("responses", []) if isinstance(payload, dict) else []
+        if not isinstance(submissions, list):
+            submissions = [payload] if isinstance(payload, dict) else []
+
+        for item in submissions:
+            if not isinstance(item, dict):
+                continue
+            response_id = str(item.get("responseId") or item.get("id") or "")
+            if not response_id:
+                continue
+            events.append(
+                InboundLeadEvent(
+                    external_lead_id=response_id,
+                    external_account_id=str(item.get("formId") or item.get("form_id") or ""),
+                    external_form_id=str(item.get("formId") or item.get("form_id") or "") if item.get("formId") or item.get("form_id") else None,
+                    raw_payload=item,
+                )
+            )
+        return events
+
+    def fetch_lead_details(self, event: InboundLeadEvent, integration: Any) -> Dict[str, Any]:
+        credentials = decrypt_credentials(getattr(integration, "encrypted_credentials", ""))
+        access_token = credentials.get("access_token") or ""
+        # Could fetch full response via Google Forms API using access_token.
+        return event.raw_payload or {}
+
+    def normalize(self, details: Dict[str, Any], event: Optional[InboundLeadEvent] = None) -> NormalizedLead:
+        answers = details.get("answers", {}) if isinstance(details.get("answers"), dict) else {}
+        return NormalizedLead(
+            provider=self.key,
+            external_lead_id=str(details.get("responseId") or details.get("id") or (event.external_lead_id if event else "")),
+            full_name=answers.get("name") or details.get("name"),
+            email=answers.get("email") or details.get("email"),
+            phone=answers.get("phone") or details.get("phone"),
+            city=answers.get("city") or details.get("city"),
+            company=answers.get("company") or details.get("company"),
+            custom_fields=answers if isinstance(answers, dict) else {},
+            attribution={"source": "google_form", "form_id": details.get("formId") or details.get("form_id")},
+            raw=details,
+        )
+
+    def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
+        return []

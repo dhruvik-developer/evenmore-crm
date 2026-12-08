@@ -51,8 +51,10 @@ import { useERP } from '../../../context/ERPContext';
 import { useAppStore } from '../../../stores/appStore';
 import { sessionCan } from '../../../services/lazyModules';
 import { toISODate } from '../../../utils/dateUtils';
+import { api } from '../../../services/api';
+import StageTaskFormModal from './StageTaskFormModal';
 
-const STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
+const DEFAULT_DEAL_STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
 const DATE_RANGES = ['All Time', 'Last 30 Days', 'This Quarter', 'This Year'];
 
@@ -188,17 +190,35 @@ export default function DealsPage() {
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const navigate = useNavigate();
   const storeDeals = useCrmStore((s) => s.deals);
+  const storeStages = useCrmStore((s) => s.stages);
+  const storeStageTasks = useCrmStore((s) => s.stageTasks);
+  const storeForms = useCrmStore((s) => s.forms);
   const teamMembers = useCrmStore((s) => s.teamMembers);
   const storeSources = useCrmStore((s) => s.sources);
   const crmLeads = useCrmStore((s) => s.leads);
   const currentUserName = useAppStore((s) => s.currentUser?.name);
   const [deals, setDeals] = useState([]);
 
+  const STAGES = useMemo(() => {
+    const active = (storeStages || [])
+      .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
+      .slice()
+      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)));
+    if (active.length > 0) {
+      return uniqueLabels(active.map((s) => s.name));
+    }
+    return DEFAULT_DEAL_STAGES;
+  }, [storeStages]);
+
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
   // sent or accepted, a lead marked lost), so the pipeline re-reads on open.
   useEffect(() => {
-    useCrmStore.getState().refresh('deals').catch(() => {});
+    const store = useCrmStore.getState();
+    store.refresh('deals').catch(() => {});
+    store.refresh('stages').catch(() => {});
+    store.refresh('stageTasks').catch(() => {});
+    store.refresh('forms').catch(() => {});
   }, []);
 
   // Each handler below writes its own change to `/crm/deals/`. There is no
@@ -254,6 +274,29 @@ export default function DealsPage() {
   const [estimateLineItems, setEstimateLineItems] = useState([]);
   const [estimateFormError, setEstimateFormError] = useState('');
   const [isEstimateSubmitting, setIsEstimateSubmitting] = useState(false);
+
+  // Modal for Stage Task Forms when moving a deal to a stage that has linked forms
+  const [stageFormModalContext, setStageFormModalContext] = useState(null);
+  const [isStageFormSubmitting, setIsStageFormSubmitting] = useState(false);
+
+  const getStageTaskFormsForStage = (stageName) => {
+    const wanted = String(stageName || '').trim().toLowerCase();
+    const stageObj = (storeStages || []).find(
+      (s) => String(s?.name || '').trim().toLowerCase() === wanted
+    );
+    if (!stageObj) return [];
+    const formById = new Map(
+      (storeForms || [])
+        .filter((f) => f && f.isActive !== false && f.is_active !== false)
+        .map((f) => [String(f.id), f])
+    );
+    return (storeStageTasks || [])
+      .filter((t) => String(t.stageId) === String(stageObj.id) && t.formId)
+      .slice()
+      .sort((a, b) => (Number(a.order ?? a.sort_order ?? 0) - Number(b.order ?? b.sort_order ?? 0)))
+      .map((t) => ({ task: t, form: formById.get(String(t.formId)) }))
+      .filter((pair) => Boolean(pair.form));
+  };
 
   const getDealEstimate = useCallback((deal) => {
     if (!deal) return null;
@@ -763,6 +806,18 @@ export default function DealsPage() {
       return;
     }
 
+    // Check if the target stage has stage tasks with linked forms (from Lead Stage Tasks)
+    const stageTaskForms = getStageTaskFormsForStage(targetStage);
+    if (stageTaskForms.length > 0) {
+      setOpenMenuDealId(null);
+      setStageFormModalContext({
+        deal: current,
+        targetStage,
+        stageTaskForms,
+      });
+      return;
+    }
+
     const est = getDealEstimate(current);
     const so = getDealSalesOrder(current);
     const hasValidEstimate = Boolean(
@@ -841,6 +896,31 @@ export default function DealsPage() {
     }
 
     handleMoveStage(dealId, targetStage, successMessage, extraUpdates);
+  };
+
+  const handleStageFormSubmit = async (valuesByFormId) => {
+    if (!stageFormModalContext) return;
+    const { deal, targetStage, stageTaskForms } = stageFormModalContext;
+    setIsStageFormSubmitting(true);
+    try {
+      const summaryParts = stageTaskForms.map(({ task, form }) => {
+        const vals = valuesByFormId[String(form.id)] || {};
+        const entries = Object.entries(vals)
+          .filter(([, v]) => v !== '' && v !== false && !(Array.isArray(v) && v.length === 0))
+          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`);
+        return `${form.name} (${task.name || task.title})${entries.length ? ': ' + entries.join('; ') : ''}`;
+      });
+      if (summaryParts.length > 0) {
+        await api.post(`/crm/deals/${deal.id}/activities/`, {
+          type: 'stage_form',
+          description: `Stage form submitted for ${targetStage} — ${summaryParts.join(' | ')}`,
+        }).catch(() => {});
+      }
+      setStageFormModalContext(null);
+      handleMoveStage(deal.id, targetStage, `Form submitted & deal moved to ${targetStage}`);
+    } finally {
+      setIsStageFormSubmitting(false);
+    }
   };
 
   const handleMoveStage = (dealId, targetStage, message, extraUpdates = {}) => {
@@ -1252,8 +1332,10 @@ export default function DealsPage() {
       {/* Kanban Pipeline / List View */}
       {viewMode === 'kanban' ? (
         <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
-          {STAGES.map((st) => {
-            const items = filteredDeals.filter((d) => d.stage === st);
+          {STAGES.map((st, idx) => {
+            const items = filteredDeals.filter((d) =>
+              idx === 0 ? (d.stage === st || !STAGES.includes(d.stage)) : d.stage === st
+            );
             const stageStyle = STAGE_STYLES[st] || {
               title: st,
               icon: FileText,
@@ -2024,6 +2106,15 @@ export default function DealsPage() {
           </div>
         </div>
       )}
+      <StageTaskFormModal
+        open={Boolean(stageFormModalContext)}
+        deal={stageFormModalContext?.deal || null}
+        targetStage={stageFormModalContext?.targetStage || ''}
+        stageTaskForms={stageFormModalContext?.stageTaskForms || []}
+        submitting={isStageFormSubmitting}
+        onCancel={() => setStageFormModalContext(null)}
+        onSubmit={handleStageFormSubmit}
+      />
       {confirmDialogEl}
     </div>
   );

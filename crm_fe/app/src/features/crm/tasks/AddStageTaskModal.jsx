@@ -22,6 +22,7 @@ export default function AddStageTaskModal({
   roleNames,
   canManageMasters,
   onRefreshMasters,
+  forms = [],
   onCreate,
 }) {
   const [stageId, setStageId] = useState("");
@@ -31,7 +32,7 @@ export default function AddStageTaskModal({
   useEffect(() => {
     if (!isOpen) return;
     setStageId(initialStageId != null ? String(initialStageId) : "");
-    setForm({ masterTaskId: "", role: "", department: "Sales", priority: "Medium", dueIn: "", repeats: "", time: "", description: "" });
+    setForm({ masterTaskId: "", role: "", department: "Sales", priority: "Medium", dueIn: "", repeats: "", time: "", formId: "", description: "" });
     setError("");
   }, [isOpen, initialStageId]);
 
@@ -144,6 +145,15 @@ export default function AddStageTaskModal({
               <label className="block font-semibold text-slate-700 mb-1">Default Time</label>
               <input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} className={FIELD} />
             </div>
+          </div>
+          <div>
+            <label className="block font-semibold text-slate-700 mb-1">Linked Form (Optional)</label>
+            <select value={form.formId || ""} onChange={(e) => set({ formId: e.target.value })} className={FIELD}>
+              <option value="">No linked form</option>
+              {forms.map((f) => (
+                <option key={f.id} value={String(f.id)}>{f.name}</option>
+              ))}
+            </select>
           </div>
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Description</label>

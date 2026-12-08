@@ -61,6 +61,23 @@ export const superadminService = {
   getAccessControl() {
     return api.get('/superadmin/access-control/');
   },
+
+  // Integration Management (SuperAdmin)
+  getIntegrationCatalogue() {
+    return api.get('/superadmin/integrations/catalog/');
+  },
+  listAllIntegrations(params = {}) {
+    return api.get(`/superadmin/integrations/${buildQuery(params)}`);
+  },
+  listTenantIntegrations(clientId) {
+    return api.get(`/superadmin/clients/${clientId}/integrations/`);
+  },
+  setIntegrationCredentials(clientId, integrationId, credentials) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/credentials/`, { credentials });
+  },
+  toggleIntegration(clientId, integrationId, isActive) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/toggle/`, { is_active: isActive });
+  },
 };
 
 export default superadminService;

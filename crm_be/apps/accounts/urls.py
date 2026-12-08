@@ -5,11 +5,16 @@ from rest_framework.routers import DefaultRouter
 from . import views
 from .superadmin import (
     SuperAdminAccessControlView,
+    SuperAdminAllIntegrationsView,
     SuperAdminClientViewSet,
     SuperAdminDashboardView,
     SuperAdminLeadListView,
     SuperAdminPlanViewSet,
+    SuperAdminSetIntegrationCredentialsView,
+    SuperAdminTenantIntegrationsView,
+    SuperAdminToggleIntegrationView,
     SuperAdminUserListView,
+    SuperAdminIntegrationCatalogView,
 )
 
 router = DefaultRouter(trailing_slash=True)
@@ -47,5 +52,10 @@ superadmin_urlpatterns = [
     path("users/", SuperAdminUserListView.as_view(), name="superadmin-users"),
     path("leads/", SuperAdminLeadListView.as_view(), name="superadmin-leads"),
     path("access-control/", SuperAdminAccessControlView.as_view(), name="superadmin-access-control"),
+    path("integrations/catalog/", SuperAdminIntegrationCatalogView.as_view(), name="superadmin-integration-catalog"),
+    path("integrations/", SuperAdminAllIntegrationsView.as_view(), name="superadmin-all-integrations"),
+    path("clients/<uuid:client_id>/integrations/", SuperAdminTenantIntegrationsView.as_view(), name="superadmin-tenant-integrations"),
+    path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/credentials/", SuperAdminSetIntegrationCredentialsView.as_view(), name="superadmin-set-integration-credentials"),
+    path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/toggle/", SuperAdminToggleIntegrationView.as_view(), name="superadmin-toggle-integration"),
     path("", include(superadmin_router.urls)),
 ]

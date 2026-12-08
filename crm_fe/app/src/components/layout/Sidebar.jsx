@@ -30,6 +30,7 @@ import {
   Boxes,
   MapPin,
   ArrowLeftRight,
+  Link,
   Wrench,
   AlertTriangle,
   PieChart,
@@ -100,6 +101,7 @@ const NAV = [
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
   { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
+  { label: 'Integrations', icon: Link, to: '/crm/integrations' },
 
   {
     label: 'Parties',

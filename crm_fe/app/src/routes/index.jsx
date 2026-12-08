@@ -30,6 +30,7 @@ const DealsPage = lazy(() => import('../features/crm/deals/DealsPage'));
 const UserAllocationPage = lazy(() => import('../features/crm/allocation/UserAllocationPage'));
 const CRMSystemSetupPage = lazy(() => import('../features/crm/setup/CRMSystemSetupPage'));
 const CRMReportsPage = lazy(() => import('../features/crm/reports/CRMReportsPage'));
+const TenantIntegrationsPage = lazy(() => import('../features/crm/integrations/TenantIntegrationsPage'));
 
 // ── Parties & Product Inventory (Lazy Loaded) ───────────────
 const PartiesPage = lazy(() => import('../features/parties/PartiesPage'));
@@ -52,6 +53,7 @@ const SuperAdminLayout = lazy(() => import('../features/superadmin/SuperAdminLay
 const SuperAdminDashboardPage = lazy(() => import('../features/superadmin/SuperAdminDashboardPage'));
 const SuperAdminTenantsPage = lazy(() => import('../features/superadmin/SuperAdminTenantsPage'));
 const SuperAdminPlansPage = lazy(() => import('../features/superadmin/SuperAdminPlansPage'));
+const SuperAdminIntegrationsPage = lazy(() => import('../features/superadmin/SuperAdminIntegrationsPage'));
 const SuperAdminAccessControlPage = lazy(() =>
   import('../features/superadmin/SuperAdminDirectoryPages').then((m) => ({ default: m.SuperAdminAccessControlPage }))
 );
@@ -198,6 +200,7 @@ const router = createBrowserRouter([
       { path: 'crm/user-allocation', element: <Page component={UserAllocationPage} /> },
       { path: 'crm/system-setup', element: <Page component={CRMSystemSetupPage} /> },
       { path: 'crm/reports', element: <Page component={CRMReportsPage} /> },
+      { path: 'crm/integrations', element: <Page component={TenantIntegrationsPage} /> },
 
       // ── Parties & Product Inventory ───────────────────────
       { path: 'parties', element: <Page component={PartiesPage} /> },
@@ -235,6 +238,7 @@ const router = createBrowserRouter([
           { path: 'dashboard', element: <Page component={SuperAdminDashboardPage} /> },
           { path: 'tenants', element: <Page component={SuperAdminTenantsPage} /> },
           { path: 'plans', element: <Page component={SuperAdminPlansPage} /> },
+          { path: 'integrations', element: <Page component={SuperAdminIntegrationsPage} /> },
           { path: 'access-control', element: <Page component={SuperAdminAccessControlPage} /> },
           { path: 'users', element: <Page component={SuperAdminUsersPage} /> },
           { path: 'leads', element: <Page component={SuperAdminLeadsPage} /> },

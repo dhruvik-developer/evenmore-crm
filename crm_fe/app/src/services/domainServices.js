@@ -222,3 +222,16 @@ export const accountsService = {
   getBalanceSheet: (query) => api.get('/accounts/reports/balance-sheet/', { query }),
   getBankAccounts: () => api.get('/accounts/bank-accounts/'),
 };
+
+// ── Lead Source Integrations ──────────────────────────────────────────
+
+export const integrationService = {
+  // Public catalogue of all available integrations (grouped by category)
+  getIntegrationCatalogue: () => api.get('/crm/integrations/catalog/'),
+  // Tenant's connected integrations
+  getTenantIntegrations: () => api.get('/crm/integrations/'),
+  connectIntegration: (data) => api.post('/crm/integrations/', data),
+  getIntegration: (id) => api.get(`/crm/integrations/${id}/`),
+  updateIntegration: (id, data) => api.patch(`/crm/integrations/${id}/`, data),
+  deleteIntegration: (id) => api.delete(`/crm/integrations/${id}/`),
+};

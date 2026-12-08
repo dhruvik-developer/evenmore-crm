@@ -1,20 +1,28 @@
+
 """
 Generic webhook view for provider-agnostic lead ingestion.
 """
 import logging
 import secrets
 from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import status
+from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.viewsets import ViewSet
 from rest_framework.views import APIView
 
-from apps.core.exceptions import ValidationFailed
+from apps.core.exceptions import NotFound, ValidationFailed
 from apps.core.permissions import HasModulePermission
+from apps.core.pagination import envelope
 from apps.core.tenancy import tenant_context
 from apps.crm.models import Lead, LeadSourceIntegration, LeadWebhookEvent
+from .catalog import INTEGRATION_CATALOGUE
+from .registry import get_provider
+from .crypto import encrypt_credentials
 
 from .crypto import encrypt_credentials
 from .registry import get_provider
@@ -276,3 +284,183 @@ class MetaLeadIntegrationStatusView(APIView):
                 "integrations": items,
             }
         )
+
+
+class IntegrationCatalogView(APIView):
+    """
+    Public catalogue of all available lead-source integration options.
+    GET /api/v1/crm/integrations/catalog/
+    Returns integrations grouped by category (Leads & Ads, Business Directories,
+    Real Estate & Builders), with credential requirements per integration.
+    """
+
+    permission_classes = [HasModulePermission]
+    permission_map = {"read": [("view_lead", "manage_pipeline")]}
+
+    def get(self, request):
+        from .catalog import get_categories
+        return Response({"categories": get_categories()})
+
+
+class LeadSourceIntegrationViewSet(viewsets.ViewSet):
+    """
+    Tenant-scoped CRUD for connected lead-source integrations.
+
+    List:   GET  /api/v1/crm/integrations/
+    Get:    GET  /api/v1/crm/integrations/{id}/
+    Create: POST /api/v1/crm/integrations/     (connect a provider)
+    Update: PATCH /api/v1/crm/integrations/{id}/ (update credentials / settings)
+    Delete: DELETE /api/v1/crm/integrations/{id}/ (soft-delete / disconnect)
+    """
+
+    permission_classes = [HasModulePermission]
+    permission_map = {"read": [("view_lead", "manage_pipeline")], "write": ["manage_pipeline"]}
+
+    def list(self, request):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            qs = (
+                LeadSourceIntegration.objects.filter(client_id=client_id, deleted_at__isnull=True)
+                .order_by("provider", "name")
+            )
+            data = [
+                {
+                    "id": str(item.id),
+                    "provider": item.provider,
+                    "name": item.name,
+                    "external_account_id": item.external_account_id,
+                    "is_active": item.is_active,
+                    "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                    "settings": item.settings if isinstance(item.settings, dict) else {},
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in qs
+            ]
+        return Response(envelope(data))
+
+    def retrieve(self, request, pk=None):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            item = LeadSourceIntegration.objects.filter(
+                id=pk, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found.")
+            data = {
+                "id": str(item.id),
+                "provider": item.provider,
+                "name": item.name,
+                "external_account_id": item.external_account_id,
+                "is_active": item.is_active,
+                "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                "settings": item.settings if isinstance(item.settings, dict) else {},
+                "encrypted_credentials": item.encrypted_credentials,
+            }
+        return Response(data)
+
+    def create(self, request):
+        client_id = request.client_id
+        provider = str(request.data.get("provider") or "").strip()
+        name = str(request.data.get("name") or "").strip()
+        external_account_id = str(request.data.get("external_account_id") or "").strip()
+        credentials = request.data.get("credentials") or {}
+        settings = request.data.get("settings") or {}
+        is_active = bool(request.data.get("is_active", True))
+
+        if not provider:
+            raise ValidationFailed("provider is required.")
+        if not name:
+            raise ValidationFailed("name is required.")
+
+        # Validate provider exists in registry
+        if not get_provider(provider):
+            raise ValidationFailed(f"Provider '{provider}' is not supported.")
+
+        encrypted = encrypt_credentials(credentials) if credentials else ""
+
+        with tenant_context(client_id):
+            existing = LeadSourceIntegration.objects.filter(
+                client_id=client_id,
+                provider=provider,
+                external_account_id=external_account_id,
+                deleted_at__isnull=True,
+            ).first()
+            if existing:
+                existing.name = name
+                existing.external_account_id = external_account_id
+                existing.encrypted_credentials = encrypted
+                existing.settings = settings
+                existing.is_active = is_active
+                existing.save(
+                    update_fields=["name", "external_account_id", "encrypted_credentials", "settings", "is_active", "updated_at"]
+                )
+                item = existing
+            else:
+                item = LeadSourceIntegration.objects.create(
+                    client_id=client_id,
+                    provider=provider,
+                    name=name,
+                    external_account_id=external_account_id,
+                    encrypted_credentials=encrypted,
+                    settings=settings,
+                    is_active=is_active,
+                )
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "external_account_id": item.external_account_id,
+            "is_active": item.is_active,
+        }, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, pk=None):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            item = LeadSourceIntegration.objects.filter(
+                id=pk, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found.")
+
+            fields = []
+            if "name" in request.data:
+                item.name = str(request.data["name"]).strip()
+                fields.append("name")
+            if "external_account_id" in request.data:
+                item.external_account_id = str(request.data["external_account_id"]).strip()
+                fields.append("external_account_id")
+            if "credentials" in request.data:
+                item.encrypted_credentials = encrypt_credentials(request.data["credentials"])
+                fields.append("encrypted_credentials")
+            if "settings" in request.data:
+                item.settings = request.data["settings"]
+                fields.append("settings")
+            if "is_active" in request.data:
+                item.is_active = bool(request.data["is_active"])
+                fields.append("is_active")
+
+            if fields:
+                fields.append("updated_at")
+                item.save(update_fields=fields)
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "external_account_id": item.external_account_id,
+            "is_active": item.is_active,
+            "settings": item.settings if isinstance(item.settings, dict) else {},
+        })
+
+    def destroy(self, request, pk=None):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            item = LeadSourceIntegration.objects.filter(
+                id=pk, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found.")
+            item.deleted_at = timezone.now()
+            item.is_active = False
+            item.save(update_fields=["deleted_at", "is_active", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)

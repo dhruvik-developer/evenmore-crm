@@ -18,18 +18,12 @@ import {
     Phone,
     Mail,
     Check,
-    Sparkles,
-    AlertCircle,
-    Copy
+    AlertCircle
 } from 'lucide-react';
 import { validateEmail, validatePhone, validatePincode, validateAccountNumber, validateIFSC } from '../../utils/validators';
 import { validatePartyGSTIN, validatePartyPhone } from '../../utils/partyValidators';
-import { generateTempPassword } from '../../utils/authUtils';
-import { copyToClipboard } from '../../utils/clipboard';
-import { adminSync } from '../../services/adminSync';
 import { partiesService } from '../../services/domainServices';
 import { useERP } from '../../context/ERPContext';
-import { useAppStore } from '../../stores/appStore';
 import { PartyTdsFields } from './PartyTdsFields';
 import { PartyOwnerSelect } from './PartyOwnerFields';
 import { usePartyOwnerOptions } from '../../services/partyOwners';
@@ -52,22 +46,6 @@ const PARTY_TYPES = [
         icon: User,
         activeClass: 'bg-blue-500/10 border-blue-500 text-blue-600 dark:text-blue-400 ring-2 ring-blue-500/20',
         activeIconClass: 'bg-blue-600 text-white',
-    },
-    {
-        id: 'Vendor',
-        label: 'Vendor',
-        subtext: 'Supplier / Provider for Purchase Orders & Bills',
-        icon: Building2,
-        activeClass: 'bg-amber-500/10 border-amber-500 text-amber-600 dark:text-amber-400 ring-2 ring-amber-500/20',
-        activeIconClass: 'bg-amber-600 text-white',
-    },
-    {
-        id: 'Both',
-        label: 'Dual Partner',
-        subtext: 'Both Supplier & Buyer across ERP workflows',
-        icon: Sparkles,
-        activeClass: 'bg-purple-500/10 border-purple-500 text-purple-600 dark:text-purple-400 ring-2 ring-purple-500/20',
-        activeIconClass: 'bg-purple-600 text-white',
     },
 ];
 
@@ -217,15 +195,10 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const [step, setStep] = useState(1);
     const [sameAsBilling, setSameAsBilling] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
-    const hasPermission = useAppStore((s) => s.hasPermission);
     const { companyProfile } = useERP();
     const homeState = companyProfile?.state || '';
     const homeCode = gstStateCode(homeState);
     const [formData, setFormData] = useState(() => getInitialFormData(existingParty, homeState));
-    const [createPortalLogin, setCreatePortalLogin] = useState(false);
-    const [portalPassword, setPortalPassword] = useState('');
-    const [existingPortalUser, setExistingPortalUser] = useState(null);
-    const [copiedPassword, setCopiedPassword] = useState(false);
     const ownerOptions = usePartyOwnerOptions();
 
     useEffect(() => {
@@ -233,7 +206,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
             setStep(1);
             setErrorMsg('');
             setFormData(getInitialFormData(existingParty, homeState));
-            setPortalPassword('');
             if (existingParty?.shippingAddress && existingParty?.billingAddress) {
                 const isIdentical =
                     existingParty.shippingAddress.line1 === existingParty.billingAddress.line1 &&
@@ -242,29 +214,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                 setSameAsBilling(isIdentical);
             } else {
                 setSameAsBilling(true);
-            }
-
-            if (existingParty?.id) {
-                const hasLogin = Boolean(existingParty.hasPortalLogin || existingParty.has_portal_login);
-                setCreatePortalLogin(hasLogin);
-                // The user list is `view_staff`'s; without it the call only 403s.
-                // `hasPortalLogin` above already covers the toggle in that case.
-                const canReadUsers = typeof hasPermission === 'function' && hasPermission('view_staff');
-                (canReadUsers ? adminSync.pull('users') : Promise.resolve(null)).then((users) => {
-                    if (Array.isArray(users)) {
-                        const found = users.find(
-                            (u) => (u.partyId && (u.partyId === existingParty.id || u.partyId === existingParty.code)) ||
-                                   (u.email && existingParty.email && u.email.toLowerCase() === existingParty.email.toLowerCase())
-                        );
-                        if (found) {
-                            setExistingPortalUser(found);
-                            setCreatePortalLogin(true);
-                        }
-                    }
-                }).catch(() => {});
-            } else {
-                setCreatePortalLogin(false);
-                setExistingPortalUser(null);
             }
         }
     // homeState is read when the wizard opens; it is not a reason to reset an open form.
@@ -338,7 +287,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const validateStep = (currentStep) => {
         if (currentStep === 1) {
             if (!formData.type) {
-                setErrorMsg('Entity Role (Customer / Vendor / Dual Partner) is required to proceed.');
+                setErrorMsg('Entity Role (Customer) is required to proceed.');
                 return false;
             }
             if (!formData.name || !formData.name.trim()) {
@@ -365,16 +314,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
             if (!emailRes.isValid) {
                 setErrorMsg(emailRes.message);
                 return false;
-            }
-            if (createPortalLogin) {
-                if (portalPassword && portalPassword.trim().length < 6) {
-                    setErrorMsg('Customer Portal Password must be at least 6 characters.');
-                    return false;
-                }
-                if (!existingPortalUser && !existingParty?.hasPortalLogin && (!portalPassword || !portalPassword.trim())) {
-                    setErrorMsg('Please enter or generate a Login Password for the Customer Portal.');
-                    return false;
-                }
             }
         }
         if (currentStep === 2) {
@@ -498,10 +437,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
         const payload = {
             ...formData,
             contacts: validContacts.length > 0 ? validContacts : undefined,
-            createPortalLogin: Boolean(createPortalLogin),
-            hasPortalLogin: Boolean(createPortalLogin),
-            portalEmail: createPortalLogin ? (formData.email?.trim() || existingParty?.email) : undefined,
-            portalPassword: portalPassword ? portalPassword.trim() : undefined,
             openingBalance: formData.openingBalance === '' ? 0 : Math.abs(Number(formData.openingBalance) || 0),
             balance: formData.balance !== '' && formData.balance !== undefined
                 ? Number(formData.balance)
@@ -633,7 +568,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                 <label className="block font-bold text-text text-xs mb-2">
                                     Entity Role & Classification <span className="text-rose-500">*</span>
                                 </label>
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                                <div className="grid grid-cols-1 gap-3">
                                     {PARTY_TYPES.map((pt) => {
                                         const Icon = pt.icon;
                                         const isSelected = formData.type === pt.id;
@@ -773,86 +708,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                     isNew={!existingParty?.id}
                                     onChange={(ownerId, ownerName) => setFormData((prev) => ({ ...prev, ownerId, ownerName }))}
                                 />
-                            )}
-
-                            {/* Portal Login Credentials Section */}
-                            {(formData.type === 'Customer' || formData.type === 'Both') && (
-                                <div className="p-3.5 bg-blue-50/80 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-900/40 rounded-xl space-y-2">
-                                    <label className="flex items-center gap-2 cursor-pointer font-bold text-text text-xs">
-                                        <input
-                                            type="checkbox"
-                                            checked={createPortalLogin}
-                                            onChange={(e) => {
-                                                setCreatePortalLogin(e.target.checked);
-                                                if (e.target.checked && !portalPassword && !existingPortalUser) {
-                                                    setPortalPassword(generateTempPassword());
-                                                }
-                                            }}
-                                            className="rounded text-primary focus:ring-primary w-4 h-4 cursor-pointer"
-                                        />
-                                        <span>{existingPortalUser || existingParty?.hasPortalLogin ? 'Customer Portal Login Active (Customer Tracking Access)' : 'Create Customer Portal Login (Customer Tracking Access)'}</span>
-                                    </label>
-                                    {createPortalLogin && (
-                                        <div className="space-y-2 pt-1 text-xs">
-                                            {existingPortalUser || existingParty?.hasPortalLogin ? (
-                                                <div className="p-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800/40 text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5 font-medium">
-                                                    <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                                    <span>Portal login active for <strong>{formData.email || existingParty?.email}</strong>. Enter a new password below to reset credentials, or leave blank to keep current password.</span>
-                                                </div>
-                                            ) : (
-                                                <p className="text-[11px] text-primary leading-relaxed">
-                                                    Automatically registers a Customer login account so this partner can track dynamic PMS project progress, milestones, and approve proofs.
-                                                </p>
-                                            )}
-                                            <div>
-                                                <label className="font-bold text-text block mb-1">
-                                                    Login Password {existingPortalUser || existingParty?.hasPortalLogin ? '(leave blank to keep current)' : '*'} <span className="font-normal text-muted">(share with customer)</span>
-                                                </label>
-                                                <div className="flex items-center gap-2">
-                                                    <input
-                                                        type="text"
-                                                        value={portalPassword}
-                                                        onChange={(e) => setPortalPassword(e.target.value)}
-                                                        className="flex-1 p-2 bg-card border border-border rounded-lg text-text font-mono text-xs outline-none focus:ring-1 focus:ring-primary"
-                                                        placeholder={existingPortalUser || existingParty?.hasPortalLogin ? "Enter new password to update (or generate)" : "Enter or generate password"}
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                            setPortalPassword(generateTempPassword());
-                                                            setCopiedPassword(false);
-                                                        }}
-                                                        className="px-3 py-2 bg-soft hover:bg-soft/80 border border-border rounded-lg font-bold text-text text-xs cursor-pointer shadow-xs"
-                                                    >
-                                                        Generate
-                                                    </button>
-                                                    {portalPassword && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => {
-                                                                copyToClipboard(portalPassword);
-                                                                setCopiedPassword(true);
-                                                                setTimeout(() => setCopiedPassword(false), 2000);
-                                                            }}
-                                                            className="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-xs cursor-pointer shadow-xs flex items-center gap-1 transition"
-                                                            title="Copy generated password to clipboard"
-                                                        >
-                                                            {copiedPassword ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                                                            <span>{copiedPassword ? 'Copied' : 'Copy'}</span>
-                                                        </button>
-                                                    )}
-                                                </div>
-                                                <p className="text-[11px] text-muted leading-tight pt-0.5">
-                                                    Saved passwords are encrypted for security and cannot be retrieved in plain text. Click <strong>Generate</strong> (or type a new one) to view, copy, or reset it.
-                                                </p>
-                                                <div className="flex items-center gap-1.5 text-[11px] text-blue-700 dark:text-blue-300 font-medium pt-1">
-                                                    <Mail size={13} className="shrink-0 text-blue-600 dark:text-blue-400" />
-                                                    <span>Customer portal access credentials will be automatically emailed to <strong>{formData.email || 'customer'}</strong> upon saving.</span>
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
                             )}
                         </div>
                     )}

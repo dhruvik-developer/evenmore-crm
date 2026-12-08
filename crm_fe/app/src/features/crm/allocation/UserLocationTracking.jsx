@@ -1,8 +1,10 @@
 import Pagination from '../../../components/ui/Pagination';
 import CrmKpiCard from '../common/CrmKpiCard';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { avatarColorFor } from '../../../services/crmSync';
+import { listUserLocations, postUserLocation } from '../../../services/userLocationService';
 import {
   Search,
   MapPin,
@@ -39,13 +41,83 @@ import {
 
 const PER_PAGE_OPTIONS = [5, 10, 20];
 
+const ONLINE_WINDOW_MS = 15 * 60 * 1000;
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const toRad = (deg) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function formatDurationMs(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '—';
+  const totalMins = Math.round(ms / 60000);
+  const hrs = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
+function formatPingTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatCoords(lat, lng, accuracy) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return '';
+  const acc = Number.isFinite(accuracy) ? ` (±${Math.round(accuracy)}m)` : '';
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}${acc}`;
+}
+
+function toLogEntry(ping) {
+  const lat = Number(ping.latitude);
+  const lng = Number(ping.longitude);
+  const acc = ping.accuracy != null ? Number(ping.accuracy) : null;
+  return {
+    id: ping.id,
+    time: formatPingTime(ping.recordedAt),
+    status: 'GPS Ping',
+    loc: formatCoords(lat, lng, acc) || '—',
+    battery: '—',
+    lat,
+    lng,
+  };
+}
+
 /**
- * The CRM roster as trackable staff. There is no location feed yet, so every
- * person starts without coordinates, activity or device data — the map and the
- * history panels show their empty states until one exists.
+ * Merge a CRM roster member with their day's GPS pings from `/crm/user-locations/`.
  */
-function toStaff(member) {
+function toStaff(member, userPings = []) {
   const name = String(member?.name || '').trim();
+  const sorted = [...userPings].sort(
+    (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()
+  );
+  const latest = sorted[0] || null;
+  const lat = latest ? Number(latest.latitude) : null;
+  const lng = latest ? Number(latest.longitude) : null;
+  const acc = latest?.accuracy != null ? Number(latest.accuracy) : null;
+  const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
+  const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
+
+  let totalDistKm = 0;
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    const d = haversineKm(Number(curr.latitude), Number(curr.longitude), Number(prev.latitude), Number(prev.longitude));
+    if (Number.isFinite(d)) totalDistKm += d;
+  }
+
+  const oldest = sorted[sorted.length - 1];
+  const workedMs =
+    sorted.length > 1 && oldest
+      ? latestMs - new Date(oldest.recordedAt).getTime()
+      : 0;
+
   return {
     id: String(member?.id ?? member?.email ?? name),
     name,
@@ -53,20 +125,48 @@ function toStaff(member) {
     dept: member?.department || '',
     role: member?.designation || member?.role || '',
     phone: member?.phone || '',
-    status: member?.online ? 'Online' : 'Offline',
-    lastSeen: member?.lastSeen || '—',
+    status: latest ? (isOnline ? 'Online' : 'Offline') : (member?.online ? 'Online' : 'Offline'),
+    lastSeen: latest ? formatPingTime(latest.recordedAt) : (member?.lastSeen || '—'),
+    lat: Number.isFinite(lat) ? lat : null,
+    lng: Number.isFinite(lng) ? lng : null,
     x: member?.x ?? null,
     y: member?.y ?? null,
     color: avatarColorFor(member?.id ?? name),
-    loc: member?.location || '',
-    dist: member?.distance || '—',
-    worked: member?.worked || '—',
+    loc: latest ? formatCoords(lat, lng, acc) : (member?.location || ''),
+    dist: sorted.length > 1 ? `${totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : (member?.distance || '—')),
+    worked: workedMs > 0 ? formatDurationMs(workedMs) : (member?.worked || '—'),
     idle: member?.idle || '—',
-    atSite: member?.atSite || '—',
+    atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : (member?.atSite || '—'),
     battery: member?.battery ?? null,
-    activity: Array.isArray(member?.activity) ? member.activity : [],
-    logs: Array.isArray(member?.logs) ? member.logs : [],
+    activity: sorted.slice(0, 8).map((p) => ({
+      id: p.id,
+      title: 'Location Ping',
+      sub: formatCoords(Number(p.latitude), Number(p.longitude), p.accuracy != null ? Number(p.accuracy) : null),
+      time: formatPingTime(p.recordedAt),
+      tone: isOnline ? '#10b981' : '#64748b',
+    })),
+    logs: sorted.map(toLogEntry),
   };
+}
+
+function projectStaffCoordinates(staffList) {
+  const withCoords = staffList.filter((s) => s.lat != null && s.lng != null);
+  if (withCoords.length === 0) return staffList;
+  const lats = withCoords.map((s) => s.lat);
+  const lngs = withCoords.map((s) => s.lng);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs);
+  const maxLng = Math.max(...lngs);
+  const latSpan = maxLat - minLat;
+  const lngSpan = maxLng - minLng;
+
+  return staffList.map((s) => {
+    if (s.lat == null || s.lng == null) return s;
+    const x = lngSpan > 0.0001 ? 15 + ((s.lng - minLng) / lngSpan) * 70 : 50;
+    const y = latSpan > 0.0001 ? 15 + ((maxLat - s.lat) / latSpan) * 70 : 50;
+    return { ...s, x: +x.toFixed(2), y: +y.toFixed(2) };
+  });
 }
 
 function todayISO() {
@@ -96,19 +196,12 @@ function downloadCsv(filename, rows) {
 }
 
 export default function UserLocationTracking() {
+  const currentUser = useAppStore((s) => s.currentUser);
   const roster = useCrmStore((s) => s.teamMembers);
-  const STAFF = useMemo(() => {
-    const seen = new Set();
-    return (roster || [])
-      .filter((m) => {
-        const key = String(m?.id ?? m?.email ?? m?.name ?? '');
-        if (!key || seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      })
-      .map(toStaff);
-  }, [roster]);
-  const DEPTS = useMemo(() => [...new Set(STAFF.map((s) => s.dept).filter(Boolean))], [STAFF]);
+  const [date, setDate] = useState(todayISO);
+  const [pings, setPings] = useState([]);
+  const [sharingLocation, setSharingLocation] = useState(false);
+
   const [search, setSearch] = useState('');
   const [dept, setDept] = useState('All');
   const [status, setStatus] = useState('All');
@@ -120,7 +213,6 @@ export default function UserLocationTracking() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
   const [reportsOpen, setReportsOpen] = useState(false);
-  const [date, setDate] = useState(todayISO);
   const [updatedAt, setUpdatedAt] = useState(nowLabel);
   const [ping, setPing] = useState(0);
 
@@ -130,15 +222,69 @@ export default function UserLocationTracking() {
   const [messageText, setMessageText] = useState('');
   const [historyModalStaff, setHistoryModalStaff] = useState(null);
   const [historyDate, setHistoryDate] = useState(todayISO);
+  const [historyLogs, setHistoryLogs] = useState(null);
+
+  const loadLocations = useCallback(async () => {
+    try {
+      const rows = await listUserLocations({ date });
+      setPings(rows);
+      setUpdatedAt(nowLabel());
+      setPing((p) => p + 1);
+    } catch {
+      // Keep existing pings visible if a background poll fails.
+    }
+  }, [date]);
 
   useEffect(() => {
-    if (!live) return;
+    loadLocations();
+  }, [loadLocations]);
+
+  useEffect(() => {
+    if (!live) return undefined;
     const t = setInterval(() => {
-      setPing((p) => p + 1);
-      setUpdatedAt(nowLabel());
+      loadLocations();
     }, 10000);
     return () => clearInterval(t);
-  }, [live]);
+  }, [live, loadLocations]);
+
+  useEffect(() => {
+    if (!historyModalStaff) {
+      setHistoryLogs(null);
+      return undefined;
+    }
+    let cancelled = false;
+    listUserLocations({ userId: historyModalStaff.id, date: historyDate })
+      .then((rows) => {
+        if (!cancelled) setHistoryLogs(rows.map(toLogEntry));
+      })
+      .catch(() => {
+        if (!cancelled) setHistoryLogs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [historyModalStaff, historyDate]);
+
+  const STAFF = useMemo(() => {
+    const byUser = new Map();
+    for (const row of pings) {
+      const uid = String(row.userId || '');
+      if (!uid) continue;
+      if (!byUser.has(uid)) byUser.set(uid, []);
+      byUser.get(uid).push(row);
+    }
+    const seen = new Set();
+    const mapped = (roster || [])
+      .filter((m) => {
+        const key = String(m?.id ?? m?.email ?? m?.name ?? '');
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((m) => toStaff(m, byUser.get(String(m?.id ?? '')) || []));
+    return projectStaffCoordinates(mapped);
+  }, [roster, pings]);
+  const DEPTS = useMemo(() => [...new Set(STAFF.map((s) => s.dept).filter(Boolean))], [STAFF]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -205,7 +351,39 @@ export default function UserLocationTracking() {
 
   function handleOpenHistory(staff) {
     if (!staff && !selected) return;
+    setHistoryDate(date);
     setHistoryModalStaff(staff || selected);
+  }
+
+  function handleShareMyLocation() {
+    if (!navigator.geolocation) {
+      showToast('Geolocation is not supported by this browser.');
+      return;
+    }
+    setSharingLocation(true);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          await postUserLocation({
+            userId: currentUser?.id,
+            lat: pos.coords.latitude,
+            lng: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          });
+          await loadLocations();
+          showToast('Your live GPS location has been recorded!');
+        } catch {
+          showToast('Failed to save your location ping.');
+        } finally {
+          setSharingLocation(false);
+        }
+      },
+      (err) => {
+        setSharingLocation(false);
+        showToast(err?.message || 'Unable to access browser location.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
   }
 
   function exportExcel() {
@@ -249,6 +427,14 @@ export default function UserLocationTracking() {
           </label>
           <button
             type="button"
+            onClick={handleShareMyLocation}
+            disabled={sharingLocation}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold transition cursor-pointer"
+          >
+            <LocateFixed size={14} /> {sharingLocation ? 'Locating...' : 'Share My Location'}
+          </button>
+          <button
+            type="button"
             onClick={() => setLive((v) => !v)}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${live ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
           >
@@ -287,7 +473,7 @@ export default function UserLocationTracking() {
           <option value="Offline">Offline</option>
         </select>
         <button type="button" onClick={() => { setSearch(''); setDept('All'); setStatus('All'); showToast('Filters reset'); }} className="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">Reset</button>
-        <button type="button" onClick={() => { setPing((p) => p + 1); showToast('Live location data refreshed!'); }} className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
+        <button type="button" onClick={() => { loadLocations(); showToast('Live location data refreshed!'); }} className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer">
           <RefreshCw size={13} /> Auto Refresh
         </button>
         <button type="button" onClick={exportExcel} className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition cursor-pointer">
@@ -445,7 +631,19 @@ export default function UserLocationTracking() {
                 <div className="rounded-xl border border-slate-200 p-3">
                   <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5"><MapPin size={13} className="text-blue-500" /> Current Location</p>
                   <p className="text-[11px] text-slate-500 mt-1">{selected.loc || 'Location not available'}</p>
-                  <button type="button" onClick={() => handleLocateStaff(selected)} className="text-[11px] font-bold text-blue-600 mt-1 cursor-pointer">View on Map</button>
+                  <div className="flex items-center gap-3 mt-1">
+                    <button type="button" onClick={() => handleLocateStaff(selected)} className="text-[11px] font-bold text-blue-600 cursor-pointer">View on Map</button>
+                    {selected.lat != null && selected.lng != null && (
+                      <a
+                        href={`https://www.google.com/maps?q=${selected.lat},${selected.lng}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[11px] font-bold text-emerald-600 hover:underline"
+                      >
+                        Open in Google Maps
+                      </a>
+                    )}
+                  </div>
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 text-center">
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><Footprints size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Distance</p><strong className="text-xs text-slate-800">{selected.dist}</strong></div>
@@ -620,10 +818,10 @@ export default function UserLocationTracking() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
-                      {historyModalStaff.logs.length === 0 && (
+                      {(historyLogs ?? historyModalStaff.logs).length === 0 && (
                         <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">No location history for this date.</td></tr>
                       )}
-                      {historyModalStaff.logs.map((log, idx) => (
+                      {(historyLogs ?? historyModalStaff.logs).map((log, idx) => (
                         <tr key={idx} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 font-mono text-slate-500 font-semibold">{log.time}</td>
                           <td className="px-3 py-2.5 font-bold text-slate-800">{log.status}</td>
@@ -637,7 +835,7 @@ export default function UserLocationTracking() {
               </div>
             </div>
             <div className="flex justify-between items-center px-5 py-3.5 bg-slate-50 border-t border-slate-100">
-              <button type="button" onClick={() => downloadCsv(`location_history_${historyModalStaff.id}.csv`, [['Time', 'Status', 'Location', 'Battery'], ...historyModalStaff.logs.map((l) => [l.time, l.status, l.loc, l.battery])])} className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer">
+              <button type="button" onClick={() => downloadCsv(`location_history_${historyModalStaff.id}.csv`, [['Time', 'Status', 'Location', 'Battery'], ...(historyLogs ?? historyModalStaff.logs).map((l) => [l.time, l.status, l.loc, l.battery])])} className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer">
                 <Download size={13} /> Export Route Log
               </button>
               <button type="button" onClick={() => setHistoryModalStaff(null)} className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer">

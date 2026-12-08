@@ -1730,6 +1730,18 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         serializer.validated_data["deal_number"] = allocate_number(
             self.request.user.client, "DEAL"
         )
+        if not self.request.data.get("stage"):
+            first_stage = (
+                Stage.objects.filter(
+                    client_id=self.request.user.client_id,
+                    is_active=True,
+                    deleted_at__isnull=True,
+                )
+                .order_by("sequence", "name")
+                .first()
+            )
+            if first_stage:
+                serializer.validated_data["stage"] = first_stage.name
         deal = super().perform_create(serializer)
         DealActivity.objects.create(
             deal=deal, type="created", description="Deal created", actor=self.request.user
@@ -1743,7 +1755,12 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
             raise PermissionDenied("Only an admin can reopen a lost deal.")
         deal = super().perform_update(serializer)
         if deal.stage != previous:
-            if deal.stage in ("Won", "Lost") and deal.closed_at is None:
+            is_closed_stage = deal.stage in ("Won", "Lost") or Stage.objects.filter(
+                client_id=deal.client_id,
+                name__iexact=deal.stage,
+                deleted_at__isnull=True,
+            ).filter(Q(is_won=True) | Q(is_lost=True)).exists()
+            if is_closed_stage and deal.closed_at is None:
                 deal.closed_at = timezone.now()
                 deal.save(update_fields=["closed_at", "updated_at"])
             DealActivity.objects.create(
@@ -2311,11 +2328,22 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
 
     def create(self, request):
         """Mobile ping ``{ userId, lat, lng, accuracy, recordedAt }``."""
+        lat = request.data.get("lat")
+        if lat is None:
+            lat = request.data.get("latitude")
+        lng = request.data.get("lng")
+        if lng is None:
+            lng = request.data.get("longitude")
+        if lat is None or lng is None or lat == "" or lng == "":
+            raise ValidationFailed(
+                "Latitude and longitude are required.",
+                field_errors={"lat": ["Provide both lat and lng."]},
+            )
         row = UserLocation.objects.create(
             client_id=request.client_id,
             user_id=request.data.get("userId") or request.user.id,
-            latitude=request.data.get("lat") or request.data.get("latitude"),
-            longitude=request.data.get("lng") or request.data.get("longitude"),
+            latitude=lat,
+            longitude=lng,
             accuracy=request.data.get("accuracy"),
             recorded_at=request.data.get("recordedAt") or timezone.now(),
         )

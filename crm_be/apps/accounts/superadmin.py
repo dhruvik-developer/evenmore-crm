@@ -12,7 +12,7 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.exceptions import NotAuthenticated, PermissionDenied, ValidationFailed
+from apps.core.exceptions import NotAuthenticated, NotFound, PermissionDenied, ValidationFailed
 from apps.core.pagination import envelope
 from apps.core.tenancy import bypass_rls_context, tenant_context
 from apps.core.tenant_setup import bootstrap_configuration
@@ -750,3 +750,172 @@ class SuperAdminAccessControlView(APIView):
                 "permissions": permissions,
                 "roleSummary": role_summary,
             })
+
+
+# ---------------------------------------------------------------------------
+# SuperAdmin cross-tenant integration management
+# ---------------------------------------------------------------------------
+class SuperAdminIntegrationCatalogView(APIView):
+    """Global integration catalogue for the SuperAdmin portal."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        from apps.crm.integrations.catalog import get_categories
+        return Response({"categories": get_categories()})
+
+
+class SuperAdminTenantIntegrationsView(APIView):
+    """
+    List all integrations for a specific tenant (SuperAdmin view).
+    GET /api/v1/superadmin/clients/{client_id}/integrations/
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request, client_id):
+        with bypass_rls_context():
+            from apps.crm.models import LeadSourceIntegration
+            qs = (
+                LeadSourceIntegration.objects.filter(
+                    client_id=client_id, deleted_at__isnull=True
+                )
+                .order_by("provider", "name")
+            )
+            data = [
+                {
+                    "id": str(item.id),
+                    "provider": item.provider,
+                    "name": item.name,
+                    "external_account_id": item.external_account_id,
+                    "is_active": item.is_active,
+                    "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                    "settings": item.settings if isinstance(item.settings, dict) else {},
+                    "has_credentials": bool(item.encrypted_credentials),
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in qs
+            ]
+        return Response(envelope(data))
+
+
+class SuperAdminSetIntegrationCredentialsView(APIView):
+    """
+    Set / update API keys and credentials for a tenant's integration.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/credentials/
+    Body: { "credentials": { "access_token": "...", "api_key": "...", ... } }
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        credentials = request.data.get("credentials")
+        if not isinstance(credentials, dict):
+            raise ValidationFailed("credentials must be a JSON object.")
+
+        from apps.crm.models import LeadSourceIntegration
+        from apps.crm.integrations.crypto import encrypt_credentials
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+
+            item.encrypted_credentials = encrypt_credentials(credentials)
+            item.is_active = True
+            item.save(update_fields=["encrypted_credentials", "is_active", "updated_at"])
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "has_credentials": True,
+            "is_active": item.is_active,
+        })
+
+
+class SuperAdminToggleIntegrationView(APIView):
+    """
+    Activate / deactivate an integration for a tenant.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/toggle/
+    Body: { "is_active": true/false }
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        is_active = bool(request.data.get("is_active", True))
+
+        from apps.crm.models import LeadSourceIntegration
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+
+            item.is_active = is_active
+            item.save(update_fields=["is_active", "updated_at"])
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "is_active": item.is_active,
+        })
+
+
+class SuperAdminAllIntegrationsView(APIView):
+    """
+    Platform-wide list of all tenant integrations (SuperAdmin overview).
+    GET /api/v1/superadmin/integrations/
+    Query params: search, provider, clientId, is_active
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            from apps.crm.models import LeadSourceIntegration
+            qs = (
+                LeadSourceIntegration.objects.filter(deleted_at__isnull=True)
+                .select_related("client")
+                .order_by("-created_at")
+            )
+            search = (request.query_params.get("search") or "").strip()
+            if search:
+                qs = qs.filter(
+                    Q(name__icontains=search)
+                    | Q(provider__icontains=search)
+                    | Q(external_account_id__icontains=search)
+                    | Q(client__name__icontains=search)
+                )
+            provider_filter = (request.query_params.get("provider") or "").strip()
+            if provider_filter:
+                qs = qs.filter(provider=provider_filter)
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+            is_active = (request.query_params.get("is_active") or "").strip()
+            if is_active:
+                qs = qs.filter(is_active=(is_active.lower() == "true"))
+
+            data = [
+                {
+                    "id": str(item.id),
+                    "provider": item.provider,
+                    "name": item.name,
+                    "external_account_id": item.external_account_id,
+                    "is_active": item.is_active,
+                    "has_credentials": bool(item.encrypted_credentials),
+                    "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                    "clientId": str(item.client_id),
+                    "clientName": item.client.name if item.client else "",
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in qs[:200]
+            ]
+        return Response(envelope(data))

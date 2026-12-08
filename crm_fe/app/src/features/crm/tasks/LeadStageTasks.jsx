@@ -139,6 +139,11 @@ function stagesWithTasks(stages, stageTasks) {
 export default function LeadStageTasks({ leadForms = [] }) {
   const storeStages = useCrmStore((s) => s.stages);
   const storeStageTasks = useCrmStore((s) => s.stageTasks);
+  const storeForms = useCrmStore((s) => s.forms);
+  const availableForms = useMemo(() => {
+    const list = (storeForms && storeForms.length > 0 ? storeForms : leadForms) || [];
+    return list.filter((f) => f && f.isActive !== false && f.is_active !== false);
+  }, [storeForms, leadForms]);
   const [stages, setStages] = useState([]);
 
   useEffect(() => {
@@ -272,6 +277,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
     repeats: "",
     dueIn: "",
     defaultTime: "",
+    formId: "",
   };
 
   function getDraft(stageId) {
@@ -319,6 +325,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
               repeats: draft.repeats === "" ? 14 : Number(draft.repeats) || 0,
               dueIn: draft.dueIn === "" ? linked.dueIn ?? 0 : Number(draft.dueIn) || 0,
               defaultTime: draft.defaultTime || null,
+              formId: draft.formId || null,
             },
           ],
         };
@@ -357,6 +364,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
                   dueIn: form.dueIn === "" ? linked.dueIn ?? 0 : Number(form.dueIn) || 0,
                   // "Default Time": the time of day generated tasks are due.
                   defaultTime: form.time || null,
+                  formId: form.formId || null,
                 },
               ],
             }
@@ -698,6 +706,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
                           <th className="px-3 py-3 w-32">MAX REPEATS</th>
                           <th className="px-3 py-3 w-32">DUE IN (DAYS)</th>
                           <th className="px-3 py-3 w-32">DEFAULT TIME</th>
+                          <th className="px-3 py-3 w-44">LINKED FORM</th>
                           <th className="px-3 py-3 w-40 text-right"></th>
                         </tr>
                       </thead>
@@ -796,6 +805,21 @@ export default function LeadStageTasks({ leadForms = [] }) {
                                   className="w-28 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs"
                                 />
                               </td>
+                              <td className="px-3 py-2.5">
+                                <select
+                                  aria-label="Linked form"
+                                  value={task.formId != null ? String(task.formId) : ""}
+                                  onChange={(e) =>
+                                    updateTask(stage.id, task.id, "formId", e.target.value || null)
+                                  }
+                                  className="w-40 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs cursor-pointer"
+                                >
+                                  <option value="">No form</option>
+                                  {availableForms.map((f) => (
+                                    <option key={f.id} value={String(f.id)}>{f.name}</option>
+                                  ))}
+                                </select>
+                              </td>
                               <td className="px-3 py-2.5 whitespace-nowrap text-right">
                                 <div className="inline-flex items-center gap-2">
                                   <button
@@ -891,6 +915,19 @@ export default function LeadStageTasks({ leadForms = [] }) {
                               className="w-28 bg-white border border-slate-200 rounded-lg px-3 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs"
                             />
                           </td>
+                          <td className="px-3 py-2.5">
+                            <select
+                              aria-label="Draft linked form"
+                              value={draft.formId || ""}
+                              onChange={(e) => updateDraft(stage.id, "formId", e.target.value)}
+                              className="w-40 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:border-blue-500 shadow-2xs cursor-pointer"
+                            >
+                              <option value="">No form</option>
+                              {availableForms.map((f) => (
+                                <option key={f.id} value={String(f.id)}>{f.name}</option>
+                              ))}
+                            </select>
+                          </td>
                           <td className="px-3 py-2.5 whitespace-nowrap text-right">
                             <button
                               type="button"
@@ -932,6 +969,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
         roleNames={roleNames}
         canManageMasters={canOpenPath("/crm/leads/tasks-master", permissions, currentUser)}
         onRefreshMasters={loadLibrary}
+        forms={availableForms}
         onCreate={createFromModal}
       />
       <StageTasksGuideModal isOpen={isGuideOpen} onClose={() => setIsGuideOpen(false)} />
