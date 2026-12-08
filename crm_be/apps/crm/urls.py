@@ -19,6 +19,7 @@ router.register("deal-stages", views.DealStageViewSet, basename="crm-deal-stages
 router.register("stage-tasks", views.StageTaskViewSet, basename="crm-stage-tasks")
 router.register("master-tasks", views.MasterTaskViewSet, basename="crm-master-tasks")
 router.register("tasks", views.TaskViewSet, basename="crm-tasks")
+router.register("meetings", views.MeetingViewSet, basename="crm-meetings")
 router.register(
     "task-allocations", views.TaskAllocationViewSet, basename="crm-task-allocations"
 )
@@ -34,6 +35,8 @@ router.register(
 )
 router.register("user-locations", views.UserLocationViewSet, basename="crm-user-locations")
 router.register("forms", views.FormViewSet, basename="crm-forms")
+router.register("greeting-templates", views.GreetingTemplateViewSet, basename="crm-greeting-templates")
+router.register("greeting-logs", views.GreetingLogViewSet, basename="crm-greeting-logs")
 
 urlpatterns = [
     path("webhooks/<str:provider>/", LeadWebhookView.as_view(), name="crm-lead-webhook"),
@@ -48,6 +51,8 @@ urlpatterns = [
     path("setup/", views.CrmSetupView.as_view(), name="crm-setup"),
     path("dashboard/", views.CrmDashboardView.as_view(), name="crm-dashboard"),
     path("reminders/", views.ReminderView.as_view(), name="crm-reminders"),
+    path("calendar/", views.CalendarFeedView.as_view(), name="crm-calendar"),
+    path("greetings/upcoming/", views.UpcomingCelebrationsView.as_view(), name="crm-greetings-upcoming"),
     path("reports/<str:report_key>/", views.CrmReportView.as_view(), name="crm-reports"),
     path("calling-report/", views.CallingReportView.as_view(), name="crm-calling-report"),
     path("", include(router.urls)),

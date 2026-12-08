@@ -50,6 +50,7 @@ KEPT_MODELS = {
     "crm.StageTask",
     "crm.Form",
     "crm.UserAllocation",
+    "crm.GreetingTemplate",
     "pms.Department",
     "pms.StageConfig",
     "pms.Settings",

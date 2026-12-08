@@ -210,6 +210,8 @@ class UserSerializer(BaseModelSerializer):
     )
     avatar = serializers.CharField(source="avatar_url", required=False, allow_null=True)
     joinedDate = serializers.DateField(source="joined_date", required=False, allow_null=True)
+    dateOfBirth = serializers.DateField(source="date_of_birth", required=False, allow_null=True)
+    greetingOptOut = serializers.BooleanField(source="greeting_opt_out", required=False)
     lastLogin = serializers.DateTimeField(source="last_login_at", read_only=True)
     partyId = TenantPrimaryKeyRelatedField(
         source="party", model="masters.Party", required=False, allow_null=True
@@ -223,7 +225,7 @@ class UserSerializer(BaseModelSerializer):
         model = User
         fields = [
             "id", "name", "email", "phone", "role", "roleId", "department", "status",
-            "joinedDate", "lastLogin", "employeeId", "employeeRecordId", "employeeName",
+            "joinedDate", "dateOfBirth", "greetingOptOut", "lastLogin", "employeeId", "employeeRecordId", "employeeName",
             "location", "reportingManager",
             "reportingManagerId", "avatar", "permissions", "crm_roles", "password",
             "partyId", "partyName", "isCustomer",

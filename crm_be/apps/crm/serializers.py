@@ -20,6 +20,8 @@ from .models import (
     DealStage,
     Form,
     FormSubmission,
+    GreetingLog,
+    GreetingTemplate,
     Industry,
     Lead,
     LeadCall,
@@ -34,6 +36,7 @@ from .models import (
     LeadUser,
     LostReason,
     MasterTask,
+    Meeting,
     Source,
     Stage,
     StageTask,
@@ -1163,3 +1166,120 @@ class FormSubmissionSerializer(BaseModelSerializer):
     class Meta:
         model = FormSubmission
         fields = ["id", "form", "payload", "lead", "submitted_at"]
+
+
+class MeetingSerializer(BaseModelSerializer):
+    meetingType = serializers.CharField(source="meeting_type", default="Video Call")
+    startAt = serializers.DateTimeField(source="start_at")
+    endAt = serializers.DateTimeField(source="end_at")
+    meetingLink = serializers.CharField(
+        source="meeting_link", required=False, allow_null=True, allow_blank=True
+    )
+    organizerId = TenantPrimaryKeyRelatedField(
+        source="organizer", model="accounts.User", required=False, allow_null=True
+    )
+    organizerName = serializers.CharField(
+        source="organizer.name", read_only=True, default=None
+    )
+    attendeeIds = TenantPrimaryKeyRelatedField(
+        source="attendees",
+        model="accounts.User",
+        many=True,
+        required=False,
+    )
+    attendeeNames = serializers.SerializerMethodField()
+    leadId = TenantPrimaryKeyRelatedField(
+        source="lead", model="crm.Lead", required=False, allow_null=True
+    )
+    leadName = serializers.CharField(source="lead.name", read_only=True, default=None)
+    dealId = TenantPrimaryKeyRelatedField(
+        source="deal", model="crm.Deal", required=False, allow_null=True
+    )
+    dealTitle = serializers.CharField(source="deal.title", read_only=True, default=None)
+
+    class Meta:
+        model = Meeting
+        fields = [
+            "id",
+            "title",
+            "description",
+            "meetingType",
+            "status",
+            "startAt",
+            "endAt",
+            "location",
+            "meetingLink",
+            "organizerId",
+            "organizerName",
+            "attendeeIds",
+            "attendeeNames",
+            "leadId",
+            "leadName",
+            "dealId",
+            "dealTitle",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_attendeeNames(self, obj):
+        return [u.name for u in obj.attendees.all()]
+
+    def validate(self, attrs):
+        start_at = attrs.get("start_at", getattr(self.instance, "start_at", None))
+        end_at = attrs.get("end_at", getattr(self.instance, "end_at", None))
+        if start_at and end_at and end_at <= start_at:
+            raise serializers.ValidationError(
+                {"endAt": "End time must be after start time."}
+            )
+        return attrs
+
+
+class GreetingTemplateSerializer(BaseModelSerializer):
+    """Dynamic greeting template for customers and employees."""
+
+    class Meta:
+        model = GreetingTemplate
+        fields = [
+            "id",
+            "name",
+            "audience",
+            "greeting_type",
+            "channel",
+            "trigger_mode",
+            "subject",
+            "body_html",
+            "body_text",
+            "banner_url",
+            "accent_color",
+            "is_active",
+            "is_default",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["is_default", "created_at", "updated_at"]
+
+
+class GreetingLogSerializer(BaseModelSerializer):
+    """Audit log row for sent/failed greetings."""
+
+    templateName = serializers.CharField(source="template.name", read_only=True, default=None)
+
+    class Meta:
+        model = GreetingLog
+        fields = [
+            "id",
+            "template",
+            "templateName",
+            "recipient_type",
+            "recipient_id",
+            "recipient_name",
+            "recipient_email",
+            "channel",
+            "subject",
+            "status",
+            "error_message",
+            "occasion_year",
+            "sent_at",
+        ]
+        read_only_fields = fields

@@ -197,7 +197,17 @@ class PartyContactSerializer(BaseModelSerializer):
 
     class Meta:
         model = PartyContact
-        fields = ["id", "name", "role", "phone", "email", "is_primary"]
+        fields = [
+            "id",
+            "name",
+            "role",
+            "phone",
+            "email",
+            "date_of_birth",
+            "anniversary_date",
+            "greeting_opt_out",
+            "is_primary",
+        ]
 
     def validate_phone(self, value):
         # BUG-086: contacts typed on a new party get the strict Indian-number
