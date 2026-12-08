@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv
+venv/
+.vscode
+__pycache__/
+*.py[cod]
+*.egg-info/
+media/
+staticfiles/
+*.log
+.DS_Store
+Thumbs.db
+ehthumbs.db
+desktop.ini
+SAAS_MULTITENANT_GUIDE.md

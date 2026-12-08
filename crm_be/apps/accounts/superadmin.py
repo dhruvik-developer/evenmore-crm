@@ -1,0 +1,752 @@
+"""Platform super-admin endpoints for managing SaaS tenants, plans, subscriptions, and platform overview."""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db import transaction
+from django.db.models import Count, Q
+from django.utils import timezone
+from django.utils.text import slugify
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.permissions import BasePermission
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.core.exceptions import NotAuthenticated, PermissionDenied, ValidationFailed
+from apps.core.pagination import envelope
+from apps.core.tenancy import bypass_rls_context, tenant_context
+from apps.core.tenant_setup import bootstrap_configuration
+from apps.crm.models import Lead
+
+from .authentication import build_tokens
+from .models import Client, Permission, Plan, Role, Subscription, User, UserSession
+from .permission_catalogue import seed_roles, sync_permissions
+from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans
+from .serializers import ClientSerializer, UserSerializer
+
+
+class IsPlatformSuperAdmin(BasePermission):
+    """Allow access only to active platform superusers (``is_superuser=True``)."""
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            raise NotAuthenticated()
+        if getattr(user, "status", "Active") != "Active" or getattr(user, "deleted_at", None) is not None:
+            raise PermissionDenied("This account is not active.", code="ACCOUNT_INACTIVE")
+        if not getattr(user, "is_superuser", False):
+            raise PermissionDenied(
+                "Platform super-admin access is required.",
+                code="SUPERADMIN_REQUIRED",
+            )
+        return True
+
+
+# ---------------------------------------------------------------------------
+# Serializers
+# ---------------------------------------------------------------------------
+class PlanSerializer(serializers.ModelSerializer):
+    priceMonthly = serializers.DecimalField(source="price_monthly", max_digits=12, decimal_places=2)
+    priceYearly = serializers.DecimalField(source="price_yearly", max_digits=12, decimal_places=2)
+    maxUsers = serializers.IntegerField(source="max_users")
+    maxLeads = serializers.IntegerField(source="max_leads")
+    maxStorageMb = serializers.IntegerField(source="max_storage_mb")
+    featurePrices = serializers.JSONField(source="feature_prices", required=False)
+    isActive = serializers.BooleanField(source="is_active", required=False)
+    sortOrder = serializers.IntegerField(source="sort_order", required=False)
+    tenantCount = serializers.SerializerMethodField()
+    createdAt = serializers.DateTimeField(source="created_at", read_only=True)
+    updatedAt = serializers.DateTimeField(source="updated_at", read_only=True)
+
+    class Meta:
+        model = Plan
+        fields = [
+            "id",
+            "code",
+            "name",
+            "description",
+            "priceMonthly",
+            "priceYearly",
+            "currency",
+            "maxUsers",
+            "maxLeads",
+            "maxStorageMb",
+            "features",
+            "featurePrices",
+            "isActive",
+            "sortOrder",
+            "tenantCount",
+            "createdAt",
+            "updatedAt",
+        ]
+
+    def get_tenantCount(self, plan):
+        return plan.subscriptions.filter(client__deleted_at__isnull=True).count()
+
+
+class SubscriptionSerializer(serializers.ModelSerializer):
+    planId = serializers.UUIDField(source="plan_id", read_only=True)
+    planCode = serializers.CharField(source="plan.code", read_only=True)
+    planName = serializers.CharField(source="plan.name", read_only=True)
+    billingCycle = serializers.CharField(source="billing_cycle")
+    customPrice = serializers.DecimalField(
+        source="custom_price", max_digits=12, decimal_places=2, allow_null=True, required=False
+    )
+    effectiveMonthlyPrice = serializers.SerializerMethodField()
+    trialEndsAt = serializers.DateTimeField(source="trial_ends_at", allow_null=True, required=False)
+    currentPeriodStart = serializers.DateTimeField(source="current_period_start", required=False)
+    currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
+
+    class Meta:
+        model = Subscription
+        fields = [
+            "id",
+            "planId",
+            "planCode",
+            "planName",
+            "status",
+            "billingCycle",
+            "customPrice",
+            "effectiveMonthlyPrice",
+            "trialEndsAt",
+            "currentPeriodStart",
+            "currentPeriodEnd",
+            "notes",
+        ]
+
+    def get_effectiveMonthlyPrice(self, sub):
+        if sub.custom_price is not None:
+            return float(sub.custom_price)
+        if sub.billing_cycle == "yearly":
+            return round(float(sub.plan.price_yearly) / 12.0, 2)
+        return float(sub.plan.price_monthly)
+
+
+class SuperAdminClientDetailSerializer(ClientSerializer):
+    subscription = serializers.SerializerMethodField()
+
+    class Meta(ClientSerializer.Meta):
+        fields = ClientSerializer.Meta.fields + ["subscription"]
+
+    def get_subscription(self, client):
+        sub = getattr(client, "subscription", None)
+        if not sub:
+            return None
+        return SubscriptionSerializer(sub).data
+
+
+class SuperAdminClientCreateSerializer(serializers.Serializer):
+    """Payload to create and provision a new SaaS tenant with its initial admin & subscription."""
+
+    name = serializers.CharField(max_length=200)
+    slug = serializers.SlugField(max_length=120, required=False, allow_blank=True)
+    plan = serializers.CharField(max_length=80, required=False, default="Starter")
+    plan_id = serializers.UUIDField(required=False, allow_null=True)
+    billing_cycle = serializers.ChoiceField(
+        choices=Subscription.BILLING_CYCLES, required=False, default="monthly"
+    )
+    subscription_status = serializers.ChoiceField(
+        choices=Subscription.STATUSES, required=False, default="active"
+    )
+    duration_days = serializers.IntegerField(min_value=1, max_value=3650, required=False, default=30)
+    custom_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True
+    )
+    status = serializers.ChoiceField(choices=Client.STATUSES, required=False, default="Active")
+    timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
+    currency = serializers.CharField(max_length=3, required=False, default="INR")
+    fy_start_month = serializers.IntegerField(min_value=1, max_value=12, required=False, default=4)
+
+    contact_name = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    contact_email = serializers.EmailField(required=False, allow_blank=True, allow_null=True)
+    contact_phone = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    industry = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    notes = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+    is_demo = serializers.BooleanField(required=False, default=False)
+
+    admin_name = serializers.CharField(max_length=150, required=False, default="Administrator")
+    admin_email = serializers.EmailField()
+    admin_password = serializers.CharField(write_only=True, min_length=8)
+
+    def validate_slug(self, value):
+        cleaned = slugify(value or "")
+        if cleaned and Client.objects.filter(slug=cleaned).exists():
+            raise serializers.ValidationError("A company with this slug already exists.")
+        return cleaned
+
+    def validate_admin_email(self, value):
+        return value.strip().lower()
+
+
+class AssignPlanSerializer(serializers.Serializer):
+    plan_id = serializers.UUIDField()
+    billing_cycle = serializers.ChoiceField(
+        choices=Subscription.BILLING_CYCLES, required=False, default="monthly"
+    )
+    status = serializers.ChoiceField(
+        choices=Subscription.STATUSES, required=False, default="active"
+    )
+    duration_days = serializers.IntegerField(min_value=1, max_value=3650, required=False)
+    custom_price = serializers.DecimalField(
+        max_digits=12, decimal_places=2, required=False, allow_null=True
+    )
+    notes = serializers.CharField(required=False, allow_blank=True, default="")
+
+
+def _unique_slug(name, explicit_slug=""):
+    base = slugify(explicit_slug or name) or "tenant"
+    candidate = base[:120]
+    counter = 1
+    while Client.objects.filter(slug=candidate).exists():
+        suffix = f"-{counter}"
+        candidate = f"{base[: 120 - len(suffix)]}{suffix}"
+        counter += 1
+    return candidate
+
+
+def _resolve_plan(plan_id=None, plan_name=None):
+    ensure_default_plans()
+    if plan_id:
+        plan = Plan.objects.filter(pk=plan_id).first()
+        if plan:
+            return plan
+    if plan_name:
+        plan = Plan.objects.filter(
+            Q(code__iexact=plan_name.strip()) | Q(name__iexact=plan_name.strip())
+        ).first()
+        if plan:
+            return plan
+    return Plan.objects.order_by("sort_order", "price_monthly").first()
+
+
+def provision_tenant(validated_data):
+    """Create a Client, Subscription, seed roles/permissions/config, and create its tenant admin."""
+    with bypass_rls_context():
+        slug = validated_data.get("slug") or _unique_slug(validated_data["name"])
+        plan = _resolve_plan(validated_data.get("plan_id"), validated_data.get("plan"))
+        billing_cycle = validated_data.get("billing_cycle") or "monthly"
+        sub_status = validated_data.get("subscription_status") or "active"
+        default_days = 365 if billing_cycle == "yearly" else 30
+        if sub_status == "trialing":
+            default_days = 14
+        duration_days = validated_data.get("duration_days") or default_days
+        now = timezone.now()
+        period_end = now + timedelta(days=duration_days)
+
+        with transaction.atomic():
+            client = Client.objects.create(
+                name=validated_data["name"].strip(),
+                slug=slug,
+                plan=plan.name if plan else (validated_data.get("plan") or "Standard"),
+                status=validated_data.get("status") or "Active",
+                timezone=validated_data.get("timezone") or "Asia/Kolkata",
+                currency=(validated_data.get("currency") or "INR").upper(),
+                fy_start_month=validated_data.get("fy_start_month", 4),
+                onboarded_on=timezone.localdate(),
+                contact_name=validated_data.get("contact_name") or validated_data.get("admin_name"),
+                contact_email=validated_data.get("contact_email") or validated_data["admin_email"],
+                contact_phone=validated_data.get("contact_phone"),
+                industry=validated_data.get("industry"),
+                notes=validated_data.get("notes"),
+                is_demo=validated_data.get("is_demo", False),
+            )
+
+            if plan:
+                Subscription.objects.create(
+                    client=client,
+                    plan=plan,
+                    status=sub_status,
+                    billing_cycle=billing_cycle,
+                    custom_price=validated_data.get("custom_price"),
+                    trial_ends_at=period_end if sub_status == "trialing" else None,
+                    current_period_start=now,
+                    current_period_end=period_end,
+                )
+
+            with tenant_context(client.id, push_to_db=True):
+                sync_permissions()
+                seed_roles(client)
+                admin_role = (
+                    Role.objects.filter(client=client, code="AD").first()
+                    or Role.objects.filter(client=client, code="CEO").first()
+                    or Role.objects.filter(client=client).first()
+                )
+                admin_user = User.objects.create_user(
+                    email=validated_data["admin_email"],
+                    password=validated_data["admin_password"],
+                    client=client,
+                    name=validated_data.get("admin_name") or "Administrator",
+                    role=admin_role,
+                    is_staff=False,
+                    is_superuser=False,
+                    status="Active",
+                    joined_date=timezone.localdate(),
+                    department="Administration",
+                )
+                bootstrap_configuration(client)
+
+    return client, admin_user
+
+
+# ---------------------------------------------------------------------------
+# ViewSets & Views
+# ---------------------------------------------------------------------------
+class SuperAdminDashboardView(APIView):
+    """Platform-wide KPIs, expiring subscriptions, and plan distribution."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            ensure_default_plans()
+            now = timezone.now()
+            month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            soon_cutoff = now + timedelta(days=30)
+
+            clients = list(
+                Client.objects.filter(deleted_at__isnull=True).select_related("subscription", "subscription__plan")
+            )
+            total_tenants = len(clients)
+            new_this_month = sum(1 for c in clients if c.created_at >= month_start)
+
+            active_subs = 0
+            trialing_subs = 0
+            expiring_soon = 0
+            need_attention = 0
+            mrr = Decimal("0.00")
+            expiring_and_expired = []
+            plan_counts = {}
+
+            for c in clients:
+                sub = getattr(c, "subscription", None)
+                plan_name = sub.plan.name if sub else (c.plan or "Standard")
+                plan_counts[plan_name] = plan_counts.get(plan_name, 0) + 1
+
+                if sub:
+                    eff_status = sub.status
+                    if eff_status in ("active", "trialing") and sub.current_period_end and sub.current_period_end < now:
+                        eff_status = "expired"
+
+                    if eff_status == "active":
+                        active_subs += 1
+                        if sub.custom_price is not None:
+                            mrr += sub.custom_price
+                        elif sub.billing_cycle == "yearly":
+                            mrr += sub.plan.price_yearly / Decimal("12")
+                        else:
+                            mrr += sub.plan.price_monthly
+                    elif eff_status == "trialing":
+                        trialing_subs += 1
+
+                    if eff_status in ("expired", "past_due", "suspended", "cancelled") or c.status != "Active":
+                        need_attention += 1
+                        days_delta = (
+                            (sub.current_period_end - now).days if sub.current_period_end else 0
+                        )
+                        expiring_and_expired.append({
+                            "id": str(c.id),
+                            "name": c.name,
+                            "slug": c.slug,
+                            "planName": plan_name,
+                            "status": eff_status,
+                            "expiresAt": sub.current_period_end.isoformat() if sub.current_period_end else None,
+                            "daysDelta": days_delta,
+                        })
+                    elif sub.current_period_end and now <= sub.current_period_end <= soon_cutoff:
+                        expiring_soon += 1
+                        days_delta = (sub.current_period_end - now).days
+                        expiring_and_expired.append({
+                            "id": str(c.id),
+                            "name": c.name,
+                            "slug": c.slug,
+                            "planName": plan_name,
+                            "status": "expiring_soon",
+                            "expiresAt": sub.current_period_end.isoformat(),
+                            "daysDelta": days_delta,
+                        })
+                else:
+                    if c.status == "Active":
+                        active_subs += 1
+                    else:
+                        need_attention += 1
+                        expiring_and_expired.append({
+                            "id": str(c.id),
+                            "name": c.name,
+                            "slug": c.slug,
+                            "planName": plan_name,
+                            "status": c.status.lower(),
+                            "expiresAt": None,
+                            "daysDelta": 0,
+                        })
+
+            tenant_admins = User.objects.filter(
+                deleted_at__isnull=True,
+                client__deleted_at__isnull=True,
+                is_superuser=False,
+                role__code__in=["AD", "CEO"],
+            ).count()
+            plans_available = Plan.objects.filter(is_active=True).count()
+
+            expiring_and_expired.sort(key=lambda item: item["daysDelta"])
+
+            plan_distribution = [
+                {
+                    "planName": name,
+                    "count": count,
+                    "percentage": round((count / total_tenants) * 100) if total_tenants else 0,
+                }
+                for name, count in sorted(plan_counts.items(), key=lambda x: (-x[1], x[0]))
+            ]
+
+            return Response({
+                "kpis": {
+                    "totalTenants": total_tenants,
+                    "activeSubscriptions": active_subs,
+                    "activePercent": round((active_subs / total_tenants) * 100) if total_tenants else 0,
+                    "trialing": trialing_subs,
+                    "monthlyRevenue": round(float(mrr), 2),
+                    "newThisMonth": new_this_month,
+                    "expiringSoon": expiring_soon,
+                    "needAttention": need_attention,
+                    "tenantAdmins": tenant_admins,
+                    "plansAvailable": plans_available,
+                },
+                "expiringAndExpired": expiring_and_expired[:20],
+                "planDistribution": plan_distribution,
+            })
+
+
+class SuperAdminPlanViewSet(viewsets.ModelViewSet):
+    """CRUD for global SaaS subscription plans and feature pricing."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+    serializer_class = PlanSerializer
+    queryset = Plan.objects.all()
+
+    def dispatch(self, request, *args, **kwargs):
+        with bypass_rls_context():
+            ensure_default_plans()
+            return super().dispatch(request, *args, **kwargs)
+
+    def list(self, request, *args, **kwargs):
+        qs = self.get_queryset()
+        data = PlanSerializer(qs, many=True).data
+        return Response({
+            "results": data,
+            "featureCatalogue": SAAS_FEATURE_CATALOGUE,
+        })
+
+    def create(self, request, *args, **kwargs):
+        serializer = PlanSerializer(data=request.data)
+        if not serializer.is_valid():
+            raise ValidationFailed("Invalid plan payload.", field_errors=serializer.errors)
+        plan = serializer.save()
+        return Response(PlanSerializer(plan).data, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        plan = self.get_object()
+        serializer = PlanSerializer(plan, data=request.data, partial=True)
+        if not serializer.is_valid():
+            raise ValidationFailed("Invalid plan update payload.", field_errors=serializer.errors)
+        plan = serializer.save()
+        return Response(PlanSerializer(plan).data)
+
+    def destroy(self, request, *args, **kwargs):
+        plan = self.get_object()
+        if plan.subscriptions.filter(client__deleted_at__isnull=True).exists():
+            plan.is_active = False
+            plan.save(update_fields=["is_active", "updated_at"])
+            return Response(PlanSerializer(plan).data)
+        plan.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=["get"], url_path="feature-catalogue")
+    def feature_catalogue(self, request):
+        return Response({"features": SAAS_FEATURE_CATALOGUE})
+
+
+class SuperAdminClientViewSet(viewsets.ModelViewSet):
+    """Platform-level SaaS tenant management (``/api/v1/superadmin/clients/``)."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+    serializer_class = SuperAdminClientDetailSerializer
+    queryset = Client.objects.filter(deleted_at__isnull=True)
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
+    def dispatch(self, request, *args, **kwargs):
+        with bypass_rls_context():
+            return super().dispatch(request, *args, **kwargs)
+
+    def get_queryset(self):
+        qs = (
+            Client.objects.filter(deleted_at__isnull=True)
+            .select_related("subscription", "subscription__plan")
+            .order_by("-created_at", "name")
+        )
+        search = (self.request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(slug__icontains=search)
+                | Q(contact_email__icontains=search)
+            )
+        status_filter = (self.request.query_params.get("status") or "").strip()
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        plan_filter = (self.request.query_params.get("plan") or "").strip()
+        if plan_filter:
+            qs = qs.filter(plan__iexact=plan_filter)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        qs = self.get_queryset()
+        data = SuperAdminClientDetailSerializer(qs, many=True).data
+        return Response(envelope(data))
+
+    def retrieve(self, request, *args, **kwargs):
+        client = self.get_object()
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    def create(self, request, *args, **kwargs):
+        serializer = SuperAdminClientCreateSerializer(data=request.data)
+        if not serializer.is_valid():
+            raise ValidationFailed("Invalid tenant payload.", field_errors=serializer.errors)
+        client, admin_user = provision_tenant(serializer.validated_data)
+        client = Client.objects.select_related("subscription", "subscription__plan").get(pk=client.pk)
+        payload = SuperAdminClientDetailSerializer(client).data
+        payload["adminEmail"] = admin_user.email
+        return Response(payload, status=status.HTTP_201_CREATED)
+
+    def partial_update(self, request, *args, **kwargs):
+        client = self.get_object()
+        serializer = ClientSerializer(client, data=request.data, partial=True)
+        if not serializer.is_valid():
+            raise ValidationFailed("Invalid tenant update payload.", field_errors=serializer.errors)
+        serializer.save()
+        client.refresh_from_db()
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    def destroy(self, request, *args, **kwargs):
+        client = self.get_object()
+        client.deleted_at = timezone.now()
+        client.status = "Cancelled"
+        client.save(update_fields=["deleted_at", "status", "updated_at"])
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=["post"], url_path="assign-plan")
+    def assign_plan(self, request, pk=None):
+        client = self.get_object()
+        serializer = AssignPlanSerializer(data=request.data)
+        if not serializer.is_valid():
+            raise ValidationFailed("Invalid subscription assignment.", field_errors=serializer.errors)
+        data = serializer.validated_data
+        plan = Plan.objects.filter(pk=data["plan_id"]).first()
+        if not plan:
+            raise ValidationFailed("Selected plan does not exist.")
+
+        billing_cycle = data.get("billing_cycle") or "monthly"
+        sub_status = data.get("status") or "active"
+        default_days = 365 if billing_cycle == "yearly" else 30
+        if sub_status == "trialing":
+            default_days = 14
+        duration_days = data.get("duration_days") or default_days
+        now = timezone.now()
+        period_end = now + timedelta(days=duration_days)
+
+        sub, _ = Subscription.objects.update_or_create(
+            client=client,
+            defaults={
+                "plan": plan,
+                "status": sub_status,
+                "billing_cycle": billing_cycle,
+                "custom_price": data.get("custom_price"),
+                "trial_ends_at": period_end if sub_status == "trialing" else None,
+                "current_period_start": now,
+                "current_period_end": period_end,
+                "notes": data.get("notes", ""),
+            },
+        )
+        client.plan = plan.name
+        if sub_status in ("active", "trialing"):
+            client.status = "Active"
+        elif sub_status == "suspended":
+            client.status = "Suspended"
+        elif sub_status == "cancelled":
+            client.status = "Cancelled"
+        client.save(update_fields=["plan", "status", "updated_at"])
+        client.refresh_from_db()
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["post"])
+    def suspend(self, request, pk=None):
+        client = self.get_object()
+        client.status = "Suspended"
+        client.save(update_fields=["status", "updated_at"])
+        if hasattr(client, "subscription"):
+            client.subscription.status = "suspended"
+            client.subscription.save(update_fields=["status", "updated_at"])
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["post"])
+    def activate(self, request, pk=None):
+        client = self.get_object()
+        client.status = "Active"
+        client.save(update_fields=["status", "updated_at"])
+        if hasattr(client, "subscription"):
+            client.subscription.status = "active"
+            client.subscription.save(update_fields=["status", "updated_at"])
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["get"])
+    def users(self, request, pk=None):
+        client = self.get_object()
+        users = (
+            User.objects.filter(client=client, deleted_at__isnull=True)
+            .select_related("role")
+            .order_by("name")
+        )
+        data = UserSerializer(users, many=True).data
+        return Response(envelope(data))
+
+    @action(detail=True, methods=["post"], url_path="switch-token")
+    def switch_token(self, request, pk=None):
+        """Mint a JWT pair scoped to the target tenant for this superuser."""
+        client = self.get_object()
+        session = UserSession.objects.filter(
+            pk=getattr(request.user, "session_id", None),
+            user=request.user,
+            revoked_at__isnull=True,
+        ).first()
+        tokens = build_tokens(request.user, session=session, client_id=client.id)
+        return Response(
+            {
+                **tokens,
+                "client": SuperAdminClientDetailSerializer(client).data,
+            }
+        )
+
+
+class SuperAdminUserListView(APIView):
+    """Cross-tenant user directory for SuperAdmin Portal."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            qs = (
+                User.objects.filter(deleted_at__isnull=True, client__deleted_at__isnull=True)
+                .select_related("client", "role")
+                .order_by("-created_at")
+            )
+            search = (request.query_params.get("search") or "").strip()
+            if search:
+                qs = qs.filter(
+                    Q(name__icontains=search)
+                    | Q(email__icontains=search)
+                    | Q(client__name__icontains=search)
+                )
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+
+            results = [
+                {
+                    "id": str(u.id),
+                    "name": u.name,
+                    "email": u.email,
+                    "phone": u.phone,
+                    "status": u.status,
+                    "isSuperuser": u.is_superuser,
+                    "clientId": str(u.client_id),
+                    "clientName": u.client.name if u.client else "",
+                    "roleName": u.role.name if u.role else ("SuperAdmin" if u.is_superuser else "—"),
+                    "roleCode": u.role.code if u.role else None,
+                    "lastLogin": u.last_login_at.isoformat() if u.last_login_at else None,
+                    "createdAt": u.created_at.isoformat() if u.created_at else None,
+                }
+                for u in qs[:200]
+            ]
+            return Response(envelope(results))
+
+
+class SuperAdminLeadListView(APIView):
+    """Platform-wide leads overview across tenants."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            qs = (
+                Lead.objects.filter(deleted_at__isnull=True, client__deleted_at__isnull=True)
+                .select_related("client", "stage", "owner")
+                .order_by("-created_at")
+            )
+            search = (request.query_params.get("search") or "").strip()
+            if search:
+                qs = qs.filter(
+                    Q(name__icontains=search)
+                    | Q(company__icontains=search)
+                    | Q(email__icontains=search)
+                    | Q(client__name__icontains=search)
+                )
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+
+            results = [
+                {
+                    "id": str(lead.id),
+                    "leadNumber": lead.lead_number,
+                    "name": lead.name,
+                    "company": lead.company,
+                    "email": lead.email,
+                    "phone": lead.phone,
+                    "stageName": lead.stage.name if lead.stage else "",
+                    "amount": float(lead.amount) if lead.amount is not None else 0,
+                    "ownerName": lead.owner.name if lead.owner else "",
+                    "clientId": str(lead.client_id),
+                    "clientName": lead.client.name if lead.client else "",
+                    "createdAt": lead.created_at.isoformat() if lead.created_at else None,
+                }
+                for lead in qs[:200]
+            ]
+            return Response(envelope(results))
+
+
+class SuperAdminAccessControlView(APIView):
+    """Platform superusers & global permission catalogue overview."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            superusers = [
+                {
+                    "id": str(u.id),
+                    "name": u.name,
+                    "email": u.email,
+                    "status": u.status,
+                    "lastLogin": u.last_login_at.isoformat() if u.last_login_at else None,
+                }
+                for u in User.objects.filter(is_superuser=True, deleted_at__isnull=True).order_by("name")
+            ]
+            permissions = [
+                {
+                    "id": str(p.id),
+                    "code": p.id,
+                    "name": p.label,
+                    "module": p.module,
+                }
+                for p in Permission.objects.all().order_by("module", "sort_order", "id")
+            ]
+            role_summary = list(
+                Role.objects.filter(client__deleted_at__isnull=True)
+                .values("code", "name")
+                .annotate(tenantCount=Count("client", distinct=True))
+                .order_by("code")
+            )
+            return Response({
+                "superusers": superusers,
+                "permissions": permissions,
+                "roleSummary": role_summary,
+            })

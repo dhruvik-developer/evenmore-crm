@@ -1,0 +1,424 @@
+import CrmKpiCard from '../common/CrmKpiCard';
+import { Link } from 'react-router-dom';
+import { useState, useMemo, useEffect } from 'react';
+import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
+import PageHeader from '../../../components/ui/PageHeader';
+import DataTable from '../../../components/ui/DataTable';
+import StatusBadge from '../../../components/ui/StatusBadge';
+import StatCard from '../../../components/ui/StatCard';
+import {
+  CRM_EVENT,
+  TASK_SOURCE_AUTOMATION,
+} from '../../../services/leadStageAutomation';
+import { completeTaskWithOutcome, resolveLeadForTask, NEXT_ACTION_LABELS } from '../../../services/taskCompletionService';
+import CompleteTaskModal from './CompleteTaskModal';
+import { useCrmStore } from '../../../stores/crmStore';
+import { useAppStore } from '../../../stores/appStore';
+import { describeError } from '../../../services/crmSync';
+import { formatCurrency } from '../../../utils/currencyUtils';
+import { computeCrmKpis } from '../common/crmKpis';
+import { isTaskOpen, isTaskOverdue, taskDisplayStatus } from '../common/crmTaskStatus';
+
+
+const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
+const STATUS_OPTIONS = ['Open', 'In Progress', 'Waiting', 'Completed'];
+
+export default function TasksPage() {
+  const tasks = useCrmStore((s) => s.tasks);
+  const leads = useCrmStore((s) => s.leads);
+  const deals = useCrmStore((s) => s.deals);
+  const kpis = useMemo(() => {
+    const currency = localStorage.getItem('evenmore_currency') || 'INR (₹)';
+    // Same selector as the CRM Dashboard, Reports and Leads (BUG-030).
+    const k = computeCrmKpis({ leads, tasks, deals });
+    return {
+      ...k,
+      pipelineValue: formatCurrency(k.pipelineValue, currency, { noDecimals: true }),
+      expected: formatCurrency(k.revenueExpected, currency),
+    };
+  }, [leads, tasks, deals]);
+  const updateTask = useCrmStore((s) => s.updateTask);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const canViewTasks = ['view_all_crm_tasks', 'view_own_crm_tasks', '*'].some((code) => permissions.includes(code));
+  const [activeStatus, setActiveStatus] = useState('All');
+  const [search, setSearch] = useState('');
+  const [sortField, setSortField] = useState('dueDate');
+  const [sortDirection, setSortDirection] = useState('asc');
+
+  // Complete Task Modal state
+  const [completeTarget, setCompleteTarget] = useState(null);
+  const [successToast, setSuccessToast] = useState('');
+
+  const stats = [
+    { label: 'Total Tasks', value: tasks.length.toString(), icon: 'file', tone: 'blue' },
+    { label: 'Pending', value: tasks.filter(isTaskOpen).length.toString(), icon: 'clock', tone: 'amber' },
+    { label: 'Urgent/High', value: tasks.filter((t) => t.priority === 'High' || t.priority === 'Urgent').length.toString(), icon: 'filter', tone: 'pink' },
+    { label: 'Completed', value: tasks.filter((t) => t.status === 'Completed').length.toString(), icon: 'chart', tone: 'green' },
+  ];
+
+  function toggleComplete(task) {
+    if (task.status === 'Completed') {
+      // Re-opening is an ordinary edit; completing goes through the modal so
+      // the server can apply the outcome and next action.
+      updateTask(task.id, {
+        status: 'Open',
+        outcome: null,
+        nextAction: null,
+        completionNote: null,
+      }).catch((err) => console.warn('[CRM] task not reopened:', describeError(err)));
+      return;
+    }
+    const lead = resolveLeadForTask(task);
+    setCompleteTarget({ task, lead });
+  }
+
+  async function handleComplete(outcome, nextAction, note, options = {}) {
+    if (!completeTarget?.task) return { ok: false, message: 'No task selected.' };
+    const result = await completeTaskWithOutcome({
+      task: completeTarget.task,
+      outcome,
+      nextAction,
+      note,
+      ...options,
+    });
+    if (result.ok !== false) {
+      setSuccessToast(result.message || 'Task completed successfully.');
+      window.setTimeout(() => setSuccessToast(''), 2500);
+    }
+    return result;
+  }
+
+  function handleCompleteSuccess() {
+    setCompleteTarget(null);
+  }
+
+  function handleSort(field) {
+    if (sortField === field) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortField(field);
+      setSortDirection('asc');
+    }
+  }
+
+  const filteredTasks = useMemo(() => {
+    const filtered = tasks.filter((t) => {
+      const matchesStatus =
+        activeStatus === 'All' ||
+        (activeStatus === 'Overdue' && isTaskOverdue(t)) ||
+        (activeStatus === 'Forwarded' && Boolean(t.isForwarded)) ||
+        (activeStatus !== 'Overdue' && activeStatus !== 'Forwarded' && t.status === activeStatus);
+      const q = search.trim().toLowerCase();
+      const matchesSearch =
+        !q ||
+        (t.title && String(t.title ?? '').toLowerCase().includes(q)) ||
+        (t.lead && String(t.lead ?? '').toLowerCase().includes(q)) ||
+        (t.leadNumber && String(t.leadNumber).toLowerCase().includes(q)) ||
+        (t.owner && String(t.owner ?? '').toLowerCase().includes(q)) ||
+        (t.source && String(t.source ?? '').toLowerCase().includes(q));
+      return matchesStatus && matchesSearch;
+    });
+
+    return [...filtered].sort((a, b) => {
+      const dir = sortDirection === 'asc' ? 1 : -1;
+      if (sortField === 'dueDate') {
+        const da = a.dueDate ? new Date(a.dueDate).getTime() : 0;
+        const db = b.dueDate ? new Date(b.dueDate).getTime() : 0;
+        return (da - db) * dir;
+      }
+      if (sortField === 'priority') {
+        const weight = { Urgent: 4, High: 3, Medium: 2, Low: 1 };
+        return ((weight[a.priority] || 0) - (weight[b.priority] || 0)) * dir;
+      }
+      const valA = String(a[sortField] || '').toLowerCase();
+      const valB = String(b[sortField] || '').toLowerCase();
+      if (valA < valB) return -1 * dir;
+      if (valA > valB) return 1 * dir;
+      return 0;
+    });
+  }, [tasks, activeStatus, search, sortField, sortDirection]);
+
+  const columns = [
+    {
+      key: 'leadNumber',
+      label: (
+        <span
+          onClick={() => handleSort('leadNumber')}
+          className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
+        >
+          Lead ID <ArrowUpDown size={12} />
+        </span>
+      ),
+      // The Lead ID opens that lead's page.
+      render: (val, row) => (val && row.leadId
+        ? <Link to={`/crm/leads/${encodeURIComponent(row.leadId)}`} className="font-semibold text-blue-600 hover:underline whitespace-nowrap">{val}</Link>
+        : val
+          ? <span className="font-semibold text-slate-700 whitespace-nowrap">{val}</span>
+          : <span className="text-slate-300">—</span>),
+    },
+    {
+      key: 'title',
+      label: (
+        <span
+          onClick={() => handleSort('title')}
+          className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
+        >
+          Task Title <ArrowUpDown size={12} />
+        </span>
+      ),
+      render: (val, row) => {
+        const isAuto = row.source === TASK_SOURCE_AUTOMATION || row.source === 'Created by Lead Stage Automation';
+        const isUnassigned = row.owner === 'Unassigned' || !row.owner;
+
+        return (
+          <div className="space-y-1 min-w-[220px]">
+            <div className="flex items-center gap-2 flex-wrap">
+              <strong className="text-[13px] font-semibold text-text">{val}</strong>
+              {isAuto && (
+                <span className="badge badge-blue" title="Created by Lead Stage Automation">
+                  Auto · Lead Stage
+                </span>
+              )}
+              {isUnassigned && (
+                <span className="badge badge-yellow inline-flex items-center gap-1">
+                  <AlertTriangle size={11} /> Unassigned
+                </span>
+              )}
+            </div>
+            {row.lead && (
+              <span className="block text-xs text-muted">
+                Related Lead: <span className="font-medium text-text-secondary">{row.lead}</span>
+              </span>
+            )}
+            {row.completionOutcome && (
+              <span className="block text-[11px] text-emerald-700">
+                Outcome: <strong>{row.completionOutcome}</strong>
+                {row.nextAction && <> · Next: <strong>{NEXT_ACTION_LABELS[row.nextAction] || row.nextAction}</strong></>}
+                {row.completedBy && <> · By <strong>{row.completedBy}</strong></>}
+              </span>
+            )}
+            {row.warning && (
+              <span className="flex items-center gap-1 text-[11px] text-amber-700">
+                <AlertTriangle size={11} className="shrink-0" /> {row.warning}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      key: 'owner',
+      label: (
+        <span
+          onClick={() => handleSort('owner')}
+          className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
+        >
+          Assignee <ArrowUpDown size={12} />
+        </span>
+      ),
+      // Two-argument renders: DataTable hands a one-argument render the whole
+      // row when the cell is undefined (a just-created task has no owner yet),
+      // and rendering that object crashed the page.
+      render: (val, row) => {
+        const isUnassigned = val === 'Unassigned' || !val;
+        return (
+          <span
+            className={`inline-flex items-center gap-1.5 whitespace-nowrap ${
+              isUnassigned ? 'text-amber-700 font-semibold' : 'text-text-secondary'
+            }`}
+          >
+            <User size={14} className={isUnassigned ? 'text-amber-600' : 'text-muted'} />
+            {val || 'Unassigned'}
+            {row?.isForwarded && (
+              <span
+                title="Reassigned with Forward (see Assignment History)"
+                className="inline-flex items-center rounded-full border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[10px] font-bold text-violet-700"
+              >
+                Forwarded
+              </span>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'dueDate',
+      label: (
+        <span
+          onClick={() => handleSort('dueDate')}
+          className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
+        >
+          Due <ArrowUpDown size={12} />
+        </span>
+      ),
+      render: (val, _row) => (
+        <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[13px] text-text-secondary">
+          <Calendar size={13} className="text-muted" /> {val || 'Today'}
+        </span>
+      ),
+    },
+    {
+      key: 'priority',
+      label: (
+        <span
+          onClick={() => handleSort('priority')}
+          className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
+        >
+          Priority <ArrowUpDown size={12} />
+        </span>
+      ),
+      render: (val, _row) => {
+        const color =
+          val === 'Urgent'
+            ? 'badge-red'
+            : val === 'High'
+            ? 'badge-orange'
+            : val === 'Medium'
+            ? 'badge-blue'
+            : 'badge-gray';
+        return <span className={`badge ${color}`}>{val}</span>;
+      },
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      // Stored status, or the derived "Overdue" for an open task past due (BUG-033).
+      render: (_val, row) => <StatusBadge status={taskDisplayStatus(row)} />,
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'center',
+      width: 72,
+      render: (_, row) => (
+        <div className="flex items-center justify-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => toggleComplete(row)}
+            title={row.status === 'Completed' ? 'Reopen task' : 'Complete task'}
+            aria-label={row.status === 'Completed' ? `Reopen task ${row.title || ''}` : `Complete task ${row.title || ''}`}
+            className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition cursor-pointer ${
+              row.status === 'Completed'
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-card text-muted border-border hover:bg-card-hover hover:text-emerald-600'
+            }`}
+          >
+            <CheckCircle2 size={15} />
+          </button>
+        </div>
+      ),
+    },
+  ];
+
+  if (!canViewTasks) {
+    return (
+      <div className="feature-page">
+        <PageHeader
+          title="CRM Tasks"
+          subtitle="Track follow-ups, scheduled calls, demos, and sales milestones."
+          breadcrumb={[{ label: 'CRM', to: '/crm/leads' }, { label: 'Tasks' }]}
+        />
+        <div className="my-8 text-center text-muted text-sm" data-testid="crm-tasks-no-permission">
+          You do not have permission to view CRM tasks. Ask an administrator for the
+          &quot;View own CRM tasks&quot; or &quot;View all CRM tasks&quot; permission.
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="feature-page">
+      <PageHeader
+        title="CRM Tasks"
+        subtitle="Track follow-ups, scheduled calls, demos, and sales milestones."
+        breadcrumb={[{ label: 'CRM', to: '/crm/leads' }, { label: 'Tasks' }]}
+      />
+
+      <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <CrmKpiCard label="Active Leads" value={kpis.activeLeads} icon={Users} tone="blue">
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.totalLeads} total leads</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="New Leads" value={kpis.newLeads} icon={UserPlus} tone="emerald">
+          <div className="text-[11px] mt-0.5 text-muted">in the New stage</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Pending Tasks" value={kpis.pendingTasks} icon={Clock} tone="amber">
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue · {tasks.length} total</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Deals in Pipeline" value={kpis.pipelineDeals} icon={TrendingUp} tone="purple">
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.pipelineValue}</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Expected Revenue" value={kpis.expected} icon={IndianRupee} tone="rose">
+          <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
+        </CrmKpiCard>
+      </div>
+
+      <div className="card bg-card rounded-xl border border-border p-3 sm:p-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
+          <div
+            role="tablist"
+            aria-label="Filter tasks by status"
+            className="flex gap-1.5 overflow-x-auto scrollbar-none -mx-1 px-1 pb-0.5"
+          >
+            {['All', 'Open', 'In Progress', 'Waiting', 'Overdue', 'Completed', 'Forwarded'].map((status) => (
+              <button
+                key={status}
+                type="button"
+                role="tab"
+                aria-selected={activeStatus === status}
+                className={`h-8 px-3 shrink-0 whitespace-nowrap rounded-lg border text-xs font-semibold cursor-pointer transition ${
+                  activeStatus === status
+                    ? 'bg-[var(--primary)] border-[var(--primary)] text-white shadow-xs'
+                    : 'bg-card border-border text-text-secondary hover:text-text hover:border-primary/40'
+                }`}
+                onClick={() => setActiveStatus(status)}
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full lg:w-72 shrink-0">
+            <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search tasks, leads, assignee..."
+              aria-label="Search tasks"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-card text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+            />
+          </div>
+        </div>
+
+        <DataTable
+          columns={columns}
+          data={filteredTasks}
+          rowKey="id"
+          emptyMessage="No tasks found matching your filters."
+        />
+      </div>
+
+      {/* Complete Task Modal */}
+      <CompleteTaskModal
+        open={Boolean(completeTarget)}
+        task={completeTarget?.task || null}
+        lead={completeTarget?.lead || null}
+        onCancel={() => setCompleteTarget(null)}
+        onComplete={handleComplete}
+        onSuccess={handleCompleteSuccess}
+      />
+
+      {/* Success Toast */}
+      {successToast && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-4 duration-200">
+          <CheckCircle2 size={16} />
+          {successToast}
+        </div>
+      )}
+    </div>
+  );
+}

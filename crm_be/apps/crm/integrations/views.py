@@ -1,0 +1,278 @@
+"""
+Generic webhook view for provider-agnostic lead ingestion.
+"""
+import logging
+import secrets
+from django.http import HttpRequest, HttpResponse, JsonResponse
+from django.utils.decorators import method_decorator
+from django.views import View
+from django.views.decorators.csrf import csrf_exempt
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.core.exceptions import ValidationFailed
+from apps.core.permissions import HasModulePermission
+from apps.core.tenancy import tenant_context
+from apps.crm.models import Lead, LeadSourceIntegration, LeadWebhookEvent
+
+from .crypto import encrypt_credentials
+from .registry import get_provider
+from .services import (
+    dispatch_lead_events,
+    record_inbound_event,
+    resolve_integration,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+class LeadWebhookView(View):
+    """
+    Unified inbound webhook endpoint for all lead source providers.
+    Mounted at /webhooks/leads/<provider>/ and /api/v1/webhooks/leads/<provider>/.
+    """
+
+    def get(self, request: HttpRequest, provider: str, *args, **kwargs) -> HttpResponse:
+        """Handles provider URL verification / handshake challenge."""
+        provider_adapter = get_provider(provider)
+        if not provider_adapter:
+            logger.warning("GET webhook requested for unknown provider '%s'", provider)
+            return JsonResponse({"message": f"Provider '{provider}' not found."}, status=404)
+
+        response = provider_adapter.handle_verification(request)
+        if response is not None:
+            return response
+
+        return JsonResponse(
+            {"message": f"Verification not supported or required for provider '{provider}'."},
+            status=400,
+        )
+
+    def post(self, request: HttpRequest, provider: str, *args, **kwargs) -> HttpResponse:
+        """
+        Handles inbound lead submission event:
+        1. Resolves adapter (or 404).
+        2. Verifies request authenticity / HMAC signature (or 403).
+        3. Parses events and records them in raw log.
+        4. Responds 200 OK immediately.
+        5. Dispatches async processing.
+        """
+        provider_adapter = get_provider(provider)
+        if not provider_adapter:
+            logger.warning("POST webhook received for unknown provider '%s'", provider)
+            return JsonResponse({"message": f"Provider '{provider}' not found."}, status=404)
+
+        # Authenticity / Signature check
+        is_authentic = provider_adapter.verify_authenticity(request)
+        if not is_authentic:
+            logger.warning("Authenticity verification failed for provider '%s'", provider)
+            return JsonResponse(
+                {"message": "Unauthorized / Invalid signature or payload."},
+                status=403,
+            )
+
+        # Parse events
+        events = provider_adapter.parse_events(request)
+        if not events:
+            # Acknowledgement for empty / non-leadgen change event
+            return JsonResponse({"received": True, "count": 0}, status=200)
+
+        event_ids = []
+        for event in events:
+            integration = resolve_integration(provider, event.external_account_id)
+            event_row = record_inbound_event(provider, event, integration=integration)
+            event_ids.append(str(event_row.id))
+
+        # Dispatch async (or sync if configured for tests)
+        dispatch_lead_events(event_ids)
+
+        # Fast 200 response
+        return JsonResponse(
+            {"received": True, "events": len(event_ids)},
+            status=200,
+        )
+
+
+class AiGenPostConnectView(APIView):
+    """
+    Authenticated tenant-scoped handshake for connecting Ai_gen_post CMS to Sweven.
+    POST /api/v1/crm/integrations/ai-gen-post/connect/
+    """
+
+    permission_classes = [HasModulePermission]
+    permission_map = {"read": ["view_lead"], "write": ["manage_pipeline"]}
+
+    def get(self, request):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            integrations = LeadSourceIntegration.objects.filter(
+                client_id=client_id,
+                provider="ai_gen_post",
+                deleted_at__isnull=True,
+            ).order_by("-created_at")
+            recent_events = LeadWebhookEvent.objects.filter(
+                client_id=client_id,
+                provider="ai_gen_post",
+            ).order_by("-created_at")[:20]
+
+            return Response(
+                {
+                    "integrations": [
+                        {
+                            "id": str(item.id),
+                            "name": item.name,
+                            "external_account_id": item.external_account_id,
+                            "is_active": item.is_active,
+                            "last_synced_at": item.last_synced_at,
+                            "created_at": item.created_at,
+                        }
+                        for item in integrations
+                    ],
+                    "recent_events": [
+                        {
+                            "id": str(ev.id),
+                            "external_lead_id": ev.external_lead_id,
+                            "status": ev.status,
+                            "lead_id": str(ev.lead_id) if ev.lead_id else None,
+                            "error_message": ev.error_message,
+                            "created_at": ev.created_at,
+                        }
+                        for ev in recent_events
+                    ],
+                }
+            )
+
+    def post(self, request):
+        company_id = str(request.data.get("company_id") or "").strip()
+        if not company_id:
+            raise ValidationFailed("company_id is required.")
+
+        company_name = str(request.data.get("company_name") or "Ai_gen_post CMS").strip()
+        webhook_secret = secrets.token_hex(32)
+        encrypted = encrypt_credentials({"webhook_secret": webhook_secret})
+
+        client_id = request.client_id
+        with tenant_context(client_id):
+            integration = LeadSourceIntegration.objects.filter(
+                client_id=client_id,
+                provider="ai_gen_post",
+                external_account_id=company_id,
+                deleted_at__isnull=True,
+            ).first()
+            if integration:
+                integration.name = company_name
+                integration.encrypted_credentials = encrypted
+                integration.is_active = True
+                integration.save(
+                    update_fields=["name", "encrypted_credentials", "is_active", "updated_at"]
+                )
+            else:
+                integration = LeadSourceIntegration.objects.create(
+                    client_id=client_id,
+                    provider="ai_gen_post",
+                    name=company_name,
+                    external_account_id=company_id,
+                    encrypted_credentials=encrypted,
+                    settings={"source_name": "Ai_gen_post CMS"},
+                    is_active=True,
+                )
+
+        client = request.user.client
+        webhook_url = request.build_absolute_uri("/webhooks/leads/ai_gen_post/")
+        return Response(
+            {
+                "integration_id": str(integration.id),
+                "provider": "ai_gen_post",
+                "client_id": str(client.id),
+                "tenant_slug": client.slug,
+                "tenant_name": client.name,
+                "external_account_id": company_id,
+                "webhook_url": webhook_url,
+                "webhook_secret": webhook_secret,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class AiGenPostDisconnectView(APIView):
+    """Deactivate an Ai_gen_post CMS integration for the authenticated Sweven tenant."""
+
+    permission_classes = [HasModulePermission]
+    permission_map = {"write": ["manage_pipeline"]}
+
+    def post(self, request):
+        company_id = str(request.data.get("company_id") or "").strip()
+        client_id = request.client_id
+        with tenant_context(client_id):
+            qs = LeadSourceIntegration.objects.filter(
+                client_id=client_id,
+                provider="ai_gen_post",
+                deleted_at__isnull=True,
+            )
+            if company_id:
+                qs = qs.filter(external_account_id=company_id)
+            updated = qs.update(is_active=False)
+        return Response({"disconnected": updated > 0, "count": updated})
+
+
+class MetaLeadIntegrationStatusView(APIView):
+    """Read-only status view for connected Meta Ads lead integrations and inbound lead counts."""
+
+    permission_classes = [HasModulePermission]
+    permission_map = {"read": [("view_lead", "manage_pipeline")]}
+
+    def get(self, request):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            integrations = LeadSourceIntegration.objects.filter(
+                client_id=client_id,
+                provider="meta",
+                deleted_at__isnull=True,
+            ).order_by("-is_active", "name")
+
+            meta_leads_count = Lead.objects.filter(
+                client_id=client_id,
+                source_provider="meta",
+                deleted_at__isnull=True,
+            ).count()
+
+            events_qs = LeadWebhookEvent.objects.filter(
+                client_id=client_id,
+                provider="meta",
+            )
+            event_counts = {
+                "total": events_qs.count(),
+                "processed": events_qs.filter(status="processed").count(),
+                "pending": events_qs.filter(status__in=["pending", "processing"]).count(),
+                "failed": events_qs.filter(status="failed").count(),
+                "duplicate": events_qs.filter(status="duplicate").count(),
+            }
+
+            items = []
+            for item in integrations:
+                settings_dict = item.settings if isinstance(item.settings, dict) else {}
+                field_mapping = settings_dict.get("field_mapping")
+                items.append(
+                    {
+                        "id": str(item.id),
+                        "name": item.name,
+                        "provider": item.provider,
+                        "external_account_id": item.external_account_id,
+                        "is_active": item.is_active,
+                        "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                        "field_mapping": field_mapping if isinstance(field_mapping, dict) else {},
+                        "default_stage_id": settings_dict.get("default_stage_id"),
+                        "default_owner_id": settings_dict.get("default_owner_id"),
+                    }
+                )
+
+        return Response(
+            {
+                "connected": any(item["is_active"] for item in items),
+                "leads_count": meta_leads_count,
+                "event_counts": event_counts,
+                "integrations": items,
+            }
+        )

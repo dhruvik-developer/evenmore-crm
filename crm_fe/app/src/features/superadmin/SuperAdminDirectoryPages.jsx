@@ -1,0 +1,334 @@
+import React, { useEffect, useState } from 'react';
+import { KeyRound, Shield, Search, RefreshCw } from 'lucide-react';
+import superadminService from '../../services/superadminService';
+import { PageHeader } from '../../components/ui/PageHeader';
+
+export function SuperAdminAccessControlPage() {
+  const [data, setData] = useState({ superusers: [], permissions: [], roleSummary: [] });
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    superadminService
+      .getAccessControl()
+      .then((res) => setData(res || { superusers: [], permissions: [], roleSummary: [] }))
+      .finally(() => setLoading(false));
+  }, []);
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Access Control"
+        subtitle="Platform super-administrators, tenant role distribution, and global permission catalogue."
+        breadcrumb={[
+          { label: 'SuperAdmin', path: '/superadmin/dashboard' },
+          { label: 'Access Control', isCurrent: true },
+        ]}
+      />
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="bg-card rounded-2xl border border-border p-5 shadow-card">
+          <div className="flex items-center gap-2.5 mb-4">
+            <KeyRound size={18} className="text-primary" />
+            <h2 className="text-sm font-bold text-text">Platform SuperAdmins</h2>
+          </div>
+          {loading ? (
+            <div className="text-sm text-muted py-6 text-center">Loading...</div>
+          ) : (
+            <div className="space-y-2.5">
+              {data.superusers.map((u) => (
+                <div
+                  key={u.id}
+                  className="flex items-center justify-between p-3 rounded-xl bg-soft border border-border"
+                >
+                  <div>
+                    <div className="text-sm font-bold text-text">{u.name}</div>
+                    <div className="text-xs text-muted">{u.email}</div>
+                  </div>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-primary text-white">
+                    {u.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-card rounded-2xl border border-border p-5 shadow-card">
+          <div className="flex items-center gap-2.5 mb-4">
+            <Shield size={18} className="text-primary" />
+            <h2 className="text-sm font-bold text-text">Role Templates Across Tenants</h2>
+          </div>
+          {loading ? (
+            <div className="text-sm text-muted py-6 text-center">Loading...</div>
+          ) : (
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {data.roleSummary.map((r) => (
+                <div
+                  key={`${r.code}-${r.name}`}
+                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-card-alt border border-border-subtle text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-text">{r.name}</span>
+                    <span className="ml-2 text-muted font-mono">{r.code}</span>
+                  </div>
+                  <span className="font-semibold text-primary-text">
+                    {r.tenantCount} {r.tenantCount === 1 ? 'tenant' : 'tenants'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="bg-card rounded-2xl border border-border p-5 shadow-card">
+        <h2 className="text-sm font-bold text-text mb-3">
+          Global Permission Catalogue ({data.permissions.length})
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto">
+          {data.permissions.map((p) => (
+            <div key={p.id} className="p-2.5 rounded-xl bg-card-alt border border-border-subtle text-xs">
+              <div className="font-bold text-text">{p.name}</div>
+              <div className="text-[11px] text-muted font-mono mt-0.5">
+                {p.module} • {p.code}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SuperAdminUsersPage() {
+  const [users, setUsers] = useState([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await superadminService.listUsers({ search });
+      setUsers(res.results || res.data || res || []);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="User Models"
+        subtitle="All registered users and tenant admins across the platform."
+        breadcrumb={[
+          { label: 'SuperAdmin', path: '/superadmin/dashboard' },
+          { label: 'User Models', isCurrent: true },
+        ]}
+      />
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          load();
+        }}
+        className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3 shadow-card"
+      >
+        <div className="relative flex-1">
+          <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search by user name, email, or tenant..."
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+          />
+        </div>
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
+        >
+          <RefreshCw size={14} />
+          Search
+        </button>
+      </form>
+
+      <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
+                <th className="py-3.5 px-5">User</th>
+                <th className="py-3.5 px-4">Tenant</th>
+                <th className="py-3.5 px-4">Role</th>
+                <th className="py-3.5 px-4">Status</th>
+                <th className="py-3.5 px-4">Last Login</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle text-sm">
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="py-10 text-center text-muted">
+                    Loading users...
+                  </td>
+                </tr>
+              ) : users.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-10 text-center text-muted">
+                    No users found.
+                  </td>
+                </tr>
+              ) : (
+                users.map((u) => (
+                  <tr key={u.id} className="hover:bg-table-row-hover">
+                    <td className="py-3 px-5">
+                      <div className="font-bold text-text">{u.name}</div>
+                      <div className="text-xs text-muted">{u.email}</div>
+                    </td>
+                    <td className="py-3 px-4 text-text-secondary font-medium">{u.clientName}</td>
+                    <td className="py-3 px-4">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
+                        {u.roleName}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4">
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                          u.status === 'Active'
+                            ? 'bg-emerald-500/10 text-success-text'
+                            : 'bg-soft text-muted'
+                        }`}
+                      >
+                        {u.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-xs text-muted">
+                      {u.lastLogin ? new Date(u.lastLogin).toLocaleDateString('en-IN') : 'Never'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SuperAdminLeadsPage() {
+  const [leads, setLeads] = useState([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await superadminService.listLeads({ search });
+      setLeads(res.results || res.data || res || []);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="Platform Leads Overview"
+        subtitle="Recent leads across all registered SaaS tenants."
+        breadcrumb={[
+          { label: 'SuperAdmin', path: '/superadmin/dashboard' },
+          { label: 'Leads', isCurrent: true },
+        ]}
+      />
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          load();
+        }}
+        className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3 shadow-card"
+      >
+        <div className="relative flex-1">
+          <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search lead name, company, email, or tenant..."
+            className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+          />
+        </div>
+        <button
+          type="submit"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
+        >
+          <RefreshCw size={14} />
+          Search
+        </button>
+      </form>
+
+      <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
+                <th className="py-3.5 px-5">Lead</th>
+                <th className="py-3.5 px-4">Tenant</th>
+                <th className="py-3.5 px-4">Stage</th>
+                <th className="py-3.5 px-4">Value</th>
+                <th className="py-3.5 px-4">Owner</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border-subtle text-sm">
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="py-10 text-center text-muted">
+                    Loading leads...
+                  </td>
+                </tr>
+              ) : leads.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-10 text-center text-muted">
+                    No leads found.
+                  </td>
+                </tr>
+              ) : (
+                leads.map((l) => (
+                  <tr key={l.id} className="hover:bg-table-row-hover">
+                    <td className="py-3 px-5">
+                      <div className="font-bold text-text">
+                        {l.name}{' '}
+                        <span className="text-xs font-normal text-muted">({l.leadNumber})</span>
+                      </div>
+                      <div className="text-xs text-muted">
+                        {l.company || '—'} • {l.email || l.phone || '—'}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4 font-medium text-text-secondary">{l.clientName}</td>
+                    <td className="py-3 px-4">
+                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
+                        {l.stageName || '—'}
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-text">
+                      ₹{Number(l.amount || 0).toLocaleString('en-IN')}
+                    </td>
+                    <td className="py-3 px-4 text-xs text-muted">{l.ownerName || '—'}</td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

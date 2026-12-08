@@ -1,0 +1,762 @@
+import CrmKpiCard from '../common/CrmKpiCard';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Download,
+  Printer,
+  RefreshCw,
+  LayoutDashboard,
+  Users,
+  Globe,
+  Layers,
+  Trophy,
+  Percent,
+  Clock,
+  AlertTriangle,
+  IndianRupee,
+  UserPlus,
+  TrendingUp,
+} from 'lucide-react';
+import PageHeader from '../../../components/ui/PageHeader';
+import { Pagination } from '../../../components/ui/Pagination';
+import { exportToCSV } from '../../../services/exportUtils';
+import { getLeadStageOrder, DEFAULT_STAGE_ORDER, loadLeadRows } from '../../../services/taskCompletionService';
+import { CRM_EVENT } from '../../../services/leadStageAutomation';
+import { useCrmStore } from '../../../stores/crmStore';
+import { fetchWonRevenueAttribution } from '../../../services/upgradeService';
+import { formatCurrency } from '../../../utils/currencyUtils';
+import { computeCrmKpis, isLeadWon, isLeadLost } from '../common/crmKpis';
+import { isTaskOpen, isTaskOverdue, taskDueISO } from '../common/crmTaskStatus';
+
+
+// One currency style across CRM: the ₹ symbol, Indian digit grouping (BUG-031).
+function formatINR(value) {
+  return formatCurrency(Number(value) || 0, 'INR (₹)', { noDecimals: true });
+}
+
+function formatPct(value) {
+  return (Number(value) || 0).toFixed(1) + '%';
+}
+
+function daysOverdue(dateStr) {
+  if (!dateStr) return 0;
+  let iso = dateStr;
+  if (/^\d{4}-\d{2}-\d{2}/.test(iso)) iso = iso.slice(0, 10);
+  else {
+    const match = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(iso);
+    if (match) iso = `${match[3]}-${match[2]}-${match[1]}`;
+  }
+  const diff = (new Date().toISOString().slice(0, 10)) > iso ? Math.floor((Date.now() - new Date(iso).getTime()) / 86400000) : 0;
+  return diff > 0 ? diff : 0;
+}
+
+function groupRows(list, keyFn, valueFn) {
+  const map = new Map();
+  list.forEach((item) => {
+    const name = keyFn(item) || 'Unassigned';
+    const current = map.get(name) || { name, count: 0, value: 0 };
+    current.count += 1;
+    current.value += valueFn(item);
+    map.set(name, current);
+  });
+  return Array.from(map.values());
+}
+
+function isRightAlignedHeader(header) {
+  if (!header) return false;
+  const h = String(header).trim().toLowerCase();
+  return ['value', 'lead count', 'leads', 'pipeline value', 'share %', 'deals', 'price', 'amount', 'days overdue', 'metric value'].some((k) => h.includes(k));
+}
+
+function isRightAlignedCell(cell, header) {
+  if (isRightAlignedHeader(header)) return true;
+  if (typeof cell === 'number') return true;
+  if (!cell) return false;
+  const str = String(cell).trim();
+  if (/^-?₹\s?[\d,]+(\.\d+)?$/.test(str)) return true;
+  if (/^\d+(\.\d+)?%$/.test(str)) return true;
+  if (/^\d+$/.test(str)) return true;
+  return false;
+}
+
+function DownloadButton({ onClick, label }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-card hover:bg-soft text-text text-xs font-semibold transition cursor-pointer shadow-2xs whitespace-nowrap"
+    >
+      <Download size={13} className="text-primary" /> {label || 'Download CSV'}
+    </button>
+  );
+}
+
+function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize: initialPageSize = 10 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(initialPageSize);
+
+  useEffect(() => {
+    setPage(1);
+  }, [rows]);
+
+  const pagedRows = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return rows.slice(start, start + pageSize);
+  }, [rows, page, pageSize]);
+
+  return (
+    <div className="bg-card border border-border rounded-xl p-3 sm:p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-bold text-text">{title}</h3>
+          {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">{actions}</div>}
+      </div>
+      {rows.length === 0 ? (
+        <div className="text-xs text-muted bg-card-alt border border-border-subtle rounded-lg px-3 py-6 text-center">
+          {empty || 'No data available.'}
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-lg border border-border">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[480px]">
+              <thead>
+                <tr className="bg-table-head text-text-secondary text-[11px] uppercase tracking-wider">
+                  {columns.map((col, i) => {
+                    const isRight = i > 0 && isRightAlignedHeader(col);
+                    return (
+                      <th
+                        key={i}
+                        className={`px-3 py-2.5 font-semibold whitespace-nowrap ${
+                          isRight ? 'text-right' : 'text-left'
+                        }`}
+                      >
+                        {col}
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {pagedRows.map((row, i) => (
+                  <tr key={i} className="border-t border-border-subtle hover:bg-card-hover">
+                    {row.map((cell, j) => {
+                      const isRight = j > 0 && isRightAlignedCell(cell, columns[j]);
+                      return (
+                        <td
+                          key={j}
+                          className={
+                            j === 0
+                              ? 'px-3 py-2.5 font-semibold text-text whitespace-nowrap text-left'
+                              : `px-3 py-2.5 text-text-secondary ${isRight ? 'text-right tabular-nums whitespace-nowrap' : 'text-left'}`
+                          }
+                        >
+                          {cell}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {rows.length > 0 && (
+            <div className="border-t border-border bg-card-alt px-3 py-1">
+              <Pagination
+                total={rows.length}
+                page={page}
+                pageSize={pageSize}
+                pageSizeOptions={[5, 10, 20, 50]}
+                onPageSizeChange={(newSize) => {
+                  setPageSize(newSize);
+                  setPage(1);
+                }}
+                onChange={setPage}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const TABS = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'byEmployee', label: 'Leads by Employee', icon: Users },
+  { id: 'bySource', label: 'Leads by Source', icon: Globe },
+  { id: 'byStage', label: 'Leads by Stage', icon: Layers },
+  { id: 'wonLost', label: 'Won/Lost', icon: Trophy },
+  { id: 'conversion', label: 'Conversion %', icon: Percent },
+  { id: 'pendingTasks', label: 'Pending Tasks', icon: Clock },
+  { id: 'overdueTasks', label: 'Overdue Tasks', icon: AlertTriangle },
+  { id: 'dealValue', label: 'Deal Value', icon: IndianRupee },
+  { id: 'attribution', label: 'Won-Revenue Attribution', icon: TrendingUp },
+];
+
+const reportsGuide = {
+  title: 'CRM Reports',
+  subtitle: 'Manager-level CRM analytics with downloadable reports.',
+  purpose: 'Real-time CRM KPIs across leads by employee, source and stage, win/loss and conversion rates, task health, follow-up tracking, and total deal value.',
+  keyTerms: [
+    { term: 'Conversion %', definition: 'Percentage of total leads that were Won / Converted.' },
+    { term: 'Win Rate', definition: 'Percentage of decided deals (Won vs Lost) that are Won.' },
+    { term: 'Overdue Task', definition: 'An open task whose due date has already passed.' },
+    { term: 'Follow-up Task', definition: 'A task auto-created as the next action after completing another task.' },
+  ],
+  tips: [
+    'Every report tab has its own "Download CSV" button for a full export.',
+  ],
+  workflow: ['Leads Logged', 'Tasks Completed', 'Stages Advanced', 'Reports Computed', 'CSV Downloaded'],
+};
+
+export default function CRMReportsPage() {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [tick, setTick] = useState(0);
+  const [printView, setPrintView] = useState(false);
+  const [attributionYear, setAttributionYear] = useState(() => new Date().getFullYear());
+  const [attribution, setAttribution] = useState(null);
+  const [attributionLoading, setAttributionLoading] = useState(false);
+
+  useEffect(() => {
+    function refresh() {
+      setTick((t) => t + 1);
+    }
+    window.addEventListener(CRM_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener(CRM_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== 'attribution') return;
+    let isMounted = true;
+    setAttributionLoading(true);
+    fetchWonRevenueAttribution(attributionYear)
+      .then((res) => {
+        if (!isMounted) return;
+        setAttribution(res?.data || res || null);
+      })
+      .catch((err) => {
+        console.error('Failed to load won-revenue attribution:', err);
+      })
+      .finally(() => {
+        if (isMounted) setAttributionLoading(false);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [activeTab, attributionYear, tick]);
+
+  function handlePrint() {
+    setPrintView(true);
+    window.setTimeout(() => {
+      window.print();
+      setPrintView(false);
+    }, 300);
+  }
+
+  // Reports run over exactly what the CRM screens are showing.
+  const leads = useCrmStore((s) => s.leads);
+  const tasks = useCrmStore((s) => s.tasks);
+  const deals = useCrmStore((s) => s.deals);
+
+  const stageOrder = (() => {
+    const order = getLeadStageOrder();
+    return order && order.length > 0 ? order : DEFAULT_STAGE_ORDER;
+  })();
+
+  const totalLeads = leads.length;
+  // Headline KPIs come from the shared selector the CRM Dashboard uses too.
+  const kpis = computeCrmKpis({ leads, tasks, deals });
+  const wonLeads = leads.filter(isLeadWon);
+  const lostLeads = leads.filter(isLeadLost);
+  const openLeads = Math.max(0, totalLeads - wonLeads.length - lostLeads.length);
+  const conversionPct = totalLeads > 0 ? (wonLeads.length / totalLeads) * 100 : 0;
+  const winRate = wonLeads.length + lostLeads.length > 0 ? (wonLeads.length / (wonLeads.length + lostLeads.length)) * 100 : 0;
+
+  const wonLostLeads = [...wonLeads, ...lostLeads];
+  const pendingTasks = tasks.filter(isTaskOpen);
+  const overdueTasks = tasks.filter((t) => isTaskOverdue(t));
+  const followUps = tasks.filter((t) => t.followUpFrom || (/follow|call|demo|quotation|quote/i.test(String(t.title || '')) && t.source === 'Created by Lead Stage Automation'));
+  const pendingFollowUps = followUps.filter((t) => t.status !== 'Completed');
+  const completedFollowUps = followUps.length - pendingFollowUps.length;
+  const dealValue = deals.reduce((sum, d) => sum + (Number(d.value) || Number(d.price) || 0), 0);
+  const avgDealValue = deals.length > 0 ? dealValue / deals.length : 0;
+  const maxDeal = deals.reduce((max, d) => Math.max(max, Number(d.value) || Number(d.price) || 0), 0);
+  const wonDeals = deals.filter((d) => /won/i.test(String(d.stage || '')));
+  const lostDeals = deals.filter((d) => /lost|decline/i.test(String(d.stage || '')));
+  const dealWinRate = wonDeals.length + lostDeals.length > 0 ? (wonDeals.length / (wonDeals.length + lostDeals.length)) * 100 : 0;
+
+  const byEmployee = useMemo(
+    () => groupRows(leads, (l) => l.owner, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
+    [leads]
+  );
+  const bySource = useMemo(
+    () => groupRows(leads, (l) => l.source, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
+    [leads]
+  );
+  const byStage = (() => {
+    const stageIndex = (name) => {
+      const i = stageOrder.findIndex((s) => String(s).toLowerCase() === String(name).toLowerCase());
+      return i < 0 ? 999 : i;
+    };
+    return groupRows(leads, (l) => l.status, (l) => Number(l.amount) || 0).sort(
+      (a, b) => stageIndex(a.name) - stageIndex(b.name)
+    );
+  })();
+  const dealByStage = useMemo(
+    () => groupRows(deals, (d) => d.stage, (d) => Number(d.value) || Number(d.price) || 0).sort((a, b) => b.value - a.value),
+    [deals]
+  );
+  const dealByEmployee = useMemo(
+    () => groupRows(deals, (d) => d.assignedUser, (d) => Number(d.value) || Number(d.price) || 0).sort((a, b) => b.value - a.value),
+    [deals]
+  );
+
+  const leadTableRows = byEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.count / (totalLeads || 1)) * 100)]);
+  const sourceTableRows = bySource.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
+  const stageTableRows = byStage.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
+  const wonLostTableRows = wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]);
+  const conversionTableRows = [
+    ['Total Leads', totalLeads],
+    ['Won / Converted Leads', wonLeads.length],
+    ['Lost Leads', lostLeads.length],
+    ['Open / In Progress Leads', openLeads],
+    ['Lead Conversion % (Won / Total)', formatPct(conversionPct)],
+    ['Lead Qualification Win Rate', formatPct(winRate)],
+    ['Total Deals', deals.length],
+    ['Deals Won', wonDeals.length],
+    ['Deals Lost / Declined', lostDeals.length],
+    ['Deal Win Rate (Won / Closed Deals)', formatPct(dealWinRate)],
+  ];
+  const pendingTaskRows = pendingTasks.map((t) => [t.id, t.title, t.lead, t.owner || t.assignee || 'Unassigned', t.priority, t.dueDate || t.dueAt || '—', t.stage || '—']);
+  const overdueTaskRows = overdueTasks.map((t) => [t.id, t.title, t.lead, t.owner || t.assignee || 'Unassigned', t.priority, t.dueDate || t.dueAt || '—', daysOverdue(taskDueISO(t))]);
+  const followUpRows = followUps.map((t) => [t.id, t.title, t.lead, t.owner || t.assignee || 'Unassigned', t.priority, t.dueDate || t.dueAt || '—', t.status, t.followUpFrom || '—']);
+  const dealDetailRows = deals.map((d) => [d.name, d.client || d.product, d.stage, d.assignedUser, formatINR(d.value || d.price || 0)]);
+  const dealStageRows = dealByStage.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.value / (dealValue || 1)) * 100)]);
+  const dealEmployeeRows = dealByEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.value / (dealValue || 1)) * 100)]);
+
+  const exportByEmployee = () =>
+    exportToCSV('CRM_Leads_By_Employee', ['Employee', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+  const exportBySource = () =>
+    exportToCSV('CRM_Leads_By_Source', ['Source', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], bySource.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+  const exportByStage = () =>
+    exportToCSV('CRM_Leads_By_Stage', ['Stage', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+  const exportWonLost = () =>
+    exportToCSV('CRM_Won_Lost', ['Lead', 'Company', 'Status', 'Owner', 'Created On'], wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]));
+  const exportConversion = () =>
+    exportToCSV('CRM_Conversion_Rate', ['Metric', 'Value'], conversionTableRows);
+  const exportPendingTasks = () =>
+    exportToCSV('CRM_Pending_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage'], pendingTaskRows);
+  const exportOverdueTasks = () =>
+    exportToCSV('CRM_Overdue_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue'], overdueTaskRows);
+  const exportFollowUps = () =>
+    exportToCSV('CRM_Follow_Up_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Status', 'Follow-up From'], followUpRows);
+  const exportDealValue = () =>
+    exportToCSV('CRM_Deal_Value', ['Deal', 'Client', 'Stage', 'Employee', 'Price (INR)'], dealDetailRows);
+  const exportDealStages = () =>
+    exportToCSV('CRM_Deal_Value_By_Stage', ['Stage', 'Deals', 'Value (INR)', 'Share %'], dealByStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
+  const exportDealEmployees = () =>
+    exportToCSV('CRM_Deal_Value_By_Employee', ['Employee', 'Deals', 'Value (INR)', 'Share %'], dealByEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
+
+  const printSections = [
+    { title: 'Leads by Employee', columns: ['Employee', 'Lead Count', 'Pipeline Value', 'Share %'], rows: leadTableRows },
+    { title: 'Leads by Source', columns: ['Source', 'Lead Count', 'Pipeline Value', 'Share %'], rows: sourceTableRows },
+    { title: 'Leads by Stage', columns: ['Stage', 'Lead Count', 'Pipeline Value', 'Share %'], rows: stageTableRows },
+    { title: 'Won / Lost', columns: ['Lead', 'Company', 'Status', 'Owner', 'Created On'], rows: wonLostTableRows },
+    { title: 'Conversion Rate', columns: ['Metric', 'Value'], rows: conversionTableRows },
+    { title: 'Pending Tasks', columns: ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage'], rows: pendingTaskRows },
+    { title: 'Overdue Tasks', columns: ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue'], rows: overdueTaskRows },
+    { title: 'Deal Value by Stage', columns: ['Stage', 'Deals', 'Value', 'Share %'], rows: dealStageRows },
+    { title: 'Deal Value by Employee', columns: ['Employee', 'Deals', 'Value', 'Share %'], rows: dealEmployeeRows },
+    { title: 'Deal Register', columns: ['Deal', 'Client / Product', 'Stage', 'Employee', 'Price'], rows: dealDetailRows },
+  ];
+
+  const printSummary = [
+    ['Total Leads', String(totalLeads)],
+    ['Won', String(wonLeads.length)],
+    ['Lost', String(lostLeads.length)],
+    ['Conversion %', formatPct(conversionPct)],
+    ['Pending Tasks', String(pendingTasks.length)],
+    ['Overdue Tasks', String(overdueTasks.length)],
+    ['Deal Value', formatINR(dealValue)],
+  ];
+
+  if (printView) {
+    return (
+      <div className="printable-document p-6 sm:p-10 text-slate-800 font-sans text-xs space-y-6 bg-white">
+        <div className="text-center border-b border-slate-300 pb-3">
+          <h1 className="text-lg font-black uppercase tracking-wide text-slate-900">CRM Reports</h1>
+          <p className="text-[11px] text-slate-500">{new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+        </div>
+
+        <div className="grid grid-cols-4 gap-2">
+          {printSummary.map(([label, value]) => (
+            <div key={label} className="rounded border border-slate-300 bg-slate-50 px-2.5 py-2 text-center">
+              <div className="text-[11px] uppercase tracking-wide text-slate-500 font-bold">{label}</div>
+              <div className="text-sm font-black text-slate-900 mt-0.5">{value}</div>
+            </div>
+          ))}
+        </div>
+
+        {printSections.map((section) => (
+          <div key={section.title}>
+            <h2 className="text-[13px] font-bold text-slate-900 border-b border-slate-200 pb-1 mb-2">{section.title}</h2>
+            {section.rows.length === 0 ? (
+              <p className="text-[11px] text-slate-400">No data available.</p>
+            ) : (
+              <table className="w-full text-[11px] border-collapse">
+                <thead>
+                  <tr>
+                    {section.columns.map((col, i) => (
+                      <th key={i} className="border border-slate-300 bg-slate-100 px-2 py-1.5 text-left font-bold text-slate-700">{col}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {section.rows.map((row, i) => (
+                    <tr key={i}>
+                      {row.map((cell, j) => (
+                        <td key={j} className={`border border-slate-300 px-2 py-1 text-slate-700 ${j === 0 ? 'font-semibold' : ''}`}>{cell}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="CRM Reports"
+        subtitle="Manager analytics — leads by employee, source and stage, Won/Lost, conversion %, task health, follow-ups and deal value. Download every report as CSV."
+        guide={reportsGuide}
+        actions={
+          <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePrint}
+              className="btn-outline inline-flex items-center gap-1.5"
+            >
+              <Printer size={14} /> Print Report
+            </button>
+            <button
+              type="button"
+              onClick={() => setTick((t) => t + 1)}
+              className="btn-primary inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw size={14} /> Refresh Data
+            </button>
+          </div>
+        }
+      />
+
+      <div className="grid gap-3 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <CrmKpiCard label="Active Leads" value={kpis.activeLeads} icon={Users} tone="blue">
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.totalLeads} total leads</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="New Leads" value={kpis.newLeads} icon={UserPlus} tone="emerald">
+          <div className="text-[11px] mt-0.5 text-muted">in the New stage</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Pending Tasks" value={kpis.pendingTasks} icon={Clock} tone="amber">
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Deals in Pipeline" value={kpis.pipelineDeals} icon={TrendingUp} tone="purple">
+          <div className="text-[11px] mt-0.5 text-muted">{formatINR(kpis.pipelineValue)}</div>
+        </CrmKpiCard>
+
+        <CrmKpiCard label="Expected Revenue" value={formatINR(kpis.revenueExpected)} icon={IndianRupee} tone="rose">
+          <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
+        </CrmKpiCard>
+      </div>
+
+      <div role="tablist" aria-label="Report" className="flex gap-1.5 overflow-x-auto scrollbar-none md:flex-wrap border-b border-border pb-3 -mx-1 px-1">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex shrink-0 items-center gap-1.5 h-8 px-3 rounded-lg border text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                isActive
+                  ? 'bg-[var(--primary)] border-[var(--primary)] text-white shadow-xs'
+                  : 'bg-card border-border text-text-secondary hover:text-text hover:border-primary/40'}`}
+            >
+              <Icon size={13} /> {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'overview' && (
+        <div className="space-y-5">
+          <ReportBlock
+            title="Top Employees"
+            subtitle="Leads assigned per employee"
+            actions={<DownloadButton onClick={exportByEmployee} />}
+            columns={['Employee', 'Leads', 'Pipeline Value', 'Share %']}
+            rows={leadTableRows}
+            empty="No leads available yet."
+          />
+          <ReportBlock
+            title="Top Sources"
+            subtitle="Lead acquisition by source"
+            actions={<DownloadButton onClick={exportBySource} />}
+            columns={['Source', 'Leads', 'Pipeline Value', 'Share %']}
+            rows={sourceTableRows}
+            empty="No leads available yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'byEmployee' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Leads by Employee"
+            subtitle="How many leads each sales person owns and their pipeline value"
+            actions={<DownloadButton onClick={exportByEmployee} />}
+            columns={['Employee', 'Lead Count', 'Pipeline Value', 'Share %']}
+            rows={leadTableRows}
+            empty="No leads available yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'bySource' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Leads by Source"
+            subtitle="Website, Cold Call, Referral and other acquisition channels"
+            actions={<DownloadButton onClick={exportBySource} />}
+            columns={['Source', 'Lead Count', 'Pipeline Value', 'Share %']}
+            rows={sourceTableRows}
+            empty="No leads available yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'byStage' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Leads by Stage"
+            subtitle="Current pipeline distribution across lead stages"
+            actions={<DownloadButton onClick={exportByStage} />}
+            columns={['Stage', 'Lead Count', 'Pipeline Value', 'Share %']}
+            rows={stageTableRows}
+            empty="No leads available yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'wonLost' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Won / Lost Breakdown"
+            subtitle="Every won and lost lead record"
+            actions={<DownloadButton onClick={exportWonLost} />}
+            columns={['Lead', 'Company', 'Status', 'Owner', 'Created On']}
+            rows={wonLostTableRows}
+            empty="No Won or Lost leads recorded yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'conversion' && (
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-800">Conversion Rate</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">Share of total leads converted into Won</p>
+              </div>
+              <DownloadButton onClick={exportConversion} />
+            </div>
+            <div>
+              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1.5">
+                <span>{wonLeads.length} of {totalLeads} leads won</span>
+                <span>{formatPct(conversionPct)}</span>
+              </div>
+              <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.min(100, conversionPct)}%` }} />
+              </div>
+            </div>
+            <ReportBlock
+              title="Conversion Summary"
+              subtitle="Key conversion metrics"
+              actions={<DownloadButton onClick={exportConversion} />}
+              columns={['Metric', 'Value']}
+              rows={conversionTableRows}
+              empty="No leads available yet."
+            />
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'pendingTasks' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Pending Tasks"
+            subtitle="All tasks that are not yet completed"
+            actions={<DownloadButton onClick={exportPendingTasks} />}
+            columns={['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage']}
+            rows={pendingTaskRows}
+            empty="No pending tasks."
+          />
+        </div>
+      )}
+
+      {activeTab === 'overdueTasks' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="Overdue Tasks"
+            subtitle="Open tasks that have crossed their due date and need attention"
+            actions={<DownloadButton onClick={exportOverdueTasks} />}
+            columns={['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue']}
+            rows={overdueTaskRows}
+            empty="No overdue tasks — all caught up."
+          />
+        </div>
+      )}
+
+      {activeTab === 'dealValue' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <ReportBlock
+              title="Deal Value by Stage"
+              subtitle="Money locked at each deal stage"
+              actions={<DownloadButton onClick={exportDealStages} />}
+              columns={['Stage', 'Deals', 'Value', 'Share %']}
+              rows={dealStageRows}
+              empty="No deals available yet."
+            />
+            <ReportBlock
+              title="Deal Value by Employee"
+              subtitle="Sales value owned per employee"
+              actions={<DownloadButton onClick={exportDealEmployees} />}
+              columns={['Employee', 'Deals', 'Value', 'Share %']}
+              rows={dealEmployeeRows}
+              empty="No deals available yet."
+            />
+          </div>
+          <ReportBlock
+            title="Deal Register"
+            subtitle="Every deal in the pipeline with its value"
+            actions={<DownloadButton onClick={exportDealValue} />}
+            columns={['Deal', 'Client / Product', 'Stage', 'Employee', 'Price']}
+            rows={dealDetailRows}
+            empty="No deals available yet."
+          />
+        </div>
+      )}
+
+      {activeTab === 'attribution' && (
+        <div className="space-y-4 text-xs">
+          <div className="flex items-center justify-between bg-card p-4 rounded-xl border border-border">
+            <div>
+              <h2 className="text-sm font-bold text-foreground">Closed-Won Revenue Attribution Matrix</h2>
+              <p className="text-xs text-muted">Multi-dimensional attribution grouped by month, sales representative, and lead source.</p>
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-semibold text-muted">Year:</label>
+              <select
+                value={attributionYear}
+                onChange={(e) => setAttributionYear(Number(e.target.value))}
+                className="bg-card border border-border rounded-lg px-2.5 py-1 text-xs text-foreground"
+              >
+                {[2024, 2025, 2026, 2027].map((y) => <option key={y} value={y}>{y}</option>)}
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <CrmKpiCard
+              label="Total Won Deals"
+              value={attribution?.total_won_count ?? '0'}
+              helper="Decided closed-won transactions"
+              tone="positive"
+            />
+            <CrmKpiCard
+              label="Won Revenue"
+              value={formatINR(attribution?.total_won_value ?? 0)}
+              helper="Total closed-won contract value"
+              tone="positive"
+            />
+            <CrmKpiCard
+              label="Top Performing Rep"
+              value={attribution?.by_rep?.[0]?.rep || '—'}
+              helper={attribution?.by_rep?.[0] ? `${formatINR(attribution.by_rep[0].value)} won` : 'No data'}
+              tone="neutral"
+            />
+            <CrmKpiCard
+              label="Top Lead Source"
+              value={attribution?.by_source?.[0]?.source || '—'}
+              helper={attribution?.by_source?.[0] ? `${formatINR(attribution.by_source[0].value)} won` : 'No data'}
+              tone="neutral"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <ReportBlock
+              title="Attribution by Sales Rep"
+              subtitle="Closed-won volume per representative"
+              columns={['Representative', 'Won Deals', 'Revenue Value']}
+              rows={(attribution?.by_rep || []).map((r) => [r.rep, r.count, formatINR(r.value)])}
+              empty="No won deals attributed yet."
+            />
+            <ReportBlock
+              title="Attribution by Lead Source"
+              subtitle="Marketing & inbound channel performance"
+              columns={['Lead Source', 'Won Deals', 'Revenue Value']}
+              rows={(attribution?.by_source || []).map((s) => [s.source, s.count, formatINR(s.value)])}
+              empty="No won deals attributed yet."
+            />
+          </div>
+
+          <ReportBlock
+            title="Monthly Revenue Realization"
+            subtitle="Closed-won revenue by month"
+            columns={['Month', 'Won Deals', 'Total Value']}
+            rows={(attribution?.by_month || []).map((m) => [m.month, m.count, formatINR(m.value)])}
+            empty="No monthly won deals yet."
+          />
+
+          <ReportBlock
+            title="Closed-Won Deals Detail Register"
+            subtitle="Drilldown list of all won deals"
+            actions={
+              <DownloadButton
+                onClick={() =>
+                  exportToCSV(
+                    'CRM_Won_Revenue_Attribution',
+                    ['Deal No', 'Title', 'Customer', 'Representative', 'Source', 'Month', 'Value (INR)'],
+                    (attribution?.deals || []).map((d) => [d.deal_number, d.title, d.customer_name, d.rep, d.source, d.month, d.value])
+                  )
+                }
+              />
+            }
+            columns={['Deal No', 'Title', 'Customer', 'Representative', 'Source', 'Month', 'Value']}
+            rows={(attribution?.deals || []).map((d) => [d.deal_number, d.title, d.customer_name || '—', d.rep, d.source, d.month, formatINR(d.value)])}
+            empty="No deals available."
+          />
+        </div>
+      )}
+    </div>
+  );
+}

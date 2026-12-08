@@ -1,0 +1,43 @@
+/*
+ * Leads list (BUG-067): on narrow viewports the table scrolls inside its card,
+ * but the row-actions column stays pinned to the card's right edge so it is
+ * never clipped off-screen, and lead names no longer break one word per line.
+ */
+.crm-leads-list thead th:last-child,
+.crm-leads-list tbody td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--card, #fff);
+  box-shadow: -6px 0 6px -6px rgba(15, 23, 42, 0.18);
+}
+.crm-leads-list thead th:last-child { background: var(--table-head-bg, #f6f9ff); }
+.crm-leads-list tbody tr:hover td:last-child { background: var(--table-row-hover, #f8fafc); }
+.crm-leads-list tbody td.empty-row:last-child { position: static; box-shadow: none; }
+
+.crm-leads-list .lead-link-btn strong {
+  white-space: nowrap;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+/* Same density as the other CRM lists: 13px cells, one-line headers. */
+.crm-leads-list tbody td { font-size: 13px; }
+.crm-leads-list .lead-link-btn strong { font-size: 13px; font-weight: 600; }
+.crm-leads-list thead th { white-space: nowrap; }
+
+/* The status filter matches the 36px controls next to it. */
+.leads-toolbar-wrap .tab-dropdown { height: 36px; font-size: 13px; }
+
+/* ~1015px viewports (QA 2026-12-04): keep every column readable and let the
+   table scroll sideways inside its card instead of squeezing Title, Industry,
+   Lead Owner and Created On behind the pinned Actions column. */
+.crm-leads-list { min-width: 1280px; }
+.crm-leads-list thead th,
+.crm-leads-list tbody td { white-space: nowrap; }
+.crm-leads-list tbody td:not(:last-child) { padding-right: 16px; }
+.crm-leads-list tbody td:nth-last-child(2),
+.crm-leads-list thead th:nth-last-child(2) { padding-right: 24px; }

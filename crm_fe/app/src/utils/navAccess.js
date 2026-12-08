@@ -1,0 +1,356 @@
+/**
+ * Which navigation the signed-in user can see.
+ *
+ * UX only: the server refuses anything these rules hide (api-integration.md §6,
+ * "a hidden button must still 403 if called"). The rules mirror the backend:
+ *
+ *  - a module section needs its `menu_*` permission (the section's `menu` key
+ *    in Sidebar's NAV);
+ *  - a page needs the permission its API list endpoint requires, so the menu
+ *    never offers a screen that would only answer 403;
+ *  - self-service pages (own leave, payslips, attendance, tasks) show even
+ *    without the module's `menu_*`.
+ *
+ * A permission value is an id, or an array meaning "any of these".
+ */
+
+// Mirrors `sees_all_projects` + customers in the server's
+// `check_customer_tracking_permission`.
+const TRACKING_VIEWERS = ['view_projects', 'menu_pms', 'create_pms_project', 'assign_stage', 'menu_admin'];
+
+// The policy library: HR staff, plus anyone holding a V2 policy permission
+// (employees read published policies in the Employee Portal instead).
+const POLICY_LIBRARY = ['view_staff', 'view_all_policies', 'manage_company_policies', 'approve_company_policies'];
+
+// Longest matching prefix wins.
+const ROUTE_PERMISSIONS = [
+  ['/dashboard', null],
+  ['/my-profile', null],
+  ['/project-chats', ['view_projects', 'view_pms']],
+
+  // Customer Tracking & Estimates portal
+  ['/customer/projects', TRACKING_VIEWERS],
+  ['/customer/estimates', ['view_customer_estimates', 'view_sales', 'menu_admin']],
+  ['/pms/tracking', TRACKING_VIEWERS],
+
+  // Employee Portal (Self-Service)
+  ['/employee/portal', ['apply_leave', 'mark_attendance', 'view_own_payslip', 'view_staff', 'show_hrm_dashboard']],
+
+  // CRM
+  ['/crm/dashboard', 'show_crm_dashboard'],
+  ['/crm/reports', 'show_crm_dashboard'],
+  ['/crm/deals', 'manage_deals'],
+  ['/crm/contracts', 'manage_deals'],
+  ['/crm/tasks', ['view_task', 'manage_task_allocation']],
+  ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
+  ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
+  ['/crm/leads/forms', ['manage_pipeline', 'create_lead']],
+  ['/crm/leads/form-builder', 'manage_pipeline'],
+  ['/crm/leads/create-form', 'manage_pipeline'],
+  ['/crm/leads/tasks-master', 'view_task'],
+  ['/crm/leads/stage-tasks', 'view_task'],
+  ['/crm/leads', 'view_lead'],
+  ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],
+  ['/crm/projects', ['manage_deals', 'view_lead']],
+  ['/crm', ['view_lead', 'show_crm_dashboard', 'manage_deals', 'view_task']],
+
+  // PMS (Projects)
+  ['/pms/delays', ['view_pms', 'log_delay']],
+  ['/pms/stages', ['view_pms', 'assign_stage', 'handoff_stage']],
+  ['/pms/timeline', ['view_pms', 'view_projects']],
+  ['/pms/calendar', ['view_pms', 'view_projects']],
+  ['/pms/timesheets', ['view_pms', 'view_projects']],
+  ['/pms/reports', ['view_pms', 'view_projects']],
+  ['/pms/settings', ['view_pms', 'menu_admin']],
+  ['/pms/machinery', ['request_machinery', 'approve_machinery_request', 'issue_machinery', 'view_machinery_reports']],
+  ['/pms/qc-reports', ['view_qc_reports']],
+  ['/pms/my-projects', ['view_pms', 'view_projects']],
+  // V2 Phase 10: part-making projects have their own permissions.
+  ['/pms/inventory-projects/new', 'manage_inventory_projects'],
+  ['/pms/inventory-projects', ['view_inventory_projects', 'manage_inventory_projects']],
+  ['/pms/my-tasks', ['view_pms', 'view_task']],
+  ['/pms/projects', ['view_pms', 'view_projects']],
+  ['/pms', ['view_pms', 'view_projects']],
+
+  // Sales
+  ['/sales/estimates', ['view_sales', 'create_quotation']],
+  ['/sales/quotations', ['view_sales', 'create_quotation']],
+  ['/sales/orders', ['view_sales', 'create_sales_order']],
+  ['/sales/proforma', ['view_sales', 'create_invoice']],
+  ['/sales/invoices', ['view_sales', 'create_invoice']],
+  ['/sales/delivery', ['view_sales', 'create_sales_order']],
+  ['/sales/returns', 'view_sales'],
+  ['/sales/payments', ['view_sales', 'record_payment_in']],
+  ['/sales/whatsapp-templates', ['manage_whatsapp_templates', 'share_quotation_whatsapp']],
+  ['/sales', 'view_sales'],
+
+  // Purchase
+  ['/purchase/orders', ['view_purchase', 'create_purchase_order']],
+  ['/purchase/receipts', ['view_purchase', 'receive_goods', 'approve_qc']],
+  ['/purchase/bills', ['view_purchase', 'create_bill']],
+  ['/purchase/returns', ['view_purchase', 'cancel_purchase_document']],
+  ['/purchase/payments', ['view_purchase', 'record_payment_out']],
+  ['/purchase', 'view_purchase'],
+
+  // Expenses (top-level; formerly Purchase > Expenses and Accounts > General Expenses)
+  ['/expenses', ['view_purchase', 'create_bill', 'record_payment_out']],
+
+  // Parties
+  ['/parties', ['manage_parties', 'view_parties', 'view_masters', 'manage_deals', 'view_lead']],
+
+  // Product Inventory
+  ['/products', ['view_masters', 'manage_items', 'manage_masters', 'view_lead']],
+
+  // Inventory
+  ['/inventory/raw-materials', ['view_inventory', 'manage_items']],
+  ['/inventory/parts', ['view_inventory', 'manage_items']],
+  ['/inventory/in-house-parts', ['view_inventory', 'manage_items']],
+  ['/inventory/products', ['view_inventory', 'manage_items']],
+  ['/inventory/items', ['view_inventory', 'manage_items']],
+  ['/inventory/manufacturing', ['view_manufacturing', 'manage_manufacturing_orders']],
+  ['/inventory/categories', ['view_inventory', 'manage_items']],
+  ['/inventory/stock-position', 'view_inventory'],
+  ['/inventory/transfers', ['view_inventory', 'create_transfer']],
+  ['/inventory/locations', ['view_inventory', 'manage_warehouses']],
+  ['/inventory/rework', ['view_inventory', 'edit_inventory']],
+  ['/inventory/audit', ['view_inventory', 'perform_audit']],
+  ['/inventory/demo-units', ['view_inventory', 'edit_inventory']],
+  ['/inventory/part-requests', ['view_inventory', 'approve_zone_request']],
+  ['/inventory/valuation', 'view_inventory_valuation'],
+  ['/inventory', 'view_inventory'],
+
+  // Accounts
+  ['/accounts/cash-bank', 'view_bank_accounts'],
+  ['/accounts/general-ledger', 'view_ledger'],
+  ['/accounts/ledgers', 'view_ledger'],
+  ['/accounts/budgets', ['view_financial_reports', 'view_ledger']],
+  ['/accounts/reports', 'view_financial_reports'],
+  ['/accounts/vendor-ageing', 'view_vendor_reports'],
+  ['/accounts/tds-management', ['view_tds', 'manage_tds_settings', 'manage_tds_challans', 'manage_tds_returns', 'approve_tds_changes']],
+  ['/accounts/tds', ['view_tds', 'manage_tds_settings', 'manage_financial_year']],
+  ['/accounts', ['view_ledger', 'view_bank_accounts', 'view_financial_reports']],
+
+  // HRMS
+  ['/hrms/dashboard', 'show_hrm_dashboard'],
+  ['/hrms/attendance/mark', 'mark_attendance'],
+  ['/hrms/attendance', 'view_team_attendance'],
+  ['/hrms/leave', ['apply_leave', 'approve_leave']],
+  ['/hrms/payroll', ['view_own_payslip', 'generate_payroll', 'approve_payroll']],
+  ['/hrms/recruitment', ['create_staff', 'manage_roles']],
+  ['/hrms/performance', ['approve_payroll', 'manage_roles', 'edit_salary_structure']],
+  ['/hrms/training', ['view_staff', 'manage_roles']],
+  ['/hrms/hr-admin', 'manage_roles'],
+  ['/hrms/assets', ['view_staff', 'manage_roles']],
+  ['/hrms/documents', 'view_staff'],
+  ['/hrms/company-policy', POLICY_LIBRARY],
+  ['/hrms/meetings', 'view_staff'],
+  ['/hrms/calendar', 'view_staff'],
+  ['/hrms/employees', 'view_staff'],
+  ['/hrms', 'view_staff'],
+  ['/company-policy', POLICY_LIBRARY],
+
+  // Organization
+  ['/organization', 'view_staff'],
+
+  // Common audit reports (spec §9)
+  ['/audit-reports', ['view_audit_reports', 'view_financial_audit']],
+
+  // Administration
+  ['/administration/users', 'menu_admin'],
+  ['/administration/roles', 'menu_admin'],
+  ['/administration/settings', 'menu_admin'],
+  ['/administration/support-tickets', 'manage_support_tickets'],
+  ['/administration', 'menu_admin'],
+  // Outgoing webhooks: admin data (the API answers 403 to anyone else).
+  ['/settings/webhooks', ['manage_company_profile', 'menu_admin']],
+  ['/settings', 'menu_admin'],
+];
+
+// The module section a URL belongs to, and the `menu_*` id that opens it (the
+// `menu` key of that section in Sidebar's NAV).
+const MODULE_MENUS = [
+  ['/crm', 'menu_crm'],
+  ['/pms', 'menu_pms'],
+  ['/sales', 'menu_sales'],
+  ['/purchase', 'menu_purchase'],
+  ['/inventory', 'menu_inventory'],
+  ['/accounts', 'menu_accounts'],
+  ['/hrms', 'menu_hrms'],
+  ['/company-policy', 'menu_hrms'],
+  ['/organization', 'menu_organization'],
+  ['/administration', 'menu_admin'],
+];
+
+// Self-service pages whose detail views (`/customer/projects/:id`) are
+// self-service too.
+const SELF_SERVICE_PREFIXES = ['/customer/projects', '/customer/estimates', '/pms/tracking'];
+
+// A record's own page opens for anyone assigned to it, module access or not;
+// the server answers 404 for records the user is not on. The lists
+// (All Projects, Leads, Deals, ...) stay behind their permissions.
+const ASSIGNED_RECORD_PREFIXES = [
+  '/pms/projects/',
+  '/crm/leads/',
+  '/crm/projects/',
+  '/crm/contracts/',
+  '/crm/tasks/allocation/',
+];
+// Pages under /crm/leads/ that are not a lead.
+const LEAD_TOOL_PAGES = new Set([
+  'forms', 'tasks-master', 'task-form', 'stage-tasks', 'form-builder', 'create-form',
+]);
+
+function isAssignedRecordPath(path) {
+  const prefix = ASSIGNED_RECORD_PREFIXES.find((p) => path.startsWith(p));
+  if (!prefix) return false;
+  const rest = path.slice(prefix.length);
+  if (!rest || rest.includes('/')) return false;
+  return !(prefix === '/crm/leads/' && LEAD_TOOL_PAGES.has(rest));
+}
+
+const SELF_SERVICE_ROUTES = new Set([
+  '/employee/portal',
+  '/customer/projects',
+  '/customer/estimates',
+]);
+
+export function routePermission(path) {
+  if (!path) return null;
+  if (isAssignedRecordPath(path)) return null;
+  let best = null;
+  for (const [prefix, permission] of ROUTE_PERMISSIONS) {
+    const matches = path === prefix || path.startsWith(`${prefix}/`);
+    if (matches && (!best || prefix.length > best[0].length)) best = [prefix, permission];
+  }
+  return best ? best[1] : null;
+}
+
+export function canUse(permission, granted = []) {
+  if (!permission) return true;
+  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
+  const options = Array.isArray(permission) ? permission : [permission];
+  return options.some((id) => list.includes(id) || list.includes('*'));
+}
+
+function moduleMenu(path) {
+  const found = MODULE_MENUS.find(([prefix]) => path === prefix || path.startsWith(`${prefix}/`));
+  return found ? found[1] : null;
+}
+
+function isSelfService(path) {
+  return (
+    SELF_SERVICE_ROUTES.has(path) ||
+    SELF_SERVICE_PREFIXES.some((p) => path.startsWith(`${p}/`)) ||
+    isAssignedRecordPath(path)
+  );
+}
+
+/**
+ * Determines whether a user has permissions to view and use the ERP dashboard.
+ * The ERP dashboard aggregates Sales, Purchase, Inventory, Accounts, CRM, HRMS, and PMS.
+ *
+ * - Admin, Founder/Chairman, and superusers can always use the dashboard.
+ * - Customers cannot use the ERP dashboard.
+ * - Employees who have managerial or operational access (Sales, Purchase, Inventory, Accounts, CRM, HRMS, PMS, Admin) CAN use the dashboard.
+ * - Employees who only have self-service access (leave, mark attendance, own payslip, my stage tasks) CANNOT use the dashboard.
+ */
+export function canUseDashboard(currentUser, granted = []) {
+  if (!currentUser) return false;
+  if (currentUser.isSuperuser || currentUser.isAdmin) return true;
+
+  const roleName = String(currentUser?.role?.name || currentUser?.role || '').toLowerCase();
+  const roleCode = String(currentUser?.role?.code || '').toUpperCase();
+  if (
+    roleCode === 'AD' ||
+    roleCode === 'FC' ||
+    roleName === 'admin' ||
+    roleName === 'administrator' ||
+    roleName.includes('founder') ||
+    roleName.includes('chairman')
+  ) {
+    return true;
+  }
+
+  if (
+    currentUser.isCustomer ||
+    roleCode === 'CU' ||
+    roleName === 'customer'
+  ) {
+    return false;
+  }
+
+  const permissions = Array.isArray(granted) ? granted : [];
+  if (permissions.includes('*')) return true;
+
+  const DASHBOARD_CAPABILITIES = [
+    'menu_crm',
+    'menu_sales',
+    'menu_purchase',
+    'menu_inventory',
+    'menu_accounts',
+    'menu_hrms',
+    'menu_organization',
+    'menu_admin',
+    'menu_pms',
+    'show_crm_dashboard',
+    'show_hrm_dashboard',
+    'show_account_dashboard',
+    'view_sales',
+    'view_purchase',
+    'view_inventory',
+    'view_lead',
+    'view_projects',
+    'view_bank_accounts',
+    'view_ledger',
+    'view_financial_reports',
+    'view_staff',
+    'view_team_attendance',
+    'approve_leave',
+    'generate_payroll',
+    'approve_payroll',
+    'manage_roles',
+  ];
+
+  return DASHBOARD_CAPABILITIES.some((perm) => permissions.includes(perm));
+}
+
+/**
+ * Whether a page may be opened at all — the sidebar's rule applied to any URL,
+ * so a page the menu hides cannot be reached by typing its address either:
+ * the page's own permission, plus its module's `menu_*` unless it is a
+ * self-service page.
+ */
+export function canOpenPath(path, granted = [], currentUser = null) {
+  if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
+  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
+  const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
+    return false;
+  }
+  const perm = routePermission(clean);
+  if (perm) {
+    return canUse(perm, list);
+  }
+  if (isSelfService(clean)) return true;
+  const menu = moduleMenu(clean);
+  return !menu || canUse(menu, list);
+}
+
+/** NAV filtered to what `granted` (the /auth/me permission ids) allows. */
+export function filterNavByPermission(items, granted, currentUser) {
+  if (currentUser?.isSuperuser || currentUser?.isAdmin) return items;
+  function visit(item, inMenu) {
+    if (item.children) {
+      const children = item.children.map((child) => visit(child, true)).filter(Boolean);
+      if (!children.length) return null;
+      return { ...item, children };
+    }
+    if (item.to === '/dashboard' && currentUser && !canUseDashboard(currentUser, granted)) {
+      return null;
+    }
+    if (!canUse(routePermission(item.to), granted)) return null;
+    if (!inMenu && !SELF_SERVICE_ROUTES.has(item.to)) return null;
+    return item;
+  }
+  return items.map((item) => visit(item, true)).filter(Boolean);
+}

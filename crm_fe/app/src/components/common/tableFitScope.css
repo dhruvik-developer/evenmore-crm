@@ -1,0 +1,61 @@
+/* See TableFitScope.jsx (BUG-068..071). Unlayered on purpose so it wins over
+   the utility classes the registers put on their cells. */
+.table-fit-scope table thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+/* From laptop width up, headers stay on one line (short labels no longer
+   break into 2-3 lines); the pinned actions column and the visible
+   scrollbar keep a wider table usable. Below that they may wrap. */
+@media (min-width: 1015px) {
+  .table-fit-scope table thead th {
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+}
+
+/* Same visible 8px scrollbar as the shared DataTable (globals.css). Chrome
+   ignores ::-webkit-scrollbar once the standard properties are set, so those
+   are for Firefox only. */
+@supports not selector(::-webkit-scrollbar) {
+  .table-fit-scope .table-scroll,
+  .table-fit-scope .overflow-x-auto,
+  .table-fit-scope.overflow-x-auto {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.55) transparent;
+  }
+}
+
+.table-fit-scope .table-scroll::-webkit-scrollbar,
+.table-fit-scope .overflow-x-auto::-webkit-scrollbar,
+.table-fit-scope.overflow-x-auto::-webkit-scrollbar {
+  height: 8px;
+}
+
+.table-fit-scope .table-scroll::-webkit-scrollbar-thumb,
+.table-fit-scope .overflow-x-auto::-webkit-scrollbar-thumb,
+.table-fit-scope.overflow-x-auto::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.55);
+  border-radius: 999px;
+}
+
+/* Row actions stay in view while the middle columns scroll under them.
+   (The shared DataTable does this itself for its actions column.) */
+.table-fit-scope table thead tr > th:last-child,
+.table-fit-scope table tbody tr > td:last-child:not(.empty-row):not([colspan]) {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--card);
+  box-shadow: inset 1px 0 0 var(--border);
+}
+
+.table-fit-scope table tbody tr:hover > td:last-child:not(.empty-row):not([colspan]) {
+  background: linear-gradient(var(--table-row-hover), var(--table-row-hover)), var(--card);
+}
+
+.table-fit-scope table thead tr > th:last-child {
+  z-index: 3;
+  background: var(--table-head-bg);
+}

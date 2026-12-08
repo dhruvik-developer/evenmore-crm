@@ -1,0 +1,66 @@
+import { api, buildQuery } from './api';
+
+export const superadminService = {
+  getDashboard() {
+    return api.get('/superadmin/dashboard/');
+  },
+
+  // Plans & Feature Pricing
+  listPlans() {
+    return api.get('/superadmin/plans/');
+  },
+  createPlan(payload) {
+    return api.post('/superadmin/plans/', payload);
+  },
+  updatePlan(id, payload) {
+    return api.patch(`/superadmin/plans/${id}/`, payload);
+  },
+  deletePlan(id) {
+    return api.delete(`/superadmin/plans/${id}/`);
+  },
+  getFeatureCatalogue() {
+    return api.get('/superadmin/plans/feature-catalogue/');
+  },
+
+  // Tenants / Customers
+  listTenants(params = {}) {
+    return api.get(`/superadmin/clients/${buildQuery(params)}`);
+  },
+  createTenant(payload) {
+    return api.post('/superadmin/clients/', payload);
+  },
+  updateTenant(id, payload) {
+    return api.patch(`/superadmin/clients/${id}/`, payload);
+  },
+  deleteTenant(id) {
+    return api.delete(`/superadmin/clients/${id}/`);
+  },
+  assignPlan(id, payload) {
+    return api.post(`/superadmin/clients/${id}/assign-plan/`, payload);
+  },
+  suspendTenant(id) {
+    return api.post(`/superadmin/clients/${id}/suspend/`, {});
+  },
+  activateTenant(id) {
+    return api.post(`/superadmin/clients/${id}/activate/`, {});
+  },
+  listTenantUsers(id) {
+    return api.get(`/superadmin/clients/${id}/users/`);
+  },
+  switchTenantToken(id) {
+    return api.post(`/superadmin/clients/${id}/switch-token/`, {});
+  },
+
+  // Platform Directories
+  listUsers(params = {}) {
+    return api.get(`/superadmin/users/${buildQuery(params)}`);
+  },
+  listLeads(params = {}) {
+    return api.get(`/superadmin/leads/${buildQuery(params)}`);
+  },
+  getAccessControl() {
+    return api.get('/superadmin/access-control/');
+  },
+};
+
+export default superadminService;
