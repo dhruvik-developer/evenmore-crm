@@ -1,0 +1,464 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, ArrowRight, CheckCircle2, FileText, FolderPlus, Link2, Menu, MoreHorizontal, Pencil, Plus, Trophy, Upload, X } from 'lucide-react';
+import Modal from '../../../components/ui/Modal';
+import { useERP } from '../../../context/ERPContext';
+import { loadCrmTasks, saveCrmTasks, CRM_EVENT } from '../../../services/leadStageAutomation';
+import DealProjectHandoff from './DealProjectHandoff';
+import './DealDetailView.css';
+import { ActivitiesTimeline, DocumentsTable, ProductsTable, QuotationsTable, RelatedCards, TasksTable, dealTotals } from './DealTabContent';
+import { useAppStore } from '../../../stores/appStore';
+import { useCrmStore } from '../../../stores/crmStore';
+import { useLeadDetailStore, EMPTY_DETAIL } from '../../../stores/leadDetailStore';
+import { describeError, pullDealActivities, pushDealActivity } from '../../../services/crmSync';
+import { CONTRACT_TYPES, createContract } from '../../../services/contractService';
+import { uploadFileToBackend } from '../../../services/fileUploadService';
+
+const money = (value) => `₹ ${Number(value || 0).toLocaleString('en-IN')}`;
+const date = (value) => {
+  if (!value) return 'Not specified';
+  const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+function Panel({ title, action, children }) {
+  return <section className="deal-detail-panel"><div className="deal-detail-panel-title"><h2>{title}</h2>{action}</div><div className="deal-detail-panel-body">{children}</div></section>;
+}
+const EMPTY_LEADS = [];
+
+function Empty({ children }) { return <p className="deal-detail-empty">{children}</p>; }
+
+export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDuplicate, onDelete }) {
+  const navigate = useNavigate();
+  const { quotations, customers, estimates, items = [] } = useERP();
+  const leads = useCrmStore((state) => state.leads) || EMPTY_LEADS;
+  const sourceLead = leads.find((l) => String(l.id) === String(deal?.leadId)) || null;
+  // Products added on the source lead (Lead Detail > Users & Products) live in
+  // the lead-detail store; load them so the deal's Products tab can show them.
+  const sourceLeadId = deal?.leadId;
+  const loadLeadDetail = useLeadDetailStore((state) => state.load);
+  const leadDetailProducts = useLeadDetailStore((state) => (state.byLead[String(sourceLeadId || '')] || EMPTY_DETAIL).products);
+  useEffect(() => {
+    if (sourceLeadId != null && sourceLeadId !== '') loadLeadDetail(sourceLeadId).catch(() => {});
+  }, [sourceLeadId, loadLeadDetail]);
+  const currentUser = useAppStore((state) => state.currentUser);
+  const [tab, setTab] = useState('Overview');
+  const [tasks, setTasks] = useState(loadCrmTasks);
+  const [editor, setEditor] = useState(null);
+  const [error, setError] = useState('');
+  const [removal, setRemoval] = useState(null);
+  const [isCustomProduct, setIsCustomProduct] = useState(false);
+  // The floating "Menu" button drives the app-wide mobile navigation drawer
+  // (backdrop, Escape and route-change dismissal live in MainLayout).
+  const navigationOpen = useAppStore((state) => state.mobileSidebarOpen);
+  const toggleNavigation = useAppStore((state) => state.toggleMobileSidebar);
+  const storeTasks = useCrmStore((state) => state.tasks);
+  useEffect(() => { setTasks(loadCrmTasks()); }, [storeTasks]);
+  // The activity feed is its own endpoint (`/crm/deals/{id}/activities/`).
+  const dealId = deal?.id;
+  const [activities, setActivities] = useState([]);
+  const loadActivities = useCallback(async () => {
+    setActivities(dealId ? await pullDealActivities(dealId) : []);
+  }, [dealId]);
+  useEffect(() => {
+    loadActivities();
+    window.addEventListener(CRM_EVENT, loadActivities);
+    return () => window.removeEventListener(CRM_EVENT, loadActivities);
+  }, [loadActivities]);
+  const allContracts = useCrmStore((state) => state.contracts);
+  const teamMembers = useCrmStore((state) => state.teamMembers);
+
+  const productOptions = useMemo(() => {
+    const options = [];
+    const seenNames = new Set();
+
+    (items || []).forEach((item) => {
+      if (!item?.name) return;
+      const nameLower = item.name.trim().toLowerCase();
+      seenNames.add(nameLower);
+      const rawPrice = item.sellingPrice ?? item.selling_price ?? item.price ?? item.costPrice ?? item.cost_price;
+      const rate = rawPrice !== undefined && rawPrice !== null && !Number.isNaN(Number(rawPrice)) ? Number(rawPrice) : 0;
+      options.push({
+        key: `item-${item.id}`,
+        value: `item-${item.id}`,
+        itemId: item.id,
+        name: item.name,
+        label: `${item.name}${item.sku ? ` (${item.sku})` : ''}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+        description: item.description || '',
+        rate,
+        unit: item.unit || item.uom || 'Qty',
+      });
+    });
+
+    if (Array.isArray(sourceLead?.products)) {
+      sourceLead.products.forEach((p, index) => {
+        const pName = typeof p === 'string' ? p : (p.name || p.product || p.description);
+        if (!pName) return;
+        const nameLower = pName.trim().toLowerCase();
+        if (!seenNames.has(nameLower)) {
+          seenNames.add(nameLower);
+          const rate = Number(p.rate || p.price || 0);
+          options.push({
+            key: `lead-${p.id || index}`,
+            value: `lead-${p.id || index}`,
+            itemId: p.id,
+            name: pName,
+            label: `${pName}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+            description: p.description || '',
+            rate,
+            unit: p.unit || 'Qty',
+          });
+        }
+      });
+    }
+
+    (leads || []).forEach((lead) => {
+      if (Array.isArray(lead?.products)) {
+        lead.products.forEach((p, idx) => {
+          const pName = typeof p === 'string' ? p : (p.name || p.product);
+          if (!pName) return;
+          const nameLower = pName.trim().toLowerCase();
+          if (!seenNames.has(nameLower)) {
+            seenNames.add(nameLower);
+            const rate = Number(p.rate || p.price || 0);
+            options.push({
+              key: `other-lead-${lead.id}-${idx}`,
+              value: `other-lead-${lead.id}-${idx}`,
+              name: pName,
+              label: `${pName}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+              description: p.description || '',
+              rate,
+              unit: p.unit || 'Qty',
+            });
+          }
+        });
+      }
+    });
+
+    return options.sort((a, b) => a.name.localeCompare(b.name));
+  }, [items, sourceLead, leads]);
+
+  const selectedProductValue = useMemo(() => {
+    if (!editor || editor.type !== 'Product') return '';
+    const match = productOptions.find((p) =>
+      (editor.itemId && p.itemId && String(p.itemId) === String(editor.itemId)) ||
+      (editor.title && p.name && p.name.trim().toLowerCase() === editor.title.trim().toLowerCase())
+    );
+    return match ? match.value : '';
+  }, [editor, productOptions]);
+
+  if (!deal) return <div className="card p-8"><h1 className="text-xl font-bold mb-4">Deal not found</h1><Link to="/crm/deals" className="btn-outline">Back to Deals</Link></div>;
+
+  const customer = (customers || []).find((item) => String(item.id) === String(deal.customerId || deal.partyId) || item.name === deal.client);
+
+  const contactPerson = deal.contactPerson || sourceLead?.contactPerson || sourceLead?.contactName || customer?.contactPerson || customer?.contact_person || (deal.client !== sourceLead?.name ? sourceLead?.name : '') || '';
+  const email = deal.email || sourceLead?.email || customer?.email || '';
+  const phone = deal.phone || sourceLead?.phone || customer?.phone || '';
+  const source = deal.source || sourceLead?.source || '';
+  const team = deal.team || sourceLead?.team || '';
+  const expectedCloseDate = deal.expectedCloseDate || deal.date || sourceLead?.expectedCloseDate || sourceLead?.targetCloseDate || '';
+  const customerName = (customer?.name || (deal.client && !deal.client.toLowerCase().startsWith('inbound enquiry') ? deal.client : (sourceLead?.company || sourceLead?.name || deal.client))) || deal.client || 'Not specified';
+
+  const linkedEstimate = (estimates || []).find((e) =>
+    (deal.leadId && String(e.leadId) === String(deal.leadId)) ||
+    (deal.id && e.dealId && String(e.dealId) === String(deal.id)) ||
+    (customerName && (
+      String(e.customer || '').trim().toLowerCase() === String(customerName).trim().toLowerCase() ||
+      String(e.partyName || '').trim().toLowerCase() === String(customerName).trim().toLowerCase()
+    ))
+  );
+
+  let rawProducts = [];
+  if (Array.isArray(deal.products) && deal.products.length > 0) {
+    rawProducts = deal.products;
+  } else if (Array.isArray(leadDetailProducts) && leadDetailProducts.length > 0) {
+    rawProducts = leadDetailProducts.map((item, index) => ({
+      id: `lead-detail-${item.id ?? index}`,
+      name: item.name || `Product ${index + 1}`,
+      description: item.sku ? `SKU: ${item.sku}` : '',
+      qty: Number(item.qty) || 1,
+      rate: Number(String(item.price ?? '').replace(/[^0-9.]/g, '')) || 0,
+      unit: item.unit || 'Qty',
+    }));
+  } else if (deal.product) {
+    rawProducts = [{ id: 'legacy-product', name: deal.product, qty: deal.quantity || 1, unit: 'Qty', rate: Number(deal.price || 0) / (deal.quantity || 1) }];
+  } else if (Array.isArray(sourceLead?.products) && sourceLead.products.length > 0) {
+    rawProducts = sourceLead.products.map((item, index) => ({
+      id: item.id || `lead-product-${index}`,
+      name: typeof item === 'string' ? item : (item.name || item.product || item.description || `Product ${index + 1}`),
+      description: item.description || '',
+      qty: Number(item.qty || item.quantity || 1),
+      rate: Number(item.rate || item.price || 0),
+      unit: item.unit || 'Qty',
+    }));
+  } else if (Array.isArray(linkedEstimate?.items) && linkedEstimate.items.length > 0) {
+    rawProducts = linkedEstimate.items.map((item, index) => ({
+      id: item.id || `est-item-${index}`,
+      name: item.name || item.description || `Item ${index + 1}`,
+      description: item.description || '',
+      qty: Number(item.qty || item.quantity || 1),
+      rate: Number(item.rate || item.price || 0),
+      unit: item.unit || 'Pcs',
+    }));
+  } else if (Number(deal.price || deal.value) > 0) {
+    rawProducts = [{
+      id: 'deal-value-item',
+      name: deal.title || deal.name || 'Deal Scope',
+      description: deal.description || 'Estimated deal scope',
+      qty: 1,
+      unit: 'Qty',
+      rate: Number(deal.price || deal.value),
+    }];
+  }
+
+  const products = rawProducts.map((item, index) => ({
+    ...item,
+    id: item.id || `product-${index}`,
+    name: item.name || item.description || item.product || item.id,
+    qty: item.qty ?? item.quantity ?? 1,
+    rate: item.rate ?? item.price ?? 0,
+  }));
+  const documents = deal.documents || [];
+  const contracts = allContracts.filter((contract) => String(contract.dealId) === String(deal.id));
+  const linkedTasks = tasks.filter((task) => String(task.dealId) === String(deal.id));
+  const linkedQuotes = quotations.filter((quote) => String(quote.dealId) === String(deal.id) || quote.dealReference === (deal.dealNumber || deal.id));
+  const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
+
+  const openEditor = (type, values = {}) => {
+    setError('');
+    if (type === 'Product') {
+      const isExistingCustom = values.title && !productOptions.some((p) =>
+        (values.itemId && p.itemId && String(p.itemId) === String(values.itemId)) ||
+        p.name.trim().toLowerCase() === values.title.trim().toLowerCase()
+      );
+      setIsCustomProduct(Boolean(isExistingCustom));
+    }
+    setEditor({ type, ...values });
+  };
+  const notifyFailure = (failure) => onNotify(describeError(failure) || 'Unable to save changes.');
+  const memberId = (name) => teamMembers.find((m) => String(m.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase())?.id;
+  /** Save fields on the deal row and log what changed on its activity feed. */
+  function save(patch, title) {
+    onUpdate(patch);
+    pushDealActivity(deal.id, { type: 'deal-updated', title })
+      .then(loadActivities)
+      .catch((err) => console.warn('[CRM] deal activity not saved:', err?.message || err));
+    onNotify(title);
+  }
+  function createQuote() {
+    navigate('/crm/quotations', { state: { fromDeal: true, dealId: deal.id, dealReference: deal.dealNumber || deal.id, customerId: deal.customerId || deal.partyId, company: deal.client, items: products.map((item) => ({ name: item.name, qty: item.qty, rate: item.rate })) } });
+  }
+  async function submit(event) {
+    event.preventDefault();
+    try {
+      if (editor.type === 'Pricing') {
+        const discount = Number(editor.discount || 0);
+        const taxRate = Number(editor.taxRate || 0);
+        const subtotal = dealTotals(products).subtotal;
+        if (!Number.isFinite(discount) || discount < 0 || discount > subtotal || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Discount must be within the subtotal and tax must be between 0 and 100%.');
+        save({ discount, taxRate, price: dealTotals(products, discount, taxRate).total }, 'Discount and tax updated');
+        setEditor(null);
+        return;
+      }
+      const title = editor.title?.trim();
+      if (!title) throw new Error(editor.type === 'Product' ? 'Select or enter a product name.' : 'Enter a title.');
+      if (editor.type === 'Task') {
+        const existing = loadCrmTasks();
+        const owner = editor.owner || deal.assignedUser || '';
+        const task = { ...(editor.id ? existing.find((item) => item.id === editor.id) : {}), id: editor.id || `task-${crypto.randomUUID()}`, title, dealId: deal.id, leadId: deal.leadId || undefined, owner: owner || 'Unassigned', assigneeId: memberId(owner), dueDate: editor.dueDate, priority: editor.priority || 'Medium', status: editor.status || 'Open', source: 'Deal', updatedAt: new Date().toISOString() };
+        if (!task.createdAt) task.createdAt = task.updatedAt;
+        if (task.status === 'Completed') {
+          task.completedAt ||= task.updatedAt;
+          task.completedBy ||= actor;
+        } else {
+          delete task.completedAt;
+          delete task.completedBy;
+        }
+        if (!saveCrmTasks(editor.id ? existing.map((item) => item.id === editor.id ? task : item) : [task, ...existing])) throw new Error('Task could not be saved.');
+        setTab('Tasks');
+        onNotify(editor.id ? 'Task updated.' : 'Task created and linked to this deal.');
+      } else if (editor.type === 'Product') {
+        const item = { ...(products.find((product) => product.id === editor.id) || {}), id: editor.id || crypto.randomUUID(), name: title, description: editor.description || '', details: editor.description || '', qty: Number(editor.qty), rate: Number(editor.rate), unit: editor.unit || 'Qty' };
+        if (!Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.rate) || item.rate < 0) throw new Error('Enter a positive quantity and a valid rate.');
+        const updated = editor.id ? products.map((product) => product.id === editor.id ? item : product) : [...products, item];
+        const totals = dealTotals(updated, deal.discount, deal.taxRate);
+        save({ products: updated, discount: totals.discount, price: totals.total }, 'Products and deal value updated');
+        setTab('Products');
+      } else if (editor.type === 'Contract') {
+        // A real contract (`/crm/contracts/`), saved as a Draft; the server logs it on the deal.
+        await createContract({
+          dealId: deal.id, customerId: deal.customerId, customer: deal.client,
+          contractType: editor.contractType || 'Other', startDate: editor.startDate, endDate: editor.endDate,
+          description: title, terms: editor.terms || '', status: 'Draft',
+        });
+        loadActivities();
+        onNotify('Contract draft saved');
+        setTab('Related');
+      } else if (editor.type === 'Summary') {
+        save({ description: title }, 'Summary updated');
+      } else {
+        await pushDealActivity(deal.id, { type: editor.activityType || 'Note Added', title, description: editor.description || '' });
+        await loadActivities();
+        onNotify('Activity added');
+        setTab('Activities');
+      }
+      setEditor(null);
+    } catch (failure) { setError(describeError(failure)); }
+  }
+  async function upload(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('Choose a document smaller than 25 MB.');
+      // Stored as an uploaded file; the deal keeps only the reference.
+      const fileId = await uploadFileToBackend(file, file.name, 'crm_lead');
+      if (!fileId) throw new Error('Sign in to upload documents.');
+      save({ documents: [...documents, { id: fileId, fileId, name: file.name, size: file.size, mimeType: file.type, uploadedBy: actor, createdAt: new Date().toISOString() }] }, `Document added: ${file.name}`);
+    } catch (failure) { notifyFailure(failure); }
+  }
+  function removeRecord() {
+    try {
+      if (removal.type === 'Product') {
+        const updated = products.filter((item) => item.id !== removal.item.id);
+        const totals = dealTotals(updated, deal.discount, deal.taxRate);
+        save({ products: updated, discount: totals.discount, price: totals.total }, 'Product removed');
+      } else if (removal.type === 'Document') {
+        save({ documents: documents.filter((item) => item.id !== removal.item.id) }, 'Document removed');
+      } else {
+        useCrmStore.getState().deleteTask(removal.item.id).catch(notifyFailure);
+        onNotify('Task removed');
+      }
+      setRemoval(null);
+    } catch (failure) { notifyFailure(failure); }
+  }
+  const productTable = <ProductsTable products={products} discount={deal.discount} taxRate={deal.taxRate} onEdit={(item) => openEditor('Product', { ...item, title: item.name, description: item.details || item.description || '' })} onRemove={(item) => setRemoval({ type: 'Product', item })} onPricing={() => openEditor('Pricing', { discount: deal.discount || 0, taxRate: deal.taxRate || 0 })} />;
+
+  return <div className="crm-deal-detail">
+    <button type="button" className="deal-mobile-menu btn-outline btn-sm" aria-label={navigationOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={navigationOpen} onClick={toggleNavigation}>{navigationOpen ? <X size={16} /> : <Menu size={16} />}Menu</button>
+    <DealProjectHandoff deal={deal} onNotify={onNotify} renderTrigger={({ open, project, referenceError }) => {
+      const projectAction = project ? <Link className="btn-primary btn-sm" to={`/crm/projects/${encodeURIComponent(project.id)}`}><FolderPlus size={15} />View Project</Link> : <button className="btn-primary btn-sm" disabled={deal.stage !== 'Won' || Boolean(referenceError)} title={deal.stage !== 'Won' ? 'Save this deal as Won to create a project' : undefined} onClick={open}><FolderPlus size={15} />Create Project</button>;
+      const related = <><dl className="deal-info-list"><div><dt>Source Lead</dt><dd>{deal.leadId != null ? <Link to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>{sourceLead?.leadNumber || deal.leadNumber || deal.leadId}</Link> : 'No source lead linked'}</dd></div><div><dt>Project</dt><dd>{project ? <Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>{project.projectNumber} <span className="deal-stage">{project.status}</span></Link> : 'Not created'}</dd></div><div><dt>Created On</dt><dd>{date(deal.createdAt)}</dd></div></dl>{referenceError && <p role="alert" className="text-rose-600 text-xs">{referenceError}</p>}{project && <><div className="deal-linked-note"><Link2 size={20} /><div><strong>Project Linked</strong><p>This deal has been converted to a project.</p><Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>Open {project.projectNumber} <ArrowRight size={12} /></Link></div></div><div className="deal-handoff-complete"><CheckCircle2 size={22} /><div><strong>Project hand-off complete</strong><p>Project created and deal linked. Customer, owner and available team information transferred.</p></div></div></>}</>;
+      return <>
+        <header className="deal-detail-header"><nav aria-label="Breadcrumb"><Link to="/crm/deals">CRM</Link><span> / </span><Link to="/crm/deals">Deals</Link><span> / {deal.dealNumber || deal.id}</span></nav><div className="deal-detail-heading"><div><p className="deal-eyebrow">Deal Detail</p><h1>{deal.name}</h1><div className="deal-detail-subtitle"><span>{deal.dealNumber || deal.id}</span><span className="deal-stage" data-won={deal.stage === 'Won'}>{deal.stage}</span>{deal.stage === 'Won' && <Trophy size={18} className="text-amber-500" />}<span>{customerName}</span></div></div><div className="deal-header-actions"><Link to="/crm/deals" className="btn-outline btn-sm"><ArrowLeft size={14} />Back to Deals</Link><button className="btn-outline btn-sm" onClick={() => onEdit(deal)}><Pencil size={14} />Edit</button>{projectAction}<details className="deal-more"><summary className="btn-outline btn-sm"><MoreHorizontal size={15} />More</summary><div><Link to="/crm/deals"><ArrowLeft size={14} />Back to Deals</Link><button disabled={Boolean(project) || Boolean(referenceError)} title={project ? 'Linked projects must retain their source deal' : undefined} onClick={() => onDelete(deal)}>Delete Deal</button></div></details></div></div></header>
+        {/* BUG-034: an open deal whose contract has lapsed is flagged, not left looking covered. */}
+        {(deal.expiredContracts || []).length > 0 && (
+          <div role="alert" className="mx-0 my-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
+            <strong>Contract expired on an open deal:</strong>{' '}
+            {deal.expiredContracts.map((c) => `${c.contractNumber} (ended ${date(c.endDate)})`).join(', ')}. Renew the contract or close this deal.
+          </div>
+        )}
+        <div className="deal-detail-tabs" role="tablist" aria-label="Deal sections">{['Overview', 'Products', 'Activities', 'Documents', 'Quotations', 'Tasks', 'Related'].map((name) => {
+          const count = { Products: products.length, Activities: activities.length, Documents: documents.length, Quotations: linkedQuotes.length, Tasks: linkedTasks.length, Related: contracts.length + Number(Boolean(project)) + Number(deal.leadId != null) + Number(Boolean(customer || deal.client)) }[name];
+          return <button key={name} id={`deal-tab-${name}`} role="tab" aria-selected={tab === name} aria-controls="deal-tab-panel" tabIndex={tab === name ? 0 : -1} onKeyDown={(event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...event.currentTarget.parentElement.children]; const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (buttons.indexOf(event.currentTarget) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); }} onClick={() => setTab(name)}>{name}{count != null && <span>{count}</span>}</button>;
+        })}</div>
+        <div role="tabpanel" id="deal-tab-panel" aria-labelledby={`deal-tab-${tab}`}>
+          {tab === 'Overview' && <div className="deal-overview-grid"><Panel title="Deal Information"><dl className="deal-info-list">{[['Customer', customerName], ['Contact Person', contactPerson], ['Email', email ? <a href={`mailto:${email}`}>{email}</a> : null], ['Phone', phone ? <a href={`tel:${phone}`}>{phone}</a> : null], ['Deal Value', money(deal.price || deal.value)], ['Expected Close Date', date(expectedCloseDate)], ['Source', source], ['Owner', deal.assignedUser || deal.owner], ['Team', team], ['Stage', deal.stage]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Panel><div className="deal-detail-stack"><Panel title="Summary" action={<button aria-label="Edit summary" onClick={() => openEditor('Summary', { title: deal.description || deal.notes || '' })}><Pencil size={14} /></button>}><p className="deal-summary-text">{deal.description || deal.notes || 'Add a summary of the customer requirements and next steps.'}</p></Panel></div><div className="deal-detail-stack"><Panel title="Quick Actions"><div className="deal-quick-actions">{projectAction}<button className="btn-outline btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><FileText size={16} />Create Contract</button></div>{deal.stage !== 'Won' && !project && <p className="deal-action-hint">Project creation is available when the deal is Won.</p>}</Panel><Panel title="Related Information">{related}</Panel></div></div>}
+          {tab === 'Products' && <Panel title={`Products (${products.length})`}>{productTable}</Panel>}
+          {tab === 'Activities' && <Panel title="Activities" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Activity')}><Plus size={14} />Add Activity</button>}><ActivitiesTimeline activities={activities} /></Panel>}
+          {tab === 'Documents' && <Panel title={`Documents (${documents.length})`} action={<label className="btn-primary btn-sm cursor-pointer"><Upload size={14} />Upload Document<input aria-label="Upload document" type="file" className="sr-only" onChange={upload} /></label>}><DocumentsTable documents={documents} onRemove={(item) => setRemoval({ type: 'Document', item })} /><p className="deal-action-hint">Maximum file size: 25 MB.</p></Panel>}
+          {tab === 'Quotations' && <Panel title={`Quotations (${linkedQuotes.length})`} action={<button className="btn-primary btn-sm" onClick={createQuote}><Plus size={14} />Create Quotation</button>}><QuotationsTable quotations={linkedQuotes} /></Panel>}
+          {tab === 'Tasks' && <Panel title={`Tasks (${linkedTasks.length})`}><TasksTable tasks={linkedTasks} onEdit={(task) => openEditor('Task', task)} onRemove={(item) => setRemoval({ type: 'Task', item })} /></Panel>}
+          {tab === 'Related' && <div className="deal-detail-stack"><Panel title="Related Records"><RelatedCards deal={deal} project={project} customer={customer} /></Panel><Panel title="Contract Drafts" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><Plus size={14} />Create Contract</button>}>{contracts.length ? <ul className="deal-record-list">{contracts.map((contract) => <li key={contract.id}><FileText size={18} /><div><strong>{contract.contractNumber ? <Link to={`/crm/contracts/${encodeURIComponent(contract.id)}`}>{contract.contractNumber}</Link> : null} {contract.description || contract.title}</strong><p>{contract.status} · {date(contract.createdAt)}</p><p className="whitespace-pre-wrap">{contract.terms}</p><a download={`${contract.title}.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${contract.title}\nDeal: ${deal.dealNumber || deal.id}\nCustomer: ${deal.client}\nStatus: Draft\n\n${contract.terms}`)}`}>Download draft</a></div></li>)}</ul> : <Empty>No contract drafts created yet.</Empty>}</Panel></div>}
+        </div>
+      </>;
+    }} />
+    <Modal isOpen={Boolean(removal)} onClose={() => setRemoval(null)} title={`Remove ${removal?.type || 'record'}`} footer={<><button className="btn-outline btn-sm" onClick={() => setRemoval(null)}>Cancel</button><button className="btn-primary btn-sm" onClick={removeRecord}>Remove</button></>}><p className="text-sm">Remove {removal?.item.name || removal?.item.title} from this deal?</p></Modal>
+    <Modal isOpen={Boolean(editor)} onClose={() => setEditor(null)} title={editor ? `${editor.type === 'Summary' || editor.id ? 'Edit' : 'Add'} ${editor.type}` : ''}>
+      {editor && <form onSubmit={submit} className="deal-detail-form">
+        {editor.type === 'Product' ? (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <label style={{ margin: 0, fontWeight: 600 }}>Product name *</label>
+              <button
+                type="button"
+                onClick={() => setIsCustomProduct((prev) => !prev)}
+                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+              >
+                {isCustomProduct ? '← Choose from product list' : '+ Enter custom product'}
+              </button>
+            </div>
+            {!isCustomProduct ? (
+              <select
+                autoFocus
+                required
+                value={selectedProductValue}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  if (val === '__custom__') {
+                    setIsCustomProduct(true);
+                    return;
+                  }
+                  if (!val) {
+                    setEditor((current) => ({ ...current, title: '', itemId: undefined }));
+                    return;
+                  }
+                  const matched = productOptions.find((p) => p.value === val);
+                  if (matched) {
+                    setEditor((current) => ({
+                      ...current,
+                      title: matched.name,
+                      itemId: matched.itemId || undefined,
+                      description: current.description || matched.description || '',
+                      rate: matched.rate !== undefined && matched.rate !== null ? matched.rate : current.rate,
+                      unit: matched.unit || current.unit || 'Qty',
+                    }));
+                  }
+                }}
+                className="cursor-pointer"
+              >
+                <option value="">Select a product from inventory...</option>
+                {productOptions.map((opt) => (
+                  <option key={opt.key} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+                <option value="__custom__">+ Enter custom product...</option>
+              </select>
+            ) : (
+              <input
+                autoFocus
+                required
+                placeholder="Enter custom product name"
+                value={editor.title || ''}
+                onChange={(event) => setEditor((current) => ({ ...current, title: event.target.value }))}
+              />
+            )}
+          </div>
+        ) : editor.type !== 'Pricing' ? (
+          <label>
+            {editor.type === 'Summary' ? 'Summary' : 'Title'} *
+            {['Activity', 'Summary'].includes(editor.type) ? (
+              <textarea autoFocus required rows={4} value={editor.title || ''} onChange={(event) => setEditor({ ...editor, title: event.target.value })} />
+            ) : (
+              <input autoFocus required value={editor.title || ''} onChange={(event) => setEditor({ ...editor, title: event.target.value })} />
+            )}
+          </label>
+        ) : null}
+        {editor.type === 'Product' && (
+          <>
+            <label>Description<textarea rows={2} value={editor.description || ''} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label>
+            <div className="deal-form-grid">
+              {[['qty', 'Quantity', 'number'], ['rate', 'Rate (₹)', 'number'], ['unit', 'Unit', 'text']].map(([key, label, type]) => (
+                <label key={key}>
+                  {label}
+                  <input
+                    required={key !== 'unit'}
+                    type={type}
+                    min={key === 'qty' ? '0.001' : '0'}
+                    step="any"
+                    value={editor[key] ?? ''}
+                    onChange={(event) => setEditor({ ...editor, [key]: event.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+          </>
+        )}
+        {editor.type === 'Task' && <><label>Assigned to<input value={editor.owner || ''} onChange={(event) => setEditor({ ...editor, owner: event.target.value })} /></label><div className="deal-form-grid"><label>Due date *<input required type="date" value={editor.dueDate || ''} onChange={(event) => setEditor({ ...editor, dueDate: event.target.value })} /></label><label>Priority<select value={editor.priority || 'Medium'} onChange={(event) => setEditor({ ...editor, priority: event.target.value })}>{['Low', 'Medium', 'High', 'Urgent'].map((priority) => <option key={priority}>{priority}</option>)}</select></label></div><label>Status<select value={editor.status || 'Open'} onChange={(event) => setEditor({ ...editor, status: event.target.value })}>{['Open', 'In Progress', 'Waiting', 'Completed'].map((status) => <option key={status}>{status}</option>)}</select></label></>}
+        {editor.type === 'Pricing' && <div className="deal-form-grid"><label>Discount (₹)<input aria-label="Discount" type="number" min="0" step="0.01" value={editor.discount} onChange={(event) => setEditor({ ...editor, discount: event.target.value })} /></label><label>Tax (%)<input aria-label="Tax rate" type="number" min="0" max="100" step="0.01" value={editor.taxRate} onChange={(event) => setEditor({ ...editor, taxRate: event.target.value })} /></label></div>}
+        {editor.type === 'Activity' && <><label>Activity type<select value={editor.activityType || 'Note Added'} onChange={(event) => setEditor({ ...editor, activityType: event.target.value })}>{['Note Added', 'Call Completed', 'Meeting', 'Follow-up', 'Email'].map((type) => <option key={type}>{type}</option>)}</select></label><label>Details<textarea rows={3} value={editor.description || ''} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label></>}
+        {editor.type === 'Contract' && <><label>Contract type<select value={editor.contractType || 'Other'} onChange={(event) => setEditor({ ...editor, contractType: event.target.value })}>{CONTRACT_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label><div className="deal-form-grid"><label>Start date *<input required type="date" value={editor.startDate || ''} onChange={(event) => setEditor({ ...editor, startDate: event.target.value })} /></label><label>End date *<input required type="date" value={editor.endDate || ''} onChange={(event) => setEditor({ ...editor, endDate: event.target.value })} /></label></div><label>Terms *<textarea required rows={6} value={editor.terms || ''} onChange={(event) => setEditor({ ...editor, terms: event.target.value })} /></label></>}
+        {error && <p role="alert" className="text-rose-600">{error}</p>}<div className="deal-form-footer"><button type="button" className="btn-outline btn-sm" onClick={() => setEditor(null)}>Cancel</button><button className="btn-primary btn-sm" type="submit">Save {editor.type === 'Contract' ? 'Draft' : editor.type}</button></div></form>}
+    </Modal>
+  </div>;
+}

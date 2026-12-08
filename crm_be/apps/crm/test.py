@@ -1,0 +1,535 @@
+"""Module tests: crm (leads, stages, tasks, deals, forms, integrations).
+
+Run with:  python manage.py test apps.crm.test -v 2
+
+Coverage:
+  * Lead CRUD + owner scoping + tenant isolation + won/lost flags
+  * Stage / DealStage / Source / Industry / LostReason configuration
+  * Stage automation (auto-create tasks, max_repeats cap, default time)
+  * Tasks: create, complete (finish + call-again), manager visibility
+  * Task allocations: assign, assignee-only status change, audit lines
+  * Calling pools: round-robin rotation over lead owners
+  * Deals: convert lead, won-lead creates customer party
+  * Forms: only active lead forms can create leads; task forms rejected
+  * Meta/integration service: name fallback, unknown provider 404
+  * Approval workflow for leads/deals/tasks (merged tests_approval.py)
+  * CRM setup/dashboard endpoints
+"""
+from datetime import datetime, time, timedelta
+
+from django.core.cache import cache
+from django.db import IntegrityError, transaction
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.authentication import build_tokens
+from apps.accounts.models import Client, Role, User
+from apps.accounts.permission_catalogue import seed_roles, sync_permissions
+from apps.crm.models import (
+    Deal, Form, FormSubmission, Lead, LeadSourceIntegration, MasterTask,
+    Source, Stage, StageTask, Task, TaskAllocation,
+)
+from apps.masters.models import Party
+
+API = "/api/v1/crm"
+
+
+def make_user(tenant, email, name, role_code, **extra):
+    return User.objects.create_user(
+        email=email, password="Pass-12345!", client=tenant, name=name,
+        role=Role.objects.get(client=tenant, code=role_code), **extra,
+    )
+
+
+def as_user(user):
+    api = APIClient()
+    api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(user)['access']}")
+    return api
+
+
+class CrmBase(TestCase):
+    slug = "crm-base"
+
+    def setUp(self):
+        cache.clear()
+        sync_permissions()
+        self.tenant = Client.objects.create(slug=self.slug, name="CRM Co")
+        seed_roles(self.tenant)
+        self.manager = make_user(self.tenant, "smh@crm.test", "Manager", "SMH")
+        self.se1 = make_user(self.tenant, "se1@crm.test", "Sales One", "SE")
+        self.se2 = make_user(self.tenant, "se2@crm.test", "Sales Two", "SE")
+        self.tc1 = make_user(self.tenant, "tc1@crm.test", "Caller One", "TC")
+        self.tc2 = make_user(self.tenant, "tc2@crm.test", "Caller Two", "TC")
+        self.other = Client.objects.create(slug=f"{self.slug}-other", name="Other Co")
+        seed_roles(self.other)
+        self.other_manager = make_user(self.other, "smh@other.test", "Other Mgr", "SMH")
+        self.new = Stage.objects.create(client=self.tenant, name="New Lead", sequence=1)
+        self.qualified = Stage.objects.create(client=self.tenant, name="Qualified", sequence=2)
+        self.won_stage = Stage.objects.create(
+            client=self.tenant, name="Won", sequence=3, is_won=True
+        )
+        self.lost_stage = Stage.objects.create(
+            client=self.tenant, name="Lost", sequence=4, is_lost=True
+        )
+        self.api = as_user(self.manager)
+
+    def post(self, path, body, api=None):
+        return (api or self.api).post(f"{API}{path}", body, format="json")
+
+    def patch(self, path, body, api=None):
+        return (api or self.api).patch(f"{API}{path}", body, format="json")
+
+    def make_lead(self, name="Acme", owner=None, stage=None, **extra):
+        defaults = {
+            "client": self.tenant, "name": name,
+            "lead_number": f"L-{Lead.objects.filter(client=self.tenant).count() + 1:04d}",
+            "stage": stage or self.new, "owner": owner or self.se1,
+        }
+        defaults.update(extra)
+        return Lead.objects.create(**defaults)
+
+
+# =====================================================================
+# Lead CRUD, scoping, flags
+# =====================================================================
+class LeadCrudTests(CrmBase):
+    slug = "crm-leads"
+
+    def test_create_lead_via_api(self):
+        resp = self.post("/leads/", {"name": "Acme", "stageId": str(self.new.id)})
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertTrue(resp.json()["leadNumber"].startswith("L"))
+        self.assertEqual(resp.json()["name"], "Acme")
+
+    def test_manager_sees_all_leads_sales_person_sees_own(self):
+        mine = self.make_lead("Mine", owner=self.se1)
+        theirs = self.make_lead("Theirs", owner=self.se2)
+        mgr_ids = {r["id"] for r in self.api.get(f"{API}/leads/").json()["results"]}
+        self.assertTrue({str(mine.id), str(theirs.id)} <= mgr_ids)
+        se_ids = {r["id"] for r in as_user(self.se1).get(f"{API}/leads/").json()["results"]}
+        self.assertIn(str(mine.id), se_ids)
+        self.assertNotIn(str(theirs.id), se_ids)
+
+    def test_sales_person_cannot_open_others_lead(self):
+        theirs = self.make_lead("Theirs", owner=self.se2)
+        resp = as_user(self.se1).get(f"{API}/leads/{theirs.id}/")
+        self.assertEqual(resp.status_code, 404, resp.content)
+
+    def test_tenant_isolation(self):
+        mine = self.make_lead("Mine", owner=self.se1)
+        other_api = as_user(self.other_manager)
+        self.assertEqual(other_api.get(f"{API}/leads/{mine.id}/").status_code, 404)
+        ids = {r["id"] for r in other_api.get(f"{API}/leads/").json()["results"]}
+        self.assertNotIn(str(mine.id), ids)
+
+    def test_unauthenticated_is_401(self):
+        self.assertEqual(APIClient().get(f"{API}/leads/").status_code, 401)
+
+    def test_lead_payload_carries_won_lost_flags(self):
+        self.make_lead("Open", stage=self.new)
+        self.make_lead("Closed", stage=self.won_stage)
+        rows = self.api.get(f"{API}/leads/").json()["results"]
+        by = {r["name"]: (r["isWon"], r["isLost"]) for r in rows}
+        self.assertEqual(by["Open"], (False, False))
+        self.assertEqual(by["Closed"], (True, False))
+
+    def test_duplicate_lead_number_per_tenant_rejected(self):
+        self.make_lead("One", lead_number="L-DUP")
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                self.make_lead("Two", lead_number="L-DUP")
+
+    def test_same_lead_number_allowed_in_other_tenant(self):
+        self.make_lead("One", lead_number="L-SAME")
+        other_stage = Stage.objects.create(client=self.other, name="New", sequence=1)
+        Lead.objects.create(
+            client=self.other, lead_number="L-SAME", name="Two", stage=other_stage
+        )
+        self.assertEqual(Lead.objects.filter(lead_number="L-SAME").count(), 2)
+
+    def test_mark_lost_moves_lead_and_deal(self):
+        lead = self.make_lead("Hotel", company="Hotel Co", stage=self.qualified)
+        resp = self.post("/leads/mark-lost/", {"ids": [str(lead.id)]})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        lead.refresh_from_db()
+        self.assertEqual(lead.stage_id, self.lost_stage.id)
+        deal = Deal.objects.get(lead=lead)
+        self.assertEqual(deal.stage, "Lost")
+        self.assertIsNotNone(deal.closed_at)
+
+
+# =====================================================================
+# Stage / lookup configuration
+# =====================================================================
+class CrmConfigurationTests(CrmBase):
+    slug = "crm-config"
+
+    def test_stage_duplicate_name_rejected(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Stage.objects.create(client=self.tenant, name="New Lead", sequence=9)
+
+    def test_create_stage_via_api(self):
+        resp = self.post("/stages/", {"name": "Demo Pending", "sequence": 5})
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()["name"], "Demo Pending")
+
+    def test_lookup_masters_create_and_list(self):
+        for path, name in (("/sources/", "Website"), ("/industries/", "Steel"), ("/lost-reasons/", "Price")):
+            resp = self.post(path, {"name": name})
+            self.assertEqual(resp.status_code, 201, (path, resp.content))
+            listed = self.api.get(f"{API}{path}")
+            self.assertEqual(listed.status_code, 200)
+            self.assertIn(name, {r["name"] for r in listed.json()["results"]})
+
+    def test_setup_and_dashboard_endpoints(self):
+        self.assertEqual(self.api.get(f"{API}/setup/").status_code, 200)
+        self.assertEqual(self.api.get(f"{API}/dashboard/").status_code, 200)
+
+
+# =====================================================================
+# Stage automation, tasks
+# =====================================================================
+class StageAutomationTests(CrmBase):
+    slug = "crm-auto"
+
+    def _template(self, stage, title="Intro call", **extra):
+        master = MasterTask.objects.create(
+            client=self.tenant, title=title, role="Tele Caller Executive"
+        )
+        defaults = {
+            "client": self.tenant, "stage": stage, "master_task": master, "title": title,
+            "assignee_role": "Tele Caller Executive", "auto_create": True,
+        }
+        defaults.update(extra)
+        return StageTask.objects.create(**defaults)
+
+    def test_moving_lead_generates_stage_tasks(self):
+        template = self._template(self.qualified)
+        lead = self.make_lead("Acme", stage=self.new)
+        resp = self.patch(f"/leads/{lead.id}/", {"stageId": str(self.qualified.id)})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        created = resp.json().get("createdTasks") or []
+        self.assertEqual(len(created), 1, resp.content)
+        self.assertEqual(created[0]["stageTaskId"], str(template.id))
+        self.assertTrue(Task.objects.filter(lead=lead, stage_task=template).exists())
+
+    def test_max_repeats_caps_tasks_per_lead(self):
+        self._template(self.qualified, max_repeats=2)
+        lead = self.make_lead("Gamma", stage=self.new)
+        for _ in range(3):
+            self.patch(f"/leads/{lead.id}/", {"stageId": str(self.qualified.id)})
+            self.patch(f"/leads/{lead.id}/", {"stageId": str(self.new.id)})
+        tasks = Task.objects.filter(lead=lead)
+        self.assertLessEqual(tasks.count(), 2)
+
+    def test_stage_task_default_time_round_trip(self):
+        master = MasterTask.objects.create(
+            client=self.tenant, title="Introductory Call", role="Tele Caller Executive",
+            duration_days=2,
+        )
+        stages = Stage.objects.filter(client=self.tenant)
+        self.assertTrue(stages.exists())
+        first_stage = stages.order_by("sequence").first()
+        resp = self.post("/stage-tasks/", {
+            "stageId": str(first_stage.id), "masterTaskId": str(master.id), "defaultTime": "15:45",
+        })
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()["defaultTime"], "15:45")
+        row = StageTask.objects.get(pk=resp.json()["id"])
+        self.assertEqual(row.default_time.strftime("%H:%M"), "15:45")
+
+
+class TaskTests(CrmBase):
+    slug = "crm-tasks"
+
+    def test_create_task_via_api(self):
+        lead = self.make_lead("Acme")
+        resp = self.post("/tasks/", {
+            "title": "Call back", "leadId": str(lead.id), "assigneeId": str(self.se1.id),
+        })
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()["title"], "Call back")
+
+    def test_task_must_have_lead_or_deal(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Task.objects.create(client=self.tenant, title="Orphan")
+
+    def test_complete_finish_closes_task(self):
+        lead = self.make_lead("Acme")
+        task = Task.objects.create(
+            client=self.tenant, lead=lead, title="Call", assignee=self.se1, status="Open"
+        )
+        resp = self.post(f"/tasks/{task.id}/complete/", {"nextAction": "finish"})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        task.refresh_from_db()
+        self.assertEqual(task.status, "Completed")
+
+    def test_complete_call_again_spawns_follow_up(self):
+        lead = self.make_lead("Acme")
+        template = StageTask.objects.create(
+            client=self.tenant, stage=self.new, title="Detail collection",
+        )
+        task = Task.objects.create(
+            client=self.tenant, lead=lead, stage_task=template,
+            title="Detail collection", assignee=self.se1, status="Open",
+        )
+        follow_at = (timezone.localdate() + timedelta(days=2)).isoformat() + "T10:00:00"
+        resp = self.post(
+            f"/tasks/{task.id}/complete/",
+            {"nextAction": "call-again", "note": "No answer", "followUpAt": follow_at},
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        follow_up = resp.json()["followUpTask"]
+        self.assertEqual(follow_up["title"], "Detail collection")
+        self.assertEqual(follow_up["extra"]["attempt"], 2)
+
+    def test_manager_sees_team_tasks(self):
+        lead = self.make_lead("Acme")
+        Task.objects.create(client=self.tenant, lead=lead, title="Mine", assignee=self.se1)
+        Task.objects.create(client=self.tenant, lead=lead, title="Theirs", assignee=self.se2)
+        resp = self.api.get(f"{API}/tasks/", {"pageSize": 100})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        titles = {r["title"] for r in resp.json()["results"]}
+        self.assertTrue({"Mine", "Theirs"} <= titles, titles)
+
+
+# =====================================================================
+# Task allocations
+# =====================================================================
+class TaskAllocationTests(CrmBase):
+    slug = "crm-alloc"
+
+    def _assign(self, **extra):
+        body = {
+            "title": "Market analysis", "assigneeId": str(self.se1.id),
+            "priority": "High", "department": "Sales",
+        }
+        body.update(extra)
+        resp = self.post("/task-allocations/", body)
+        self.assertEqual(resp.status_code, 201, resp.content)
+        return resp.json()
+
+    def test_manager_assigns_and_audit_is_written(self):
+        row = self._assign()
+        self.assertEqual(row["assignee"], "Sales One")
+        self.assertEqual(row["status"], "Pending")
+        self.assertEqual([a["text"] for a in row["audit"]], ["Manager assigned this to Sales One"])
+
+    def test_assignee_can_only_change_status(self):
+        row = self._assign()
+        se_api = as_user(self.se1)
+        resp = se_api.patch(
+            f"{API}/task-allocations/{row['id']}/",
+            {"status": "In Progress", "note": "Started"}, format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        denied = se_api.patch(
+            f"{API}/task-allocations/{row['id']}/", {"priority": "Low"}, format="json"
+        )
+        self.assertEqual(denied.status_code, 403, denied.content)
+
+    def test_other_user_cannot_see_allocation(self):
+        row = self._assign()
+        resp = as_user(self.se2).patch(
+            f"{API}/task-allocations/{row['id']}/", {"status": "Completed"}, format="json"
+        )
+        self.assertEqual(resp.status_code, 404, resp.content)
+
+
+# =====================================================================
+# Calling pools (round-robin)
+# =====================================================================
+class CallingPoolTests(CrmBase):
+    slug = "crm-pool"
+
+    def test_leads_rotate_round_robin(self):
+        resp = self.post("/calling-pools/", {
+            "name": "Inside sales", "taskTypes": ["lead"],
+            "managerId": str(self.manager.id), "fallbackMode": "escalate",
+            "members": [
+                {"userId": str(self.tc1.id), "sequence": 1},
+                {"userId": str(self.tc2.id), "sequence": 2},
+            ],
+        })
+        self.assertEqual(resp.status_code, 201, resp.content)
+        owners = []
+        for i in range(3):
+            created = self.post("/leads/", {"name": f"Pool Lead {i}"})
+            self.assertEqual(created.status_code, 201, created.content)
+            owners.append(created.json().get("ownerId"))
+        self.assertEqual(owners, [str(self.tc1.id), str(self.tc2.id), str(self.tc1.id)])
+
+
+# =====================================================================
+# Deals + conversion
+# =====================================================================
+class DealConversionTests(CrmBase):
+    slug = "crm-deals"
+
+    def test_convert_creates_deal_and_second_convert_refused(self):
+        lead = self.make_lead("Asha", company="Asha Works")
+        resp = self.post(f"/leads/{lead.id}/convert/", {"createCustomer": False})
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertIn("deal", resp.json())
+        again = self.post(f"/leads/{lead.id}/convert/", {"createCustomer": False})
+        self.assertEqual(again.status_code, 409, again.content)
+
+    def test_convert_with_customer_creates_party(self):
+        lead = self.make_lead("Asha", company="Asha Works")
+        resp = self.post(f"/leads/{lead.id}/convert/", {"createCustomer": True})
+        self.assertEqual(resp.status_code, 201, resp.content)
+        customer_id = resp.json()["customer"]["id"]
+        party = Party.objects.get(pk=customer_id)
+        self.assertEqual(party.type, "Customer")
+        self.assertEqual(party.name, "Asha Works")
+        lead.refresh_from_db()
+        self.assertEqual(str(lead.party_id), customer_id)
+
+    def test_won_lead_creates_customer(self):
+        lead = self.make_lead("Ravi", company="Shah Steels", owner=self.se1)
+        resp = self.patch(f"/leads/{lead.id}/", {"stageId": str(self.won_stage.id)})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        lead.refresh_from_db()
+        self.assertIsNotNone(lead.party)
+        self.assertEqual(lead.party.type, "Customer")
+        self.assertEqual(lead.party.name, "Shah Steels")
+
+    def test_deal_won_moves_lead_to_won_stage(self):
+        lead = self.make_lead("Asha", stage=self.qualified)
+        deal = Deal.objects.create(
+            client=self.tenant, deal_number="D-1", title="Deal", lead=lead, owner=self.se1, value=1000,
+        )
+        resp = self.patch(f"/deals/{deal.id}/", {"stage": "Won"})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        lead.refresh_from_db()
+        self.assertTrue(lead.stage.is_won)
+
+
+# =====================================================================
+# Lead forms (manual form builder)
+# =====================================================================
+class LeadFormTests(CrmBase):
+    slug = "crm-forms"
+
+    def setUp(self):
+        super().setUp()
+        self.lead_form = Form.objects.create(
+            client=self.tenant, name="Lead capture", kind="lead", schema={"sections": []}
+        )
+
+    def test_only_active_lead_form_can_create_lead(self):
+        ok = self.post("/leads/", {
+            "name": "Tango", "stageId": str(self.new.id), "formId": str(self.lead_form.id),
+        })
+        self.assertEqual(ok.status_code, 201, ok.content)
+        self.assertTrue(
+            FormSubmission.objects.filter(form=self.lead_form, lead_id=ok.json()["id"]).exists()
+        )
+        off = self.patch(f"/forms/{self.lead_form.id}/", {"isActive": False})
+        self.assertEqual(off.status_code, 200, off.content)
+        refused = self.post("/leads/", {
+            "name": "Uniform", "stageId": str(self.new.id), "formId": str(self.lead_form.id),
+        })
+        self.assertEqual(refused.status_code, 400, refused.content)
+
+    def test_task_form_cannot_be_created_via_api(self):
+        resp = self.post("/forms/", {"name": "Visit report", "kind": "task", "schema": {}})
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+
+# =====================================================================
+# Integrations (Meta + generic lead ingestion service)
+# =====================================================================
+class LeadIntegrationServiceTests(CrmBase):
+    slug = "crm-integrations"
+
+    def test_unknown_provider_webhook_is_404(self):
+        self.assertEqual(APIClient().get("/webhooks/leads/tiktok/").status_code, 404)
+        self.assertEqual(
+            APIClient().post("/webhooks/leads/tiktok/", {}, format="json").status_code, 404
+        )
+
+    def test_create_crm_lead_uses_company_when_no_name(self):
+        from apps.crm.integrations.base import NormalizedLead
+        from apps.crm.integrations.services import create_crm_lead
+        integ = LeadSourceIntegration.objects.create(
+            client=self.tenant, provider="meta", name="Test Page",
+            external_account_id="page-1", settings={},
+        )
+        lead = create_crm_lead(integ, NormalizedLead(
+            provider="meta", external_lead_id="lead-1",
+            company="Sharma Tech", phone="+919876543210",
+        ))
+        self.assertEqual(lead.name, "Sharma Tech")
+        self.assertEqual(lead.source_provider, "meta")
+        self.assertEqual(lead.external_lead_id, "lead-1")
+        self.assertEqual(lead.client_id, self.tenant.id)
+
+
+# =====================================================================
+# Approval workflow (merged from tests_approval.py)
+# =====================================================================
+class CrmApprovalWorkflowTests(TestCase):
+    def setUp(self):
+        sync_permissions()
+        self.tenant = Client.objects.create(slug="crm-approval", name="Approval Co")
+        seed_roles(self.tenant)
+        self.smh = User.objects.create_user(
+            email="smh@approval.test", password="pass-12345", client=self.tenant,
+            name="Manager", role=Role.objects.get(client=self.tenant, code="SMH"),
+        )
+        self.se = User.objects.create_user(
+            email="se@approval.test", password="pass-12345", client=self.tenant,
+            name="Sales Rep", role=Role.objects.get(client=self.tenant, code="SE"),
+        )
+        self.stage = Stage.objects.create(client=self.tenant, name="New", sequence=1)
+        self.lead = Lead.objects.create(
+            client=self.tenant, lead_number="L-APP-1", name="Acme Lead",
+            stage=self.stage, owner=self.se,
+        )
+        self.deal = Deal.objects.create(
+            client=self.tenant, deal_number="D-APP-1", title="Acme Deal",
+            lead=self.lead, owner=self.se, value=5000,
+        )
+        self.task = Task.objects.create(
+            client=self.tenant, title="Follow up", lead=self.lead, assignee=self.se,
+        )
+
+    def _client_for(self, user):
+        return as_user(user)
+
+    def test_role_based_approval_flow_for_lead_deal_and_task(self):
+        rep_api = self._client_for(self.se)
+        mgr_api = self._client_for(self.smh)
+        for resource, obj in (("leads", self.lead), ("deals", self.deal), ("tasks", self.task)):
+            req_resp = rep_api.post(
+                f"{API}/{resource}/{obj.id}/request-approval/",
+                {"note": "Please review"}, format="json",
+            )
+            self.assertEqual(req_resp.status_code, 200, req_resp.content)
+            self.assertEqual(req_resp.json()["approvalStatus"], "Pending")
+            for action_name in ("approve", "reject"):
+                denied = rep_api.post(
+                    f"{API}/{resource}/{obj.id}/{action_name}/",
+                    {"note": "Self approve"}, format="json",
+                )
+                self.assertEqual(denied.status_code, 403, denied.content)
+            app_resp = mgr_api.post(
+                f"{API}/{resource}/{obj.id}/approve/",
+                {"note": "Looks good"}, format="json",
+            )
+            self.assertEqual(app_resp.status_code, 200, app_resp.content)
+            self.assertEqual(app_resp.json()["approvalStatus"], "Approved")
+            self.assertEqual(app_resp.json()["approvalNote"], "Looks good")
+            rej_resp = mgr_api.post(
+                f"{API}/{resource}/{obj.id}/reject/",
+                {"note": "Needs discount revision"}, format="json",
+            )
+            self.assertEqual(rej_resp.status_code, 200, rej_resp.content)
+            self.assertEqual(rej_resp.json()["approvalStatus"], "Rejected")
+            self.assertEqual(rej_resp.json()["approvalNote"], "Needs discount revision")
+
+

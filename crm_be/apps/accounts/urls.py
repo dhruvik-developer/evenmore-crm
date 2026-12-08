@@ -1,0 +1,51 @@
+"""Auth (api.md §2) and Administration (api.md §3) routes."""
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from . import views
+from .superadmin import (
+    SuperAdminAccessControlView,
+    SuperAdminClientViewSet,
+    SuperAdminDashboardView,
+    SuperAdminLeadListView,
+    SuperAdminPlanViewSet,
+    SuperAdminUserListView,
+)
+
+router = DefaultRouter(trailing_slash=True)
+router.register("users", views.UserViewSet, basename="admin-users")
+router.register("roles", views.RoleViewSet, basename="admin-roles")
+router.register("clients", views.ClientViewSet, basename="admin-clients")
+
+superadmin_router = DefaultRouter(trailing_slash=True)
+superadmin_router.register("clients", SuperAdminClientViewSet, basename="superadmin-clients")
+superadmin_router.register("plans", SuperAdminPlanViewSet, basename="superadmin-plans")
+
+auth_urlpatterns = [
+    path("login/", views.LoginView.as_view(), name="auth-login"),
+    # Development-only test-account picker (settings.TEST_LOGIN_PICKER).
+    path("test-accounts/", views.TestAccountsView.as_view(), name="auth-test-accounts"),
+    path("refresh/", views.RefreshView.as_view(), name="auth-refresh"),
+    path("logout/", views.LogoutView.as_view(), name="auth-logout"),
+    path("me/", views.MeView.as_view(), name="auth-me"),
+    path("change-password/", views.ChangePasswordView.as_view(), name="auth-change-password"),
+    path("forgot-password/", views.ForgotPasswordView.as_view(), name="auth-forgot-password"),
+    path("verify-otp/", views.VerifyOTPView.as_view(), name="auth-verify-otp"),
+    path("reset-password/", views.ResetPasswordView.as_view(), name="auth-reset-password"),
+    path("sessions/", views.SessionListView.as_view(), name="auth-sessions"),
+    path("sessions/<uuid:pk>/", views.SessionDetailView.as_view(), name="auth-session-detail"),
+    path("impersonate-customer/", views.ImpersonateCustomerView.as_view(), name="auth-impersonate-customer"),
+]
+
+admin_urlpatterns = [
+    path("permissions/", views.PermissionCatalogueView.as_view(), name="admin-permissions"),
+    path("", include(router.urls)),
+]
+
+superadmin_urlpatterns = [
+    path("dashboard/", SuperAdminDashboardView.as_view(), name="superadmin-dashboard"),
+    path("users/", SuperAdminUserListView.as_view(), name="superadmin-users"),
+    path("leads/", SuperAdminLeadListView.as_view(), name="superadmin-leads"),
+    path("access-control/", SuperAdminAccessControlView.as_view(), name="superadmin-access-control"),
+    path("", include(superadmin_router.urls)),
+]
