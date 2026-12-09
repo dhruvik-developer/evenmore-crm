@@ -764,6 +764,26 @@ class SuperAdminLeadListView(APIView):
             if client_id:
                 qs = qs.filter(client_id=client_id)
 
+            total_count = qs.count()
+            page_param = request.query_params.get("page")
+            page_size_param = request.query_params.get("page_size")
+
+            if page_param is not None or page_size_param is not None:
+                try:
+                    page = max(1, int(page_param or 1))
+                except (TypeError, ValueError):
+                    page = 1
+                try:
+                    page_size = min(200, max(1, int(page_size_param or 25)))
+                except (TypeError, ValueError):
+                    page_size = 25
+                offset = (page - 1) * page_size
+                page_qs = qs[offset : offset + page_size]
+            else:
+                page = 1
+                page_size = 200
+                page_qs = qs[:200]
+
             results = [
                 {
                     "id": str(lead.id),
@@ -779,9 +799,16 @@ class SuperAdminLeadListView(APIView):
                     "clientName": lead.client.name if lead.client else "",
                     "createdAt": lead.created_at.isoformat() if lead.created_at else None,
                 }
-                for lead in qs[:200]
+                for lead in page_qs
             ]
-            return Response(envelope(results))
+            return Response(
+                envelope(
+                    results,
+                    count=total_count,
+                    page=page,
+                    page_size=page_size,
+                )
+            )
 
 
 class SuperAdminAccessControlView(APIView):
