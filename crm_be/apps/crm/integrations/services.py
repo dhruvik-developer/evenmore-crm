@@ -388,3 +388,53 @@ def dispatch_lead_events(event_ids: List[str], run_sync: bool = False) -> None:
             process_lead_event(event_id)
         else:
             _EXECUTOR.submit(process_lead_event, event_id)
+
+
+def sync_integration_leads(
+    integration: LeadSourceIntegration,
+    since: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Pull leads via ``provider.backfill`` for ``integration`` and ingest new ones."""
+    provider = get_provider(integration.provider)
+    if not provider:
+        raise ValueError(f"Provider '{integration.provider}' has no registered adapter.")
+
+    leads = provider.backfill(integration, since=since)
+    ingested = 0
+    duplicates = 0
+
+    with tenant_context(integration.client_id):
+        for normalized in leads:
+            existing = Lead.objects.filter(
+                client_id=integration.client_id,
+                source_provider=normalized.provider,
+                external_lead_id=normalized.external_lead_id,
+                deleted_at__isnull=True,
+            ).first()
+            if existing:
+                duplicates += 1
+                continue
+
+            evt = InboundLeadEvent(
+                external_lead_id=normalized.external_lead_id,
+                external_account_id=integration.external_account_id,
+                raw_payload=normalized.raw,
+            )
+            event_row = record_inbound_event(normalized.provider, evt, integration=integration)
+            lead = create_crm_lead(integration, normalized)
+            event_row.lead = lead
+            event_row.status = "processed"
+            event_row.processed_at = timezone.now()
+            event_row.save(update_fields=["lead", "status", "processed_at", "updated_at"])
+            ingested += 1
+
+        now = timezone.now()
+        integration.last_synced_at = now
+        integration.save(update_fields=["last_synced_at", "updated_at"])
+
+    return {
+        "fetched": len(leads),
+        "ingested": ingested,
+        "duplicates": duplicates,
+        "last_synced_at": now.isoformat(),
+    }

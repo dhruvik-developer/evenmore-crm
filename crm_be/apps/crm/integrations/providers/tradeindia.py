@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional
 
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..base import (
+    InboundLeadEvent,
+    LeadSourceProvider,
+    NormalizedLead,
+    fetch_json_records,
+    poll_via_configured_url,
+)
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -77,4 +83,35 @@ class TradeIndiaLeadSourceProvider(LeadSourceProvider):
         )
 
     def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
-        return []
+        from datetime import timedelta
+        import urllib.parse
+        from django.utils import timezone
+
+        custom_leads = poll_via_configured_url(self, integration)
+        if custom_leads:
+            return custom_leads
+
+        creds = decrypt_credentials(getattr(integration, "encrypted_credentials", ""))
+        api_key = (creds.get("api_key") or "").strip()
+        userid = (creds.get("userid") or getattr(integration, "external_account_id", "") or "").strip()
+        profile_id = (creds.get("profile_id") or userid).strip()
+        if not api_key or not userid:
+            return []
+
+        end_dt = timezone.now()
+        start_dt = since or (end_dt - timedelta(days=1))
+        params = urllib.parse.urlencode({
+            "userid": userid,
+            "profile_id": profile_id,
+            "key": api_key,
+            "from_date": start_dt.strftime("%Y-%m-%d"),
+            "to_date": end_dt.strftime("%Y-%m-%d"),
+        })
+        url = f"https://www.tradeindia.com/utils/my_inquiry.html?{params}"
+        records = fetch_json_records(url)
+        leads: List[NormalizedLead] = []
+        for rec in records:
+            normalized = self.normalize(rec)
+            if normalized.external_lead_id:
+                leads.append(normalized)
+        return leads

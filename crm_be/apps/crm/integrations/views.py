@@ -34,6 +34,7 @@ from .services import (
     dispatch_lead_events,
     record_inbound_event,
     resolve_integration,
+    sync_integration_leads,
 )
 
 logger = logging.getLogger(__name__)
@@ -487,3 +488,44 @@ class LeadSourceIntegrationViewSet(ViewSet):
             item.is_active = False
             item.save(update_fields=["deleted_at", "is_active", "updated_at"])
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def sync(self, request, pk=None):
+        """Trigger an immediate API poll/backfill for this integration."""
+        from datetime import timedelta
+
+        client_id = request.client_id
+        with tenant_context(client_id):
+            item = LeadSourceIntegration.objects.filter(
+                id=pk, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found.")
+
+        allowed, reason = is_integration_allowed_for_client(getattr(request.user, "client", None), item.provider)
+        if not allowed:
+            raise PermissionDenied(reason, code="INTEGRATION_NOT_SUBSCRIBED")
+        if not item.is_active:
+            raise ValidationFailed("Integration must be active before syncing.")
+
+        days = request.data.get("days")
+        since = None
+        if days is not None:
+            try:
+                since = timezone.now() - timedelta(days=max(1, int(days)))
+            except (TypeError, ValueError):
+                raise ValidationFailed("days must be an integer.")
+        elif item.last_synced_at:
+            since = item.last_synced_at
+        else:
+            since = timezone.now() - timedelta(days=7)
+
+        try:
+            stats = sync_integration_leads(item, since=since)
+        except Exception as exc:
+            raise ValidationFailed(str(exc))
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            **stats,
+        })

@@ -233,5 +233,6 @@ export const integrationService = {
   connectIntegration: (data) => api.post('/crm/integrations/', data),
   getIntegration: (id) => api.get(`/crm/integrations/${id}/`),
   updateIntegration: (id, data) => api.patch(`/crm/integrations/${id}/`, data),
+  syncIntegration: (id, data = {}) => api.post(`/crm/integrations/${id}/sync/`, data),
   deleteIntegration: (id) => api.delete(`/crm/integrations/${id}/`),
 };

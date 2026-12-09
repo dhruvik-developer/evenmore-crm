@@ -1150,6 +1150,51 @@ class SuperAdminToggleIntegrationView(APIView):
         })
 
 
+class SuperAdminSyncIntegrationView(APIView):
+    """
+    Trigger an immediate API poll/backfill for a tenant's integration.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/sync/
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        from datetime import timedelta
+        from apps.crm.integrations.services import sync_integration_leads
+        from apps.crm.models import LeadSourceIntegration
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+            if not item.is_active:
+                raise ValidationFailed("Integration must be active before syncing.")
+
+            days = request.data.get("days")
+            if days is not None:
+                try:
+                    since = timezone.now() - timedelta(days=max(1, int(days)))
+                except (TypeError, ValueError):
+                    raise ValidationFailed("days must be an integer.")
+            elif item.last_synced_at:
+                since = item.last_synced_at
+            else:
+                since = timezone.now() - timedelta(days=7)
+
+            try:
+                stats = sync_integration_leads(item, since=since)
+            except Exception as exc:
+                raise ValidationFailed(str(exc))
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            **stats,
+        })
+
+
 class SuperAdminAllIntegrationsView(APIView):
     """
     Platform-wide list of all tenant integrations (SuperAdmin overview).

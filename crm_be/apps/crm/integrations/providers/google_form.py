@@ -8,7 +8,13 @@ from typing import Any, Dict, List, Optional
 
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..base import (
+    InboundLeadEvent,
+    LeadSourceProvider,
+    NormalizedLead,
+    fetch_json_records,
+    poll_via_configured_url,
+)
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -78,4 +84,21 @@ class GoogleFormLeadSourceProvider(LeadSourceProvider):
         )
 
     def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
-        return []
+        custom_leads = poll_via_configured_url(self, integration)
+        if custom_leads:
+            return custom_leads
+
+        creds = decrypt_credentials(getattr(integration, "encrypted_credentials", ""))
+        access_token = (creds.get("access_token") or "").strip()
+        form_id = (creds.get("form_id") or getattr(integration, "external_account_id", "") or "").strip()
+        if not access_token or not form_id:
+            return []
+
+        url = f"https://forms.googleapis.com/v1/forms/{form_id}/responses"
+        records = fetch_json_records(url, headers={"Authorization": f"Bearer {access_token}"})
+        leads: List[NormalizedLead] = []
+        for rec in records:
+            normalized = self.normalize(rec)
+            if normalized.external_lead_id:
+                leads.append(normalized)
+        return leads

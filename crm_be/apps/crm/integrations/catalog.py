@@ -187,10 +187,34 @@ INTEGRATION_CATALOGUE: List[Dict] = [
 ]
 
 
+POLLING_PROVIDER_KEYS = {
+    "meta",
+    "facebook_lead",
+    "google_ads",
+    "google_form",
+    "shopify_lead",
+    "indiamart",
+    "just_dial",
+    "software_suggest",
+    "tradeindia",
+    "ninety_nine_acres",
+    "housing",
+    "magicbricks",
+}
+
+
+def _enrich_item(item: Dict) -> Dict:
+    enriched = dict(item)
+    key = enriched.get("key", "")
+    enriched["supports_polling"] = key in POLLING_PROVIDER_KEYS
+    enriched["webhook_path"] = f"/webhooks/leads/{key}/"
+    return enriched
+
+
 def get_integration_by_key(key: str) -> Dict | None:
     for item in INTEGRATION_CATALOGUE:
         if item["key"] == key:
-            return item
+            return _enrich_item(item)
     return None
 
 
@@ -199,7 +223,7 @@ def get_categories() -> List[Dict]:
     categories: Dict[str, List[Dict]] = {}
     for item in INTEGRATION_CATALOGUE:
         cat = item["category"]
-        categories.setdefault(cat, []).append(item)
+        categories.setdefault(cat, []).append(_enrich_item(item))
     return [
         {
             "key": cat_key,

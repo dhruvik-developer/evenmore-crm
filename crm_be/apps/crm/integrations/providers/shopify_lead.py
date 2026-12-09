@@ -11,7 +11,14 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..base import (
+    InboundLeadEvent,
+    LeadSourceProvider,
+    NormalizedLead,
+    fetch_json_records,
+    poll_via_configured_url,
+)
+from ..crypto import decrypt_credentials
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -90,4 +97,27 @@ class ShopifyLeadSourceProvider(LeadSourceProvider):
         )
 
     def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
-        return []
+        import urllib.parse
+
+        custom_leads = poll_via_configured_url(self, integration)
+        if custom_leads:
+            return custom_leads
+
+        creds = decrypt_credentials(getattr(integration, "encrypted_credentials", ""))
+        shop_domain = (creds.get("shop_domain") or getattr(integration, "external_account_id", "") or "").strip()
+        access_token = (creds.get("api_key") or creds.get("access_token") or "").strip()
+        if not shop_domain or not access_token:
+            return []
+
+        shop_domain = shop_domain.replace("https://", "").replace("http://", "").strip("/")
+        query: Dict[str, str] = {"status": "any", "limit": "250"}
+        if since is not None:
+            query["created_at_min"] = since.isoformat()
+        url = f"https://{shop_domain}/admin/api/2024-01/orders.json?{urllib.parse.urlencode(query)}"
+        records = fetch_json_records(url, headers={"X-Shopify-Access-Token": access_token})
+        leads: List[NormalizedLead] = []
+        for rec in records:
+            normalized = self.normalize(rec)
+            if normalized.external_lead_id:
+                leads.append(normalized)
+        return leads

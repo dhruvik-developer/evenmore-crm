@@ -95,6 +95,9 @@ export const superadminService = {
   toggleIntegration(clientId, integrationId, isActive) {
     return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/toggle/`, { is_active: isActive });
   },
+  syncIntegration(clientId, integrationId, data = {}) {
+    return api.post(`/superadmin/clients/${clientId}/integrations/${integrationId}/sync/`, data);
+  },
 };
 
 export default superadminService;

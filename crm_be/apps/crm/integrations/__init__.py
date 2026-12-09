@@ -26,6 +26,7 @@ from .registry import get_provider, list_providers, register_provider
 # Register all providers
 register_provider(MetaLeadSourceProvider())
 register_provider(FacebookLeadSourceProvider())
+register_provider(WebsiteLeadSourceProvider())
 register_provider(GoogleAdsLeadSourceProvider())
 register_provider(GoogleFormLeadSourceProvider())
 register_provider(ShopifyLeadSourceProvider())

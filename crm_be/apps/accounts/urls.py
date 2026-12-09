@@ -13,6 +13,7 @@ from .superadmin import (
     SuperAdminSetIntegrationCredentialsView,
     SuperAdminTenantIntegrationSubscriptionsView,
     SuperAdminTenantIntegrationsView,
+    SuperAdminSyncIntegrationView,
     SuperAdminToggleIntegrationView,
     SuperAdminUserListView,
     SuperAdminIntegrationCatalogView,
@@ -59,5 +60,6 @@ superadmin_urlpatterns = [
     path("clients/<uuid:client_id>/integrations/subscriptions/", SuperAdminTenantIntegrationSubscriptionsView.as_view(), name="superadmin-tenant-integration-subscriptions"),
     path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/credentials/", SuperAdminSetIntegrationCredentialsView.as_view(), name="superadmin-set-integration-credentials"),
     path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/toggle/", SuperAdminToggleIntegrationView.as_view(), name="superadmin-toggle-integration"),
+    path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/sync/", SuperAdminSyncIntegrationView.as_view(), name="superadmin-sync-integration"),
     path("", include(superadmin_router.urls)),
 ]

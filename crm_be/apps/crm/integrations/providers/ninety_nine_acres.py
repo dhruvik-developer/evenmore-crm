@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, poll_via_configured_url
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -76,4 +76,4 @@ class NinetyNineAcresLeadSourceProvider(LeadSourceProvider):
         )
 
     def backfill(self, integration: Any, since=None) -> List[NormalizedLead]:
-        return []
+        return poll_via_configured_url(self, integration)

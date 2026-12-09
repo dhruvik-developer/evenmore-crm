@@ -75,6 +75,9 @@ export default function TenantIntegrationsPage() {
     credentials: {},
   });
   const [saving, setSaving] = useState(false);
+  const [syncingId, setSyncingId] = useState('');
+  const [notice, setNotice] = useState('');
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -100,13 +103,14 @@ export default function TenantIntegrationsPage() {
   }, []);
 
   const openConnectModal = (catalogItem, existing = null) => {
+    setCopiedWebhook(false);
     setConnectModal({
       open: true,
       catalogItem,
       existing,
       name: existing?.name || catalogItem.label,
       externalAccountId: existing?.external_account_id || '',
-      credentials: {},
+      credentials: existing?.settings?.poll_url ? { poll_url: existing.settings.poll_url } : {},
     });
   };
 
@@ -115,12 +119,23 @@ export default function TenantIntegrationsPage() {
     if (!connectModal.catalogItem) return;
     setSaving(true);
     setError('');
+    setNotice('');
     try {
+      const { poll_url, ...credFields } = connectModal.credentials || {};
+      const nextSettings = { ...(connectModal.existing?.settings || {}) };
+      if (poll_url !== undefined) {
+        if (String(poll_url).trim()) {
+          nextSettings.poll_url = String(poll_url).trim();
+        } else {
+          delete nextSettings.poll_url;
+        }
+      }
       const payload = {
         provider: connectModal.catalogItem.key,
         name: connectModal.name || connectModal.catalogItem.label,
         external_account_id: connectModal.externalAccountId,
-        credentials: connectModal.credentials,
+        credentials: credFields,
+        settings: nextSettings,
         is_active: true,
       };
       if (connectModal.existing) {
@@ -136,11 +151,29 @@ export default function TenantIntegrationsPage() {
         externalAccountId: '',
         credentials: {},
       });
+      setNotice(`${connectModal.catalogItem.label} saved successfully.`);
       loadData();
     } catch (err) {
       setError(err?.message || 'Failed to save integration.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSync = async (item) => {
+    setSyncingId(item.id);
+    setError('');
+    setNotice('');
+    try {
+      const res = await integrationService.syncIntegration(item.id);
+      setNotice(
+        `Synced ${item.name}: ${res.ingested || 0} new lead(s), ${res.duplicates || 0} duplicate(s) skipped.`
+      );
+      loadData();
+    } catch (err) {
+      setError(err?.message || `Failed to sync ${item.name}.`);
+    } finally {
+      setSyncingId('');
     }
   };
 
@@ -165,6 +198,13 @@ export default function TenantIntegrationsPage() {
 
   const connectedByProvider = integrations.reduce((acc, item) => {
     acc[item.provider] = item;
+    return acc;
+  }, {});
+
+  const catalogByKey = categories.reduce((acc, cat) => {
+    (cat.integrations || []).forEach((item) => {
+      acc[item.key] = item;
+    });
     return acc;
   }, {});
 
@@ -195,6 +235,15 @@ export default function TenantIntegrationsPage() {
         <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-danger-text px-4 py-3 rounded-xl text-sm flex items-center justify-between">
           <span>{error}</span>
           <button type="button" onClick={() => setError('')} className="text-xs font-bold cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 text-success-text px-4 py-3 rounded-xl text-sm flex items-center justify-between">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice('')} className="text-xs font-bold cursor-pointer">
             Dismiss
           </button>
         </div>
@@ -300,10 +349,25 @@ export default function TenantIntegrationsPage() {
                     <div className="text-xs text-muted">
                       {item.provider.replace(/_/g, ' ')}
                       {item.external_account_id ? ` • Account: ${item.external_account_id}` : ''}
+                      {item.last_synced_at
+                        ? ` • Last synced: ${new Date(item.last_synced_at).toLocaleString()}`
+                        : ''}
                     </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  {catalogByKey[item.provider]?.supports_polling && (
+                    <button
+                      type="button"
+                      disabled={!item.is_active || syncingId === item.id}
+                      onClick={() => handleSync(item)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-soft hover:bg-card-hover text-xs font-semibold text-text disabled:opacity-50 cursor-pointer"
+                      title="Poll platform API now"
+                    >
+                      <RefreshCw size={13} className={syncingId === item.id ? 'animate-spin' : ''} />
+                      {syncingId === item.id ? 'Syncing...' : 'Sync Now'}
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleToggle(item.id, item.is_active)}
@@ -406,6 +470,48 @@ export default function TenantIntegrationsPage() {
                   />
                 </div>
               ))}
+              {connectModal.catalogItem.supports_polling && (
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-text-secondary block">
+                    API Poll URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={connectModal.credentials?.poll_url || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setConnectModal((prev) => ({
+                        ...prev,
+                        credentials: { ...(prev.credentials || {}), poll_url: val },
+                      }));
+                    }}
+                    placeholder="https://... (custom JSON pull endpoint if applicable)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+                  />
+                </div>
+              )}
+              <div className="space-y-1 bg-soft p-3 rounded-xl border border-border-subtle">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
+                    Inbound Webhook URL
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/api/v1/crm/webhooks/${connectModal.catalogItem.key}/`;
+                      navigator.clipboard?.writeText(url);
+                      setCopiedWebhook(true);
+                      setTimeout(() => setCopiedWebhook(false), 2000);
+                    }}
+                    className="text-[11px] font-semibold text-primary-text hover:underline cursor-pointer"
+                  >
+                    {copiedWebhook ? 'Copied!' : 'Copy URL'}
+                  </button>
+                </div>
+                <div className="text-[11px] font-mono text-muted break-all">
+                  {`${window.location.origin}/api/v1/crm/webhooks/${connectModal.catalogItem.key}/`}
+                </div>
+              </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
                 <button
                   type="button"

@@ -103,6 +103,8 @@ export default function SuperAdminIntegrationsPage() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [syncingId, setSyncingId] = useState('');
+  const [syncNotice, setSyncNotice] = useState('');
 
   // Search / filters
   const [search, setSearch] = useState('');
@@ -304,6 +306,25 @@ export default function SuperAdminIntegrationsPage() {
     }
   };
 
+  const handleSyncIntegration = async (integration) => {
+    if (!selectedTenant) return;
+    setSyncingId(integration.id);
+    setError('');
+    setSyncNotice('');
+    try {
+      const res = await superadminService.syncIntegration(selectedTenant.id, integration.id);
+      setSyncNotice(
+        `Synced ${integration.name}: ${res.ingested || 0} new lead(s), ${res.duplicates || 0} duplicate(s).`
+      );
+      loadTenantIntegrations(selectedTenant.id);
+      loadAllIntegrations();
+    } catch (err) {
+      setError(err?.message || `Failed to sync ${integration.name}.`);
+    } finally {
+      setSyncingId('');
+    }
+  };
+
   const handleToggleSubscriptionProvider = async (providerKey) => {
     if (!selectedTenant) return;
     setSavingSubs(true);
@@ -379,6 +400,15 @@ export default function SuperAdminIntegrationsPage() {
         <div className="bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-danger-text px-4 py-3 rounded-xl text-sm flex items-center justify-between">
           <span>{error}</span>
           <button type="button" onClick={() => setError('')} className="text-xs font-bold cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {syncNotice && (
+        <div className="bg-emerald-500/10 border border-emerald-500/30 text-success-text px-4 py-3 rounded-xl text-sm flex items-center justify-between">
+          <span>{syncNotice}</span>
+          <button type="button" onClick={() => setSyncNotice('')} className="text-xs font-bold cursor-pointer">
             Dismiss
           </button>
         </div>
@@ -600,6 +630,17 @@ export default function SuperAdminIntegrationsPage() {
                       >
                         <Key size={14} />
                       </button>
+                      {getCatalogEntry(item.provider)?.supports_polling && (
+                        <button
+                          type="button"
+                          disabled={!item.is_active || syncingId === item.id}
+                          onClick={() => handleSyncIntegration(item)}
+                          className="p-1.5 rounded-lg text-primary-text hover:bg-card disabled:opacity-50 cursor-pointer"
+                          title="Sync / Poll API Now"
+                        >
+                          <RefreshCw size={14} className={syncingId === item.id ? 'animate-spin' : ''} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
