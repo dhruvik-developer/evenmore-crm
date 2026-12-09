@@ -143,6 +143,49 @@ export default function StageTaskFormModal({
       );
     }
 
+    if (field.type === 'multiselect') {
+      const options = Array.isArray(field.options) ? field.options : [];
+      const selected = Array.isArray(val) ? val : [];
+      const toggleOption = (optVal) => {
+        const key = String(optVal);
+        const next = selected.includes(key)
+          ? selected.filter((item) => item !== key)
+          : [...selected, key];
+        setFieldValue(formId, fId, next);
+      };
+      return (
+        <div key={fId} className="sm:col-span-2">
+          <span className="block text-[11px] font-semibold text-slate-700 mb-1.5">{labelText}</span>
+          <div className="flex flex-wrap gap-2">
+            {options.map((opt) => {
+              const optVal = typeof opt === 'object' ? opt.value ?? opt.label ?? opt.name : opt;
+              const optLbl = typeof opt === 'object' ? opt.label ?? opt.name ?? opt.value : opt;
+              const checked = selected.includes(String(optVal));
+              return (
+                <label
+                  key={String(optVal)}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition-colors ${
+                    checked
+                      ? 'bg-blue-50 border-blue-300 text-blue-700 font-semibold'
+                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleOption(optVal)}
+                    className="w-3.5 h-3.5 rounded border-slate-300"
+                  />
+                  <span>{optLbl}</span>
+                </label>
+              );
+            })}
+          </div>
+          {field.helpText && <p className="text-[10px] text-slate-400 mt-1">{field.helpText}</p>}
+        </div>
+      );
+    }
+
     if (field.type === 'radio') {
       const options = Array.isArray(field.options) ? field.options : [];
       return (

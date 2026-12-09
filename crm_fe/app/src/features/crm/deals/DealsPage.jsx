@@ -272,10 +272,10 @@ export default function DealsPage() {
         .map((f) => [String(f.id), f])
     );
     return (storeStageTasks || [])
-      .filter((t) => String(t.stageId) === String(stageObj.id) && t.formId)
+      .filter((t) => String(t.stageId) === String(stageObj.id) && (t.formId || t.form_id))
       .slice()
       .sort((a, b) => (Number(a.order ?? a.sort_order ?? 0) - Number(b.order ?? b.sort_order ?? 0)))
-      .map((t) => ({ task: t, form: formById.get(String(t.formId)) }))
+      .map((t) => ({ task: t, form: formById.get(String(t.formId || t.form_id)) }))
       .filter((pair) => Boolean(pair.form));
   };
 
@@ -615,7 +615,7 @@ export default function DealsPage() {
   const isAdmin = sessionCan('menu_admin');
 
   const handleStageDrop = async (dealId, targetStage) => {
-    const current = deals.find((d) => d.id === dealId);
+    const current = deals.find((d) => String(d.id) === String(dealId));
     if (!current || current.stage === targetStage) {
       setOpenMenuDealId(null);
       return;
@@ -631,18 +631,6 @@ export default function DealsPage() {
     // never a one-click move (QA 2026-11-26).
     if (targetStage === 'Lost' && !(await confirmDialog({ title: 'Mark Deal Lost', message: `Mark deal "${current.name || current.title || ''}" as Lost?${current.leadId ? '\n\nIts lead is marked Lost too.' : ''} Only an admin can reopen it.`, confirmLabel: 'Mark Lost', danger: true }))) {
       setOpenMenuDealId(null);
-      return;
-    }
-
-    // Check if the target stage has stage tasks with linked forms (from Lead Stage Tasks)
-    const stageTaskForms = getStageTaskFormsForStage(targetStage);
-    if (stageTaskForms.length > 0) {
-      setOpenMenuDealId(null);
-      setStageFormModalContext({
-        deal: current,
-        targetStage,
-        stageTaskForms,
-      });
       return;
     }
 
@@ -662,6 +650,19 @@ export default function DealsPage() {
       extraUpdates.products = est.items;
     }
 
+    // Check if the target stage has stage tasks with linked forms (from Lead Stage Tasks)
+    const stageTaskForms = getStageTaskFormsForStage(targetStage);
+    if (stageTaskForms.length > 0) {
+      setOpenMenuDealId(null);
+      setStageFormModalContext({
+        deal: current,
+        targetStage,
+        stageTaskForms,
+        extraUpdates,
+      });
+      return;
+    }
+
     let successMessage = `Deal moved to ${targetStage}`;
     if (current.stage === 'Sent' && targetStage === 'Open') {
       if (isEstimateRejected) {
@@ -671,12 +672,12 @@ export default function DealsPage() {
       }
     }
 
-    handleMoveStage(dealId, targetStage, successMessage, extraUpdates);
+    handleMoveStage(current.id, targetStage, successMessage, extraUpdates);
   };
 
   const handleStageFormSubmit = async (valuesByFormId) => {
     if (!stageFormModalContext) return;
-    const { deal, targetStage, stageTaskForms } = stageFormModalContext;
+    const { deal, targetStage, stageTaskForms, extraUpdates = {} } = stageFormModalContext;
     setIsStageFormSubmitting(true);
     try {
       const summaryParts = stageTaskForms.map(({ task, form }) => {
@@ -692,23 +693,30 @@ export default function DealsPage() {
           description: `Stage form submitted for ${targetStage} — ${summaryParts.join(' | ')}`,
         }).catch(() => {});
       }
-      setStageFormModalContext(null);
-      handleMoveStage(deal.id, targetStage, `Form submitted & deal moved to ${targetStage}`);
+      const moved = await handleMoveStage(
+        deal.id,
+        targetStage,
+        `Form submitted & deal moved to ${targetStage}`,
+        extraUpdates
+      );
+      if (moved) {
+        setStageFormModalContext(null);
+      }
     } finally {
       setIsStageFormSubmitting(false);
     }
   };
 
-  const handleMoveStage = (dealId, targetStage, message, extraUpdates = {}) => {
-    const current = deals.find((d) => d.id === dealId);
+  const handleMoveStage = async (dealId, targetStage, message, extraUpdates = {}) => {
+    const current = deals.find((d) => String(d.id) === String(dealId));
     if (!current || current.stage === targetStage) {
       setOpenMenuDealId(null);
-      return;
+      return false;
     }
     if (current.stage === 'Lost' && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
-      return;
+      return false;
     }
 
     const nextTag = targetStage === 'Won' ? 'Won' : targetStage === 'Lost' ? 'Lost' : current.tag === 'Won' || current.tag === 'Lost' ? '' : current.tag;
@@ -720,7 +728,7 @@ export default function DealsPage() {
     };
 
     setDeals((prev) =>
-      prev.map((d) => (d.id === dealId ? updatedRecord : d))
+      prev.map((d) => (String(d.id) === String(dealId) ? updatedRecord : d))
     );
     setOpenMenuDealId(null);
 
@@ -731,15 +739,20 @@ export default function DealsPage() {
       ...(extraUpdates.products ? { lineItems: extraUpdates.products } : {}),
     };
 
-    useCrmStore.getState().updateRecord('deals', dealId, payload)
-      // The deal's lead follows Won / Lost / reopened on the server.
-      .then(() => { if (current.leadId) return useCrmStore.getState().refresh('leads'); return null; })
-      .catch((err) => {
-        console.warn('[CRM Deals] Server stage update error:', err);
-        setDeals((prev) => prev.map((d) => (d.id === dealId ? current : d)));
-        showNotification(err?.message || 'Could not move the deal.');
-      });
-    showNotification(message || `Deal moved to ${targetStage}`);
+    try {
+      await useCrmStore.getState().updateRecord('deals', current.id, payload);
+      // The deal's lead follows stage changes (including Won / Lost / reopened) on the server.
+      if (current.leadId) {
+        await useCrmStore.getState().refresh('leads');
+      }
+      showNotification(message || `Deal moved to ${targetStage}`);
+      return true;
+    } catch (err) {
+      console.warn('[CRM Deals] Server stage update error:', err);
+      setDeals((prev) => prev.map((d) => (String(d.id) === String(dealId) ? current : d)));
+      showNotification(err?.message || 'Could not move the deal.');
+      return false;
+    }
   };
 
   const handleCreateErpQuotation = (deal) => {
@@ -1208,7 +1221,7 @@ export default function DealsPage() {
                             if (event.target === event.currentTarget && event.key === 'Enter') handleOpenDealDetail(deal);
                           }}
                           onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', deal.id);
+                            e.dataTransfer.setData('text/plain', String(deal.id));
                           }}
                           className="bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-3.5 shadow-2xs hover:shadow-md transition-all cursor-grab active:cursor-grabbing relative group space-y-2.5"
                         >

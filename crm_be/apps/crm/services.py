@@ -962,10 +962,23 @@ def sync_lead_after_deal_move(deal, previous, *, user=None):
     current = lead.stage
     current_is_lost = bool(current and current.is_lost)
     current_is_won = bool(current and current.is_won)
-    if deal.stage == "Lost" and not current_is_lost:
-        target = closing_stage(lead.client_id, lost=True)
-    elif deal.stage == "Won" and not current_is_won:
-        target = closing_stage(lead.client_id, lost=False)
+    matched_stage = Stage.objects.filter(
+        client_id=lead.client_id,
+        name__iexact=(deal.stage or "").strip(),
+        deleted_at__isnull=True,
+    ).first()
+    if deal.stage == "Lost" or (matched_stage and matched_stage.is_lost):
+        if current_is_lost:
+            return []
+        target = matched_stage or closing_stage(lead.client_id, lost=True)
+    elif deal.stage == "Won" or (matched_stage and matched_stage.is_won):
+        if current_is_won:
+            return []
+        target = matched_stage or closing_stage(lead.client_id, lost=False)
+    elif matched_stage is not None:
+        if current and current.id == matched_stage.id:
+            return []
+        target = matched_stage
     elif (
         previous in CLOSED_DEAL_STAGES
         and deal.stage not in CLOSED_DEAL_STAGES

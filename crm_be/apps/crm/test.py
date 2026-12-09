@@ -407,6 +407,22 @@ class DealConversionTests(CrmBase):
         lead.refresh_from_db()
         self.assertTrue(lead.stage.is_won)
 
+    def test_deal_move_to_matching_stage_updates_lead_stage(self):
+        lead = self.make_lead("Vikram", stage=self.new)
+        deal = Deal.objects.create(
+            client=self.tenant,
+            deal_number="D-2",
+            title="Deal 2",
+            lead=lead,
+            owner=self.se1,
+            stage=self.new.name,
+            value=2000,
+        )
+        resp = self.patch(f"/deals/{deal.id}/", {"stage": self.qualified.name})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        lead.refresh_from_db()
+        self.assertEqual(lead.stage_id, self.qualified.id)
+
 
 # =====================================================================
 # Lead forms (manual form builder)
