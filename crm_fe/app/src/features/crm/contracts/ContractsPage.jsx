@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   FileText, Plus, Search, Eye, Pencil, Download, Check,
   FileCheck2, Clock, AlertTriangle, XCircle, IndianRupee,
-  ChevronLeft, ChevronRight,
+  ChevronLeft, ChevronRight, Loader2,
 } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import KpiCard from '../../../components/ui/KpiCard';
@@ -13,6 +13,7 @@ import { loadDeals } from '../../../services/dealService';
 import { describeError } from '../../../services/crmSync';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useERP } from '../../../context/ERPContext';
+import { downloadContractAsPdf } from '../../../utils/contractPrint';
 import {
   CONTRACT_TYPES,
   CONTRACT_TEMPLATES,
@@ -148,6 +149,26 @@ export default function ContractsPage() {
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
+  const [downloadingId, setDownloadingId] = useState(null);
+
+  async function handleDownloadPdf(contract) {
+    if (downloadingId) return;
+    setDownloadingId(contract.id);
+    try {
+      const matchedDeal = deals.find((d) => String(d.id) === String(contract.dealId))
+        || (contract.dealId || contract.dealNumber
+          ? { id: contract.dealId, dealNumber: contract.dealNumber, name: contract.title || '' }
+          : null);
+      await downloadContractAsPdf(
+        { ...contract, status: getContractDisplayStatus(contract) },
+        matchedDeal,
+      );
+    } catch (failure) {
+      setError(describeError(failure, 'Unable to download contract PDF.'));
+    } finally {
+      setDownloadingId(null);
+    }
+  }
 
   function refresh() {
     try {
@@ -384,14 +405,13 @@ export default function ContractsPage() {
                           to={`/crm/contracts/${encodeURIComponent(contract.id)}`}><Eye size={14} /></Link>
                         <Link className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text" title="Edit" aria-label={`Edit ${contract.contractNumber}`}
                           to={`/crm/contracts/${encodeURIComponent(contract.id)}`}><Pencil size={14} /></Link>
-                        <button type="button" className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text cursor-pointer" title="Download" aria-label={`Download ${contract.contractNumber}`}
-                          onClick={() => {
-                            const text = `${contract.title || contract.contractNumber}\nContract: ${contract.contractNumber}\nCustomer: ${contract.customer}\nDeal: ${contract.dealNumber || contract.dealId}\nStatus: ${getContractDisplayStatus(contract)}\n\n${contract.terms || ''}`;
-                            const link = document.createElement('a');
-                            link.href = `data:text/plain;charset=utf-8,${encodeURIComponent(text)}`;
-                            link.download = `${contract.contractNumber}.txt`;
-                            link.click();
-                          }}><Download size={14} /></button>
+                        <button type="button"
+                          className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text cursor-pointer disabled:opacity-50"
+                          title="Download PDF" aria-label={`Download ${contract.contractNumber} PDF`}
+                          disabled={downloadingId === contract.id}
+                          onClick={() => handleDownloadPdf(contract)}>
+                          {downloadingId === contract.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                        </button>
                         <span className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted/50" title="History not available" aria-disabled="true"><Clock size={14} /></span>
                       </div>
                     </td>

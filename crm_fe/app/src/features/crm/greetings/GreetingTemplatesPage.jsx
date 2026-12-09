@@ -287,7 +287,7 @@ export default function GreetingTemplatesPage() {
   }, [templates, audienceFilter]);
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="space-y-6">
       {toast && (
         <div
           className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg text-sm font-medium border ${

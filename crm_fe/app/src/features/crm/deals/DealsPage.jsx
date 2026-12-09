@@ -40,11 +40,8 @@ import {
   Info,
   ShoppingCart,
   AlertCircle,
-  FileSpreadsheet,
 } from 'lucide-react';
 
-import PartySelector from '../../../components/common/PartySelector';
-import { LineItemEditor } from '../../../components/common/LineItemEditor';
 import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useERP } from '../../../context/ERPContext';
@@ -178,7 +175,6 @@ function formatStageSummary(totalAmount, count) {
 
 export default function DealsPage() {
   const {
-    addEstimate,
     updateEstimate,
     addQuotation,
     addSalesOrder,
@@ -195,7 +191,6 @@ export default function DealsPage() {
   const storeForms = useCrmStore((s) => s.forms);
   const teamMembers = useCrmStore((s) => s.teamMembers);
   const storeSources = useCrmStore((s) => s.sources);
-  const crmLeads = useCrmStore((s) => s.leads);
   const currentUserName = useAppStore((s) => s.currentUser?.name);
   const [deals, setDeals] = useState([]);
 
@@ -260,20 +255,6 @@ export default function DealsPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [showLearnMoreBanner, setShowLearnMoreBanner] = useState(true);
   const [isLearnMoreOpen, setIsLearnMoreOpen] = useState(false);
-
-  // Modal for Estimate Requirement during stage drag/drop or manual moves
-  const [estimateModalContext, setEstimateModalContext] = useState(null);
-  const [estimatePartyData, setEstimatePartyData] = useState({
-    isOneTimeParty: false,
-    customerId: '',
-    customer: '',
-    partyName: '',
-    partyType: 'Customer',
-    selectedLeadId: '',
-  });
-  const [estimateLineItems, setEstimateLineItems] = useState([]);
-  const [estimateFormError, setEstimateFormError] = useState('');
-  const [isEstimateSubmitting, setIsEstimateSubmitting] = useState(false);
 
   // Modal for Stage Task Forms when moving a deal to a stage that has linked forms
   const [stageFormModalContext, setStageFormModalContext] = useState(null);
@@ -633,159 +614,6 @@ export default function DealsPage() {
   // refuses anyone else too.
   const isAdmin = sessionCan('menu_admin');
 
-  const openMakeEstimateModal = (deal, targetStage, message, title) => {
-    const matchedCustomer = (customers || []).find((c) =>
-      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
-      c.company?.toLowerCase() === deal.client?.toLowerCase()
-    );
-
-    const initialPartyData = {
-      isOneTimeParty: !matchedCustomer && !deal.leadId,
-      customerId: matchedCustomer?.id || deal.customerId || '',
-      customer: deal.client || matchedCustomer?.name || '',
-      partyName: deal.client || matchedCustomer?.name || '',
-      partyType: matchedCustomer ? 'Customer' : (deal.leadId ? 'Lead' : 'Walk-in'),
-      selectedLeadId: deal.leadId ? String(deal.leadId) : '',
-      partyPhone: deal.phone || matchedCustomer?.phone || '',
-      partyEmail: deal.email || matchedCustomer?.email || '',
-    };
-
-    let initialLines = [];
-    if (Array.isArray(deal.products) && deal.products.length > 0) {
-      initialLines = deal.products.map((p, idx) => ({
-        id: `li-${Date.now()}-${idx}`,
-        name: p.name || p.description || deal.product || 'Product Item',
-        description: p.description || p.name || '',
-        qty: Number(p.qty) || 1,
-        rate: Number(p.rate) || Number(deal.price) || 0,
-        amount: Number(p.amount) || ((Number(p.qty) || 1) * (Number(p.rate) || Number(deal.price) || 0)),
-        uom: p.uom || p.unit || 'Nos',
-        lineKind: 'Custom',
-        isCustomManual: true,
-      }));
-    } else {
-      const dealAmount = Number(deal.price || deal.value) || 0;
-      initialLines = [
-        {
-          id: `li-${Date.now()}-1`,
-          name: deal.product || deal.name || 'Sales Product / Fabrication',
-          description: `Estimate item for ${deal.name}`,
-          qty: 1,
-          rate: dealAmount,
-          amount: dealAmount,
-          uom: 'Nos',
-          lineKind: 'Custom',
-          isCustomManual: true,
-        },
-      ];
-    }
-
-    setEstimatePartyData(initialPartyData);
-    setEstimateLineItems(initialLines);
-    setEstimateFormError('');
-    setOpenMenuDealId(null);
-    setEstimateModalContext({
-      deal,
-      targetStage,
-      title: title || 'Create Estimate to Proceed',
-      message: message || `An estimate must be created before moving this deal to ${targetStage}.`,
-    });
-  };
-
-  const handleSaveEstimateFromModal = async (e) => {
-    if (e) e.preventDefault();
-    if (!estimateModalContext) return;
-    const { deal, targetStage } = estimateModalContext;
-
-    if (!estimatePartyData.customer && !estimatePartyData.partyName) {
-      setEstimateFormError('Customer or Party name is required.');
-      return;
-    }
-
-    const validItems = (estimateLineItems || []).filter(
-      (it) => (it.name || it.description) && (Number(it.qty) > 0 || Number(it.rate) > 0)
-    );
-    if (validItems.length === 0) {
-      setEstimateFormError('Please add at least one line item with a description and rate/quantity.');
-      return;
-    }
-
-    const computedTotal = validItems.reduce(
-      (sum, it) => sum + (Number(it.amount) || ((Number(it.qty) || 1) * (Number(it.rate) || 0))),
-      0
-    );
-
-    if (computedTotal <= 0) {
-      setEstimateFormError('Estimate total amount must be greater than zero.');
-      return;
-    }
-
-    setIsEstimateSubmitting(true);
-    setEstimateFormError('');
-
-    try {
-      const partyDisplayName = estimatePartyData.partyName || estimatePartyData.customer || deal.client;
-      const newEstimateNumber = `EST-2026-${String((estimates || []).length + 1).padStart(3, '0')}`;
-      const estimateRecord = {
-        id: `est-${Date.now()}`,
-        estimateNumber: newEstimateNumber,
-        isOneTimeParty: Boolean(estimatePartyData.isOneTimeParty),
-        customerId: estimatePartyData.customerId || deal.customerId || '',
-        customer: partyDisplayName,
-        partyName: partyDisplayName,
-        partyType: estimatePartyData.partyType || 'Customer',
-        partyPhone: estimatePartyData.partyPhone || deal.phone || '',
-        partyEmail: estimatePartyData.partyEmail || deal.email || '',
-        leadId: estimatePartyData.selectedLeadId || deal.leadId || '',
-        leadName: estimatePartyData.selectedLeadId ? partyDisplayName : (deal.client || ''),
-        dealId: deal.id,
-        amount: computedTotal,
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        items: validItems,
-        status: targetStage === 'Sent' ? 'Sent' : 'Draft',
-      };
-
-      if (typeof addEstimate === 'function') {
-        addEstimate(estimateRecord);
-      }
-
-      const nextTag = targetStage === 'Won' ? 'Won' : targetStage === 'Lost' ? 'Lost' : deal.tag;
-      const dealUpdates = {
-        stage: targetStage,
-        tag: nextTag,
-        price: computedTotal,
-        value: computedTotal,
-        product: validItems[0]?.name || deal.product,
-        products: validItems,
-      };
-
-      setDeals((prev) =>
-        prev.map((d) => (d.id === deal.id ? { ...d, ...dealUpdates } : d))
-      );
-
-      await useCrmStore.getState().updateRecord('deals', deal.id, {
-        stage: targetStage,
-        tag: nextTag,
-        price: computedTotal,
-        value: computedTotal,
-        product: validItems[0]?.name || deal.product,
-        lineItems: validItems,
-      });
-
-      if (deal.leadId) {
-        useCrmStore.getState().refresh('leads').catch(() => {});
-      }
-
-      showNotification(`Estimate ${newEstimateNumber} generated (₹ ${computedTotal.toLocaleString('en-IN')})! Deal moved to ${targetStage}.`);
-      setEstimateModalContext(null);
-    } catch (err) {
-      console.error('[CRM Deals] Estimate creation error:', err);
-      setEstimateFormError(err?.message || 'Could not save estimate and update deal.');
-    } finally {
-      setIsEstimateSubmitting(false);
-    }
-  };
-
   const handleStageDrop = async (dealId, targetStage) => {
     const current = deals.find((d) => d.id === dealId);
     if (!current || current.stage === targetStage) {
@@ -819,61 +647,9 @@ export default function DealsPage() {
     }
 
     const est = getDealEstimate(current);
-    const so = getDealSalesOrder(current);
-    const hasValidEstimate = Boolean(
-      (est && (est.items?.length > 0 || Number(est.amount) > 0)) ||
-      (Number(current.price) > 0 && current.products?.length > 0)
-    );
-    const hasValidSalesOrder = Boolean(
-      so && (so.items?.length > 0 || Number(so.amount || so.totalSalesValue) > 0)
-    );
     const isEstimateRejected = Boolean(
       est && (est.status === 'Rejected' || est.status === 'Declined' || est.status === 'Need Improvement')
     );
-
-    // Rule 1: Draft -> Sent: If estimate is not done, show make estimate form
-    if (current.stage === 'Draft' && targetStage === 'Sent') {
-      if (!hasValidEstimate) {
-        openMakeEstimateModal(
-          current,
-          'Sent',
-          'Estimate is not done yet. Please create an estimate to move this deal to Sent.',
-          'Create Estimate to Move to Sent'
-        );
-        return;
-      }
-    }
-
-    // Rule 2: Draft -> Open: Estimate or sales order must be present
-    if (current.stage === 'Draft' && targetStage === 'Open') {
-      if (!hasValidEstimate && !hasValidSalesOrder) {
-        openMakeEstimateModal(
-          current,
-          'Open',
-          'An estimate or sales order must be present before moving a deal from Draft to Open.',
-          'Create Estimate to Move to Open'
-        );
-        return;
-      }
-    }
-
-    // Rule 3: Direct to Won: Must present order like product and its sales order or estimate
-    if (targetStage === 'Won') {
-      const hasProducts = Boolean(
-        (current.products?.length > 0) || (est?.items?.length > 0) || (so?.items?.length > 0)
-      );
-      const hasOrderOrEstimate = (hasValidEstimate || hasValidSalesOrder) && (Number(current.price) > 0 || est?.amount > 0 || so?.amount > 0);
-
-      if (!hasProducts || !hasOrderOrEstimate) {
-        openMakeEstimateModal(
-          current,
-          'Won',
-          'Cannot mark deal as Won without product details and an estimate or sales order. Please create an estimate first.',
-          'Create Estimate to Mark Deal as Won'
-        );
-        return;
-      }
-    }
 
     // Sync effective amount from estimate or sales order if current deal price is 0
     const effectiveAmount = getEffectiveDealPrice(current);
@@ -1511,14 +1287,6 @@ export default function DealsPage() {
                                   </div>
                                   <button
                                     type="button"
-                                    onClick={() => openMakeEstimateModal(deal, deal.stage, 'Create or revise an estimate for this deal', 'Create Deal Estimate')}
-                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2 cursor-pointer"
-                                  >
-                                    <FileText size={12} className="text-indigo-600" />
-                                    <span>Create Estimate</span>
-                                  </button>
-                                  <button
-                                    type="button"
                                     onClick={() => handleCreateErpQuotation(deal)}
                                     className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                                   >
@@ -1699,15 +1467,6 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-slate-500">{deal.date}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openMakeEstimateModal(deal, 'Sent', `Create an estimate for ${deal.name} before sending to client.`)}
-                          className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg border border-amber-200 cursor-pointer"
-                          title="Create / Link Estimate"
-                          aria-label={`Make estimate for ${deal.name}`}
-                        >
-                          <FileSpreadsheet size={13} />
-                        </button>
                         <button
                           type="button"
                           onClick={() => handleCreateErpQuotation(deal)}
@@ -1994,118 +1753,6 @@ export default function DealsPage() {
         </div>
       )}
 
-      {estimateModalContext && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl border border-slate-200 my-8 overflow-hidden flex flex-col max-h-[92vh]">
-            {/* Header */}
-            <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
-                  <FileSpreadsheet size={18} />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {estimateModalContext.title || 'Create Estimate'}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Deal: <span className="font-semibold text-slate-700">{estimateModalContext.deal?.name}</span>
-                    {estimateModalContext.targetStage && (
-                      <> &bull; Moving to stage <span className="font-semibold text-blue-600">{estimateModalContext.targetStage}</span></>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEstimateModalContext(null)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Instruction Banner */}
-            {estimateModalContext.message && (
-              <div className="mx-5 mt-4 p-3 bg-amber-50/80 border border-amber-200 text-amber-800 text-xs rounded-xl flex items-start gap-2.5">
-                <AlertCircle size={15} className="text-amber-600 mt-0.5 shrink-0" />
-                <span className="leading-relaxed">{estimateModalContext.message}</span>
-              </div>
-            )}
-
-            {estimateFormError && (
-              <div className="mx-5 mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
-                <AlertTriangle size={15} className="shrink-0" />
-                <span>{estimateFormError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveEstimateFromModal} className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-              {/* Customer / Party Selection */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-2">Customer & Contact Information</label>
-                <PartySelector
-                  value={estimatePartyData}
-                  onChange={setEstimatePartyData}
-                  customers={customers}
-                  leads={crmLeads}
-                />
-              </div>
-
-              {/* Line Items Section */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="font-bold text-slate-700">Estimate Line Items & Pricing</label>
-                  <span className="text-xs text-slate-500">
-                    Total: <strong className="text-slate-900 text-sm">
-                      {formatPriceINR(
-                        (estimateLineItems || []).reduce(
-                          (sum, it) => sum + (Number(it.amount) || ((Number(it.qty) || 1) * (Number(it.rate) || 0))),
-                          0
-                        )
-                      )}
-                    </strong>
-                  </span>
-                </div>
-                <LineItemEditor
-                  allowCustomLines
-                  items={estimateLineItems}
-                  onChange={setEstimateLineItems}
-                  type="sales"
-                />
-              </div>
-
-              {/* Actions Footer */}
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEstimateModalContext(null)}
-                  className="btn-outline"
-                  disabled={isEstimateSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isEstimateSubmitting}
-                  className="px-5 h-9 bg-primary hover:bg-primary-dark text-white rounded-xl font-semibold text-xs shadow-2xs active:scale-[0.99] transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                >
-                  {isEstimateSubmitting ? (
-                    <>
-                      <RotateCcw size={13} className="animate-spin" />
-                      <span>Saving Estimate...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileSpreadsheet size={13} />
-                      <span>Create Estimate & Move Deal</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
       <StageTaskFormModal
         open={Boolean(stageFormModalContext)}
         deal={stageFormModalContext?.deal || null}

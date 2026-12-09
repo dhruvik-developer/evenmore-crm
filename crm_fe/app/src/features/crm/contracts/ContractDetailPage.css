@@ -1,4 +1,4 @@
-.contract-detail-page { max-width: 1500px; margin-inline: auto; }
+.contract-detail-page { width: 100%; }
 .contract-detail-page .contract-detail-header { border-radius: 10px 10px 0 0; border-bottom: 0; box-shadow: none; padding: 16px 20px 12px; }
 .contract-page-title { color: var(--text); font-size: 20px; font-weight: 700; letter-spacing: -.025em; margin-bottom: 4px; }
 .contract-detail-page .contract-detail-content { margin-block-start: 0; border-top: 0; border-radius: 0 0 10px 10px; box-shadow: none; }

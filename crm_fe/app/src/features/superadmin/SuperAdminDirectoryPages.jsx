@@ -234,9 +234,7 @@ export function SuperAdminLeadsPage() {
   const [flatPage, setFlatPage] = useState(1);
   const [flatPageSize, setFlatPageSize] = useState(10);
 
-  // Pagination state for By Tenant (tenant groups + per-tenant leads)
-  const [groupPage, setGroupPage] = useState(1);
-  const [groupPageSize, setGroupPageSize] = useState(10);
+  // Pagination state for By Tenant (per-tenant leads)
   const [tenantPagination, setTenantPagination] = useState({});
 
   const load = async ({
@@ -263,7 +261,6 @@ export function SuperAdminLeadsPage() {
       setLeads(arr);
       setTotalLeads(typeof res?.count === 'number' ? res.count : arr.length);
       if (resetGroupPagination) {
-        setGroupPage(1);
         setTenantPagination({});
       }
     } finally {
@@ -301,13 +298,6 @@ export function SuperAdminLeadsPage() {
     }
     return Array.from(map.values()).sort((a, b) => a.clientName.localeCompare(b.clientName));
   }, [leads]);
-
-  const totalGroupPages = Math.max(1, Math.ceil(tenantGroups.length / groupPageSize));
-  const safeGroupPage = Math.min(groupPage, totalGroupPages);
-  const paginatedTenantGroups = useMemo(() => {
-    const start = (safeGroupPage - 1) * groupPageSize;
-    return tenantGroups.slice(start, start + groupPageSize);
-  }, [tenantGroups, safeGroupPage, groupPageSize]);
 
   const getTenantPager = (key) => tenantPagination[key] || { page: 1, pageSize: 5 };
 
@@ -461,7 +451,7 @@ export function SuperAdminLeadsPage() {
         </div>
       ) : viewMode === 'grouped' ? (
         <div className="space-y-4">
-          {paginatedTenantGroups.map((group) => {
+          {tenantGroups.map((group) => {
             const isCollapsed = !!collapsedTenants[group.key];
             const pager = getTenantPager(group.key);
             const totalTenantPages = Math.max(1, Math.ceil(group.leads.length / pager.pageSize));
@@ -533,22 +523,6 @@ export function SuperAdminLeadsPage() {
               </div>
             );
           })}
-
-          {tenantGroups.length > 0 && (
-            <div className="bg-card rounded-2xl border border-border shadow-card px-4 py-2.5">
-              <Pagination
-                total={tenantGroups.length}
-                page={safeGroupPage}
-                pageSize={groupPageSize}
-                pageSizeOptions={[5, 10, 20, 50]}
-                onPageSizeChange={(sz) => {
-                  setGroupPageSize(sz);
-                  setGroupPage(1);
-                }}
-                onChange={setGroupPage}
-              />
-            </div>
-          )}
         </div>
       ) : (
         <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">

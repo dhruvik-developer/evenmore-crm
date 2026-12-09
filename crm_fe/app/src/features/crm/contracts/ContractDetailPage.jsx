@@ -38,10 +38,32 @@ import {
 } from '../../../services/contractService';
 
 function statusTone(status) {
-  if (/^active$/i.test(status)) return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+  if (/^(active|accepted)$/i.test(status)) return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
   if (/expiring/i.test(status)) return 'bg-amber-50 text-amber-700 border border-amber-200';
-  if (/^expired$/i.test(status)) return 'bg-rose-50 text-rose-700 border border-rose-200';
+  if (/^(expired|declined|cancelled)$/i.test(status)) return 'bg-rose-50 text-rose-700 border border-rose-200';
   return 'bg-slate-100 text-slate-600 border border-slate-200';
+}
+
+function getContractDurationLabel(startDate, endDate) {
+  if (!startDate || !endDate) return '—';
+  const start = new Date(`${String(startDate).slice(0, 10)}T00:00:00`);
+  const end = new Date(`${String(endDate).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return '—';
+  const days = Math.round((end - start) / 86400000) + 1;
+  return `${days} day${days === 1 ? '' : 's'}`;
+}
+
+function getRemainingDaysLabel(endDate, status) {
+  if (/^(closed|cancelled|declined)$/i.test(status)) return status;
+  if (!endDate) return 'No end date';
+  const end = new Date(`${String(endDate).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(end.getTime())) return '—';
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diff = Math.round((end - today) / 86400000);
+  if (diff < 0) return `Expired ${Math.abs(diff)}d ago`;
+  if (diff === 0) return 'Expires today';
+  return `${diff} day${diff === 1 ? '' : 's'} remaining`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -104,7 +126,7 @@ export default function ContractDetailPage() {
   const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
   const [record, setRecord] = useState({ contract: null, deal: null, loading: true });
   const [project, setProject] = useState(null);
-  const [tab, setTab] = useState('Terms & Conditions');
+  const [tab, setTab] = useState('Overview');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [editOpen, setEditOpen] = useState(false);
@@ -284,6 +306,7 @@ export default function ContractDetailPage() {
         status: targetWorkflowStatus,
         rejectionReason: declineReason,
       });
+      await useCrmStore.getState().refresh('contracts').catch(() => {});
       setNotice(`Contract status updated to ${targetWorkflowStatus}.`);
       setWorkflowModalOpen(false);
       refresh();
@@ -291,6 +314,18 @@ export default function ContractDetailPage() {
       setError(describeError(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleDownloadPdf = async () => {
+    if (isDownloadingPdf || !contract) return;
+    setIsDownloadingPdf(true);
+    try {
+      await downloadContractAsPdf({ ...contract, status: displayStatus }, deal);
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setIsDownloadingPdf(false);
     }
   };
 
@@ -541,14 +576,20 @@ export default function ContractDetailPage() {
     } catch (failure) { setError(describeError(failure)); }
   }
 
+  const clientSigValue = contract.clientSignature || contract.client_signature;
+  const companySigValue = contract.companySignature || contract.company_signature;
+  const signedCount = Number(Boolean(clientSigValue)) + Number(Boolean(companySigValue));
+  const workflowLabel = contract.workflowStatus || contract.workflow_status || '';
+
   const infoRows = [
     ['Contract Number', contract.contractNumber],
     ['Contract Type', contract.contractType],
     ['Customer', contract.customer],
-    ['Deal', deal ? `${deal.dealNumber || deal.id} — ${deal.name}` : '—'],
+    ['Deal', deal ? <Link className="text-primary hover:underline" to={`/crm/deals?deal=${encodeURIComponent(deal.id)}`}>{deal.dealNumber || deal.id} — {deal.name}</Link> : '—'],
     ['Template', contract.template || '—'],
     ['Start Date', formatContractDate(contract.startDate)],
     ['End Date', formatContractDate(contract.endDate)],
+    ['Term Duration', getContractDurationLabel(contract.startDate, contract.endDate)],
     ['Contract Value', formatContractMoney(contract.amount)],
     ['Status', displayStatus],
     ['Created By', contract.createdBy || 'CRM User'],
@@ -573,15 +614,28 @@ export default function ContractDetailPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-bold text-slate-900">{contract.contractNumber}</p>
                 <span className={`inline-block rounded-full px-2 py-1 text-[11px] font-semibold ${statusTone(displayStatus)}`}>{displayStatus}</span>
+                {workflowLabel && workflowLabel.toLowerCase() !== displayStatus.toLowerCase() && (
+                  <span className={`inline-block rounded-full px-2 py-1 text-[11px] font-semibold ${statusTone(workflowLabel)}`}>{workflowLabel}</span>
+                )}
               </div>
               <p className="mt-1 text-xs text-slate-500">{contract.contractType} • {contract.customer}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button type="button" className="btn-primary btn-sm" onClick={() => { setSigRole('client'); setSigModalOpen(true); }}><PenTool size={14} /> E-Sign</button>
+            <button type="button" className="btn-primary btn-sm" onClick={() => openSigModal('client', 'draw')}><PenTool size={14} /> E-Sign</button>
             <button type="button" className="btn-outline btn-sm" onClick={() => { setTargetEmail(deal?.email || ''); setEmailModalOpen(true); }}><Mail size={14} /> Email</button>
             <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" onClick={() => { setTargetWorkflowStatus('Accepted'); setWorkflowModalOpen(true); }}><Check size={14} /> Accept</button>
             <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" onClick={() => { setTargetWorkflowStatus('Declined'); setWorkflowModalOpen(true); }}><XCircle size={14} /> Decline</button>
+            <button
+              type="button"
+              className="btn-outline btn-sm"
+              disabled={isDownloadingPdf}
+              onClick={handleDownloadPdf}
+              title="Download Contract PDF"
+            >
+              {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+              {isDownloadingPdf ? 'Generating…' : 'Download PDF'}
+            </button>
             <button
               type="button"
               className="btn-outline btn-sm"
@@ -593,6 +647,7 @@ export default function ContractDetailPage() {
             <details className="relative">
               <summary className="btn-outline btn-sm cursor-pointer list-none"><MoreHorizontal size={15} /> More</summary>
               <div className="absolute z-10 top-full right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs">
+                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => setCloseOpen(true)}><CheckCircle2 size={14} /> Close Contract</button>
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left" onClick={() => setDeleteOpen(true)}><Trash2 size={14} /> Delete Contract</button>
@@ -602,15 +657,17 @@ export default function ContractDetailPage() {
         </div>
 
 
-        {tab === 'Overview' && <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {tab === 'Overview' && <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {[
-            ['Contract Value', formatContractMoney(contract.amount)],
-            ['Start Date', formatContractDate(contract.startDate)],
-            ['End Date', formatContractDate(contract.endDate)],
-          ].map(([label, value]) => (
+            ['Contract Value', formatContractMoney(contract.amount), contract.contractType || 'Agreement'],
+            ['Start Date', formatContractDate(contract.startDate), getContractDurationLabel(contract.startDate, contract.endDate) !== '—' ? `Term: ${getContractDurationLabel(contract.startDate, contract.endDate)}` : 'Effective date'],
+            ['End Date', formatContractDate(contract.endDate), getRemainingDaysLabel(contract.endDate, displayStatus)],
+            ['Execution Status', `${signedCount} / 2 Signed`, signedCount === 2 ? 'Fully executed' : 'Awaiting signatures'],
+          ].map(([label, value, hint]) => (
             <div key={label} className="rounded-xl border border-slate-200 px-4 py-3 text-center">
               <p className="text-[11px] text-slate-400">{label}</p>
               <p className="mt-1 text-sm font-bold text-slate-900">{value}</p>
+              <p className="mt-0.5 text-[11px] text-slate-500">{hint}</p>
             </div>
           ))}
         </div>}
@@ -764,10 +821,15 @@ export default function ContractDetailPage() {
                 </Panel>
                 <Panel title="Quick Actions">
                   <div className="grid grid-cols-2 gap-2 text-xs">
+                    <button type="button" className="btn-outline btn-sm justify-start" disabled={isDownloadingPdf} onClick={handleDownloadPdf}>
+                      {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                      {isDownloadingPdf ? 'Generating…' : 'Download PDF'}
+                    </button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={() => printContract(contract, deal)}><Printer size={14} /> Print</button>
+                    <button type="button" className="btn-outline btn-sm justify-start" onClick={() => { setTargetEmail(deal?.email || ''); setEmailModalOpen(true); }}><Mail size={14} /> Send Email</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
+                    <button type="button" className="btn-outline btn-sm justify-start" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={() => setCloseOpen(true)}><X size={14} /> Close Contract</button>
-                    <button type="button" className="btn-outline btn-sm justify-start col-span-2" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
                   </div>
                 </Panel>
               </div>
@@ -813,7 +875,7 @@ export default function ContractDetailPage() {
                   </table>
                 </div>
               )}
-              <p className="mt-3 text-[11px] text-slate-400">Maximum file size: 2 MB.</p>
+              <p className="mt-3 text-[11px] text-slate-400">Maximum file size: 25 MB.</p>
             </Panel>
           )}
 
