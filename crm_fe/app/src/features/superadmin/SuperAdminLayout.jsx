@@ -126,7 +126,14 @@ export default function SuperAdminLayout() {
         <div className="p-3 border-t border-white/10">
           <button
             type="button"
-            onClick={() => navigate('/crm/dashboard')}
+            onClick={() => {
+              const activeTenant = useAppStore.getState().tenant;
+              if (activeTenant?.status === 'Suspended' || activeTenant?.status === 'Cancelled') {
+                useAppStore.getState().showToast?.(`Active workspace "${activeTenant.name}" is ${activeTenant.status}. Activate it or switch to an active tenant first.`, 'error');
+                return;
+              }
+              navigate('/crm/dashboard');
+            }}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-blue-100 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer"
           >
             <ExternalLink size={14} />

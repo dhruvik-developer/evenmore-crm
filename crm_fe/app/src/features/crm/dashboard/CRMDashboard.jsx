@@ -144,6 +144,7 @@ export default function DashboardView() {
   // Local calendar day — the same "today" the shared task helpers use.
   const todayISO = getCurrentISODate();
   // Headline KPIs: the shared selector CRM Reports and Leads use too (BUG-030).
+  const crmDealStages = useCrmStore((s) => s.dealStages) || [];
   const crmKpis = computeCrmKpis({ leads, tasks, deals }, todayISO);
   const totalLeads = crmKpis.totalLeads;
   const weekAgoISO = toISODate(new Date(Date.now() - 7 * 86400000));
@@ -156,7 +157,13 @@ export default function DashboardView() {
     { label: "Deals in Pipeline", value: String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: formatShortINR(dealsTotal) },
     { label: "Expected Revenue", value: formatCurrency(crmKpis.revenueExpected), icon: IndianRupee, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
   ];
-  const pipeline = DEAL_STAGES.map((stage, i) => ({
+  const activePipelineStages = useMemo(() => {
+    const dynamic = crmDealStages.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);
+    const dealOwned = deals.map((d) => String(d?.stage || '').trim()).filter(Boolean);
+    const merged = [...new Set([...(dynamic.length ? dynamic : DEAL_STAGES), ...dealOwned])];
+    return merged.slice(0, 8);
+  }, [crmDealStages, deals]);
+  const pipeline = activePipelineStages.map((stage, i) => ({
     label: stage,
     value: deals.filter((d) => d.stage === stage).length,
     total: deals.filter((d) => d.stage === stage).reduce((a, d) => a + (Number(d.value) || Number(d.price) || 0), 0),

@@ -31,7 +31,13 @@ export const isDealOpen = (d) => !CLOSED_DEAL.test(String(d?.stage || '').trim()
 export function computeCrmKpis({ leads = [], tasks = [], deals = [] } = {}, todayISO = getCurrentISODate()) {
   const openDeals = deals.filter(isDealOpen);
   const pipelineValue = openDeals.reduce((sum, d) => sum + dealValue(d), 0);
-  const openLeads = leads.filter((l) => !isLeadLost(l) && !isLeadWon(l));
+  // Avoid double-counting leads that already have a linked deal in the pipeline.
+  const dealLeadIds = new Set(
+    deals.map((d) => String(d?.leadId ?? d?.lead ?? '')).filter(Boolean)
+  );
+  const openLeads = leads.filter(
+    (l) => !isLeadLost(l) && !isLeadWon(l) && !dealLeadIds.has(String(l?.id ?? ''))
+  );
   const openLeadValue = openLeads.reduce((sum, l) => sum + (Number(l.amount) || 0), 0);
   const openTasks = tasks.filter(isTaskOpen);
   return {

@@ -7,6 +7,7 @@
  * the app says so instead of pretending to be signed in.
  */
 import { api } from './api';
+import { clearNotificationFeed } from './crmEventNotifications';
 import {
   saveStoredAuth,
   clearStoredAuth,
@@ -122,6 +123,10 @@ export async function fetchMe() {
     const storedUserId = getStoredUserId();
     if (storedUserId && user?.id != null && storedUserId !== String(user.id)) {
       clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    localStorage.removeItem('evenmore_company_profile');
+  } catch {}
       return null;
     }
     if (!storedUserId) setStoredUser(user);
@@ -133,6 +138,10 @@ export async function fetchMe() {
   } catch (err) {
     if (err?.status === 401 || err?.status === 403) {
       clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    localStorage.removeItem('evenmore_company_profile');
+  } catch {}
     }
     return null;
   }
@@ -153,6 +162,10 @@ export async function logout() {
     // storage unavailable -- nothing to revoke
   }
   clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    localStorage.removeItem('evenmore_company_profile');
+  } catch {}
   if (!token) return;
   try {
     // The server revokes the session, so a copied access token stops working

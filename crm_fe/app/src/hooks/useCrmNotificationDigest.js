@@ -119,26 +119,27 @@ function parseCrmDate(value) {
   const text = String(value).trim();
   if (!text) return null;
 
+  // Match DD/MM/YYYY or DD-MM-YYYY (with optional time) before `new Date(text)`,
+  // because JS interprets "09-12-2026" as MM-DD-YYYY (Sep 12 instead of Dec 9).
+  const match = text.match(/^(\d{2})[\/-](\d{2})[\/-](\d{4})(?:(?:,\s*|\s+)(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?$/i);
+  if (match) {
+    const day = Number(match[1]);
+    const month = Number(match[2]);
+    const year = Number(match[3]);
+    const hasTime = match[4] !== undefined;
+    let hour = hasTime ? Number(match[4]) : 23;
+    const minute = hasTime ? Number(match[5]) : 59;
+    const meridiem = String(match[6] || '').toUpperCase();
+
+    if (meridiem === 'PM' && hour < 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+
+    const parsed = new Date(year, month - 1, day, hour, minute);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+
   const direct = new Date(text);
-  if (!Number.isNaN(direct.getTime())) return direct;
-
-  const match = text.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:(?:,\s*|\s+)(\d{1,2}):(\d{2})(?:\s*([AP]M))?)?$/i);
-  if (!match) return null;
-
-  const day = Number(match[1]);
-  const month = Number(match[2]);
-  const year = Number(match[3]);
-  // A date with no time is due by the end of that day.
-  const hasTime = match[4] !== undefined;
-  let hour = hasTime ? Number(match[4]) : 23;
-  const minute = hasTime ? Number(match[5]) : 59;
-  const meridiem = String(match[6] || '').toUpperCase();
-
-  if (meridiem === 'PM' && hour < 12) hour += 12;
-  if (meridiem === 'AM' && hour === 12) hour = 0;
-
-  const parsed = new Date(year, month - 1, day, hour, minute);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return Number.isNaN(direct.getTime()) ? null : direct;
 }
 
 function sameDay(left, right) {

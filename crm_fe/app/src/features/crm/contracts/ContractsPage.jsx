@@ -186,7 +186,7 @@ export default function ContractsPage() {
       const name = d.client || d.customerName || '';
       if (name && !map.has(name.toLowerCase())) {
         map.set(name.toLowerCase(), {
-          id: d.customerId || d.partyId || `deal-${d.id}`,
+          id: d.customerId || d.partyId || '',
           name: name,
           code: '',
         });
@@ -197,7 +197,7 @@ export default function ContractsPage() {
       const name = c.customer || '';
       if (name && !map.has(name.toLowerCase())) {
         map.set(name.toLowerCase(), {
-          id: c.customerId || `contract-${c.id}`,
+          id: c.customerId || '',
           name: name,
           code: '',
         });

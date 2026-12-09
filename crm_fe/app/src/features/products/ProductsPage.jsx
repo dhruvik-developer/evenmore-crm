@@ -16,11 +16,17 @@ import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 import { inventoryService } from '../../services/domainServices';
 import { useAppStore } from '../../stores/appStore';
+import { canUse } from '../../utils/navAccess';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.results || res?.data || []);
 
 export function ProductsPage() {
   const showToast = useAppStore((s) => s.showToast || s.setToast);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const grantedPermissions = useAppStore((s) => s.permissions) || [];
+  const canManageProducts = Boolean(
+    currentUser?.isSuperuser || canUse(['manage_items', 'manage_masters'], grantedPermissions)
+  );
 
   const [activeTab, setActiveTab] = useState('products'); // 'products' | 'categories'
   const [categories, setCategories] = useState([]);
@@ -276,16 +282,18 @@ export function ProductsPage() {
         subtitle="Manage product categories and products organized by category"
         icon={Boxes}
         actions={
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={openNewCategory}>
-              <Tag size={15} />
-              <span>Add Category</span>
-            </Button>
-            <Button onClick={openNewProduct}>
-              <Plus size={15} />
-              <span>Add Product</span>
-            </Button>
-          </div>
+          canManageProducts ? (
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={openNewCategory}>
+                <Tag size={15} />
+                <span>Add Category</span>
+              </Button>
+              <Button onClick={openNewProduct}>
+                <Plus size={15} />
+                <span>Add Product</span>
+              </Button>
+            </div>
+          ) : null
         }
       />
 

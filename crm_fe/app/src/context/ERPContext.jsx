@@ -8517,10 +8517,31 @@ export const useCollectionsHydrating = () => {
     return Boolean(hydration && (hydration.loading || hydration.pending()));
 };
 
+const EMPTY_ERP_FALLBACK = Object.freeze({
+    customers: [],
+    vendors: [],
+    parties: [],
+    items: [],
+    invoices: [],
+    quotations: [],
+    salesOrders: [],
+    purchaseOrders: [],
+    purchaseBills: [],
+    deliveryChallans: [],
+    companyProfile: EMPTY_COMPANY_PROFILE,
+    currency: 'INR',
+    bankAccounts: [],
+    locations: [],
+    formatCurrency: (v) => `₹${(Number(v) || 0).toLocaleString('en-IN')}`,
+    formatDateDDMMYYYY: (v) => (v ? String(v) : ''),
+    showToast: () => {},
+});
+
 export const useERP = () => {
     const context = useContext(ERPContext);
     if (!context) {
-        throw new Error('useERP must be used within an ERPProvider');
+        console.warn('[ERPContext] useERP called outside ERPProvider; returning safe fallback');
+        return EMPTY_ERP_FALLBACK;
     }
     return context;
 };

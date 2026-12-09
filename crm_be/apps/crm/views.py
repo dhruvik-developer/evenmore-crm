@@ -2005,6 +2005,38 @@ class ContractViewSet(TenantModelViewSet):
         deal = data.get("deal")
         party = data.get("party") or (deal.party if deal else None)
         if party is None:
+            from apps.masters.models import Party
+
+            candidate_name = (
+                data.get("customer_name")
+                or (deal.customer_name if deal else "")
+                or ((deal.lead.company or deal.lead.name) if deal and deal.lead_id else "")
+                or ""
+            ).strip()
+            if candidate_name:
+                party = (
+                    Party.objects.filter(
+                        client_id=self.request.client_id,
+                        name__iexact=candidate_name,
+                        deleted_at__isnull=True,
+                    ).first()
+                )
+                if party is None:
+                    lead = deal.lead if deal and deal.lead_id else None
+                    party = Party.objects.create(
+                        client_id=self.request.client_id,
+                        code=allocate_number(self.request.user.client, "CUST"),
+                        type="Customer",
+                        name=candidate_name,
+                        phone=lead.phone if lead else None,
+                        email=lead.email if lead else None,
+                        owner_id=deal.owner_id if deal else self.request.user.id,
+                        created_by=self.request.user,
+                    )
+                if deal is not None and deal.party_id is None:
+                    deal.party = party
+                    deal.save(update_fields=["party", "updated_at"])
+        if party is None:
             raise ValidationFailed(
                 "Link this deal to a customer before creating a contract.",
                 field_errors={"customerId": ["The deal has no customer record."]},

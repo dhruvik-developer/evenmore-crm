@@ -24,7 +24,18 @@ export const NOTIFICATION_CHANNELS = {
 export const NOTIFICATION_EVENT = 'crm:notifications-updated';
 
 const SYNC_EVENT = 'crm:data-updated';
-const LOCAL_STORAGE_KEY = 'crm_inapp_notifications';
+const LOCAL_STORAGE_KEY_PREFIX = 'crm_inapp_notifications';
+
+function getScopedStorageKey() {
+  try {
+    const user = useAppStore.getState()?.currentUser;
+    if (!user?.id) return null;
+    const tenant = user.clientId || user.clientSlug || 'default';
+    return `${LOCAL_STORAGE_KEY_PREFIX}:${tenant}:${user.id}`;
+  } catch {
+    return null;
+  }
+}
 
 const FAKE_NOTIFICATION_IDS = new Set([
   'notif-live-low-stock',
@@ -49,7 +60,9 @@ function isFakeNotification(entry) {
 function loadStoredFeed() {
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const key = getScopedStorageKey();
+    if (!key) return [];
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     const cleaned = (parsed || []).filter((item) => !isFakeNotification(item));
     if (cleaned.length !== (parsed || []).length) {
@@ -64,9 +77,21 @@ function loadStoredFeed() {
 function saveStoredFeed(list) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify((list || []).slice(0, 100)));
+      const key = getScopedStorageKey();
+      if (!key) return;
+      localStorage.setItem(key, JSON.stringify((list || []).slice(0, 100)));
     }
   } catch {}
+}
+
+export function clearNotificationFeed() {
+  feed = [];
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX);
+    }
+  } catch {}
+  signalUpdate();
 }
 
 /**

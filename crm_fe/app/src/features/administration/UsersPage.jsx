@@ -316,39 +316,61 @@ export function UsersPage() {
   const [usersError, setUsersError] = useState(false);
   const [usersReloadKey, setUsersReloadKey] = useState(0);
 
-  // The permission catalogue the server will actually enforce.
-  const [permissionModules, setPermissionModules] = useState([]);
-  useEffect(() => {
-    let cancelled = false;
-    pullPermissionCatalogue().then((modules) => {
-      if (!cancelled && modules) setPermissionModules(modules);
-    });
-    return () => { cancelled = true; };
-  }, []);
-
-  // Roles for the user form and the filters -- from the server, so a role
-  // added there appears here as-is.
-  const [roles, setRoles] = useState([]);
-  useEffect(() => {
-    let cancelled = false;
-    adminSync.pull('roles').then((rows) => {
-      if (!cancelled && rows) setRoles(rows);
-    });
-    return () => { cancelled = true; };
-  }, []);
-
   // Only `manage_roles` may change per-user permissions; the server enforces
   // it, the screen just doesn't offer an editor that can only fail.
   const currentUser = useAppStore((s) => s.currentUser);
   const isAdmin = isTenantAdmin(currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
+  const canReadAdminUsers = Boolean(
+    currentUser?.isSuperuser ||
+    isAdmin ||
+    grantedPermissions.includes('view_users') ||
+    grantedPermissions.includes('manage_users')
+  );
+  const canReadAdminRoles = Boolean(
+    currentUser?.isSuperuser ||
+    isAdmin ||
+    grantedPermissions.includes('view_roles') ||
+    grantedPermissions.includes('manage_roles')
+  );
   const canManageRoles = isAdmin && grantedPermissions.includes('manage_roles');
   const canCreateStaff = Boolean(currentUser?.isSuperuser);
+
+  // The permission catalogue the server will actually enforce.
+  const [permissionModules, setPermissionModules] = useState([]);
   const permissionLabelMap = useMemo(() => permissionLabels(permissionModules), [permissionModules]);
+  useEffect(() => {
+    if (!canReadAdminRoles) return undefined;
+    let cancelled = false;
+    pullPermissionCatalogue().then((modules) => {
+      if (!cancelled && modules) setPermissionModules(modules);
+    });
+    return () => { cancelled = true; };
+  }, [canReadAdminRoles]);
+
+  // Roles for the user form and the filters -- from the server, so a role
+  // added there appears here as-is.
+  const [roles, setRoles] = useState([]);
+  useEffect(() => {
+    if (!canReadAdminRoles) return undefined;
+    let cancelled = false;
+    adminSync.pull('roles').then((rows) => {
+      if (!cancelled && rows) setRoles(rows);
+    });
+    return () => { cancelled = true; };
+  }, [canReadAdminRoles]);
 
   useEffect(() => {
     let cancelled = false;
     setUsersError(false);
+    if (!canReadAdminUsers) {
+      setUsersLoaded(true);
+      if (currentUser) {
+        setUsers([currentUser]);
+        setSelectedUserId((current) => current || currentUser.id || null);
+      }
+      return undefined;
+    }
     adminSync.pull('users').then((rows) => {
       if (cancelled) return;
       setUsersLoaded(true);

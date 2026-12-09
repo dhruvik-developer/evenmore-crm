@@ -250,6 +250,10 @@ export default function SuperAdminTenantsPage() {
   };
 
   const handleSwitchWorkspace = async (tenant) => {
+    if (tenant?.status === 'Suspended' || tenant?.status === 'Cancelled') {
+      setError(`Cannot enter "${tenant.name}" because its status is ${tenant.status}. Activate it first.`);
+      return;
+    }
     try {
       const res = await superadminService.switchTenantToken(tenant.id);
       if (res?.access) {
@@ -429,9 +433,10 @@ export default function SuperAdminTenantsPage() {
                           </button>
                           <button
                             type="button"
+                            disabled={t.status === 'Suspended' || t.status === 'Cancelled'}
                             onClick={() => handleSwitchWorkspace(t)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-soft hover:bg-primary hover:text-white text-primary-text text-xs font-semibold cursor-pointer transition-colors"
-                            title="Open Tenant CRM Workspace"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-soft hover:bg-primary hover:text-white text-primary-text text-xs font-semibold cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                            title={t.status === 'Suspended' || t.status === 'Cancelled' ? `Tenant is ${t.status}` : 'Open Tenant CRM Workspace'}
                           >
                             <LogIn size={13} />
                             Enter

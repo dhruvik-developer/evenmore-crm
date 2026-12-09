@@ -42,10 +42,11 @@ const CRM_KEY_PERMISSIONS = {
   tasks: null,
   masterTasks: '/crm/leads/tasks-master',
   stageTasks: '/crm/leads/stage-tasks',
-  taskAllocations: null,
-  forms: null,
-  projects: null,
-  contracts: null,
+  taskAllocations: '/crm/tasks/allocation',
+  userAllocations: '/crm/user-allocation',
+  forms: '/crm/leads/forms',
+  projects: '/crm/projects',
+  contracts: '/crm/contracts',
 };
 
 const EMPTY = {

@@ -86,6 +86,7 @@ export default function LoginPage() {
   // Modals
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null);
 
   // Dynamic IT Helpdesk support info configured from System Settings
   const [helpdeskInfo, setHelpdeskInfo] = useState(() => {
@@ -571,9 +572,9 @@ export default function LoginPage() {
           <span>PEOPLE | PROCESS | PROGRESS</span>
         </div>
         <div className="flex items-center gap-3 sm:gap-4 text-[11px] sm:text-[11px] flex-wrap justify-center">
-          <span className="hover:text-[var(--text)] transition cursor-pointer">Privacy Policy</span>
+          <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-[var(--text)] transition cursor-pointer">Privacy Policy</button>
           <span>•</span>
-          <span className="hover:text-[var(--text)] transition cursor-pointer">Terms of Service</span>
+          <button type="button" onClick={() => setLegalDoc('terms')} className="hover:text-[var(--text)] transition cursor-pointer">Terms of Service</button>
           <span>•</span>
           <span className="font-mono text-[11px]">Cloud Rev 2.6.4</span>
         </div>
@@ -593,6 +594,33 @@ export default function LoginPage() {
       />
 
       {/* IT Helpdesk Modal */}
+      {legalDoc && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"
+          onClick={(e) => { if (e.target === e.currentTarget) setLegalDoc(null); }}
+        >
+          <div className="w-full max-w-md bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-[var(--text)] mb-2">
+              {legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
+            </h3>
+            <p className="text-xs text-[var(--muted)] leading-relaxed">
+              {legalDoc === 'privacy'
+                ? 'All workspace data is isolated per organization tenant. Access is audited and restricted to authorized members of your organization.'
+                : 'Use of the Evenmore ERP & CRM platform is governed by your organization workspace agreement and role-based access policies.'}
+            </p>
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={() => setLegalDoc(null)}
+                className="w-full py-2.5 rounded-xl bg-[var(--soft)] text-[var(--text)] text-xs font-semibold hover:bg-[var(--border)] transition cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isHelpOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"

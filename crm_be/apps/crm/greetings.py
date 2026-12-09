@@ -124,8 +124,10 @@ STARTER_TEMPLATES = [
 
 def get_company_name(client_id) -> str:
     profile = CompanyProfile.objects.filter(client_id=client_id).first()
-    if profile and profile.company_name:
-        return profile.company_name
+    if profile:
+        name = (profile.trade_name or profile.legal_name or "").strip()
+        if name:
+            return name
     client = Client.objects.filter(pk=client_id).first()
     return client.name if client and client.name else "Our Team"
 

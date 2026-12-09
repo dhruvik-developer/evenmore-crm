@@ -1,12 +1,20 @@
 import { useEffect, useState } from 'react';
 import { adminSync } from '../../../services/adminSync';
+import { useAppStore } from '../../../stores/appStore';
 import { CRM_ROLES } from './crmRoles';
 
 // One read of /admin/roles/ shared by every dropdown on the page load.
 let cached = null;
 let inflight = null;
 
+function canReadAdminRoles() {
+  const { currentUser, permissions = [] } = useAppStore.getState();
+  if (currentUser?.isSuperuser) return true;
+  return permissions.includes('view_roles') || permissions.includes('manage_roles') || permissions.includes('menu_admin');
+}
+
 function loadRoleNames() {
+  if (!canReadAdminRoles()) return Promise.resolve([]);
   if (cached) return Promise.resolve(cached);
   if (!inflight) {
     inflight = adminSync

@@ -39,22 +39,22 @@ const ROUTE_PERMISSIONS = [
 
   // CRM
   ['/crm/dashboard', 'show_crm_dashboard'],
-  ['/crm/reports', ['view_crm_reports', 'show_crm_dashboard']],
+  ['/crm/reports', ['view_crm_reports', 'manage_pipeline']],
   ['/crm/chat', null],
   ['/crm/deals', 'manage_deals'],
-  ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_deals']],
+  ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_pipeline']],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
   ['/crm/calendar', ['view_crm_calendar', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
   ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
-  ['/crm/leads/forms', ['manage_lead_forms', 'manage_pipeline', 'create_lead']],
+  ['/crm/leads/forms', ['manage_lead_forms', 'manage_pipeline']],
   ['/crm/leads/form-builder', ['manage_lead_forms', 'manage_pipeline']],
   ['/crm/leads/create-form', ['manage_lead_forms', 'manage_pipeline']],
-  ['/crm/leads/tasks-master', 'view_task'],
-  ['/crm/leads/stage-tasks', 'view_task'],
+  ['/crm/leads/tasks-master', ['manage_pipeline', 'manage_task_allocation']],
+  ['/crm/leads/stage-tasks', ['manage_pipeline', 'manage_task_allocation']],
   ['/crm/leads', 'view_lead'],
-  ['/crm/user-allocation', ['manage_user_allocations', 'manage_task_allocation', 'view_task']],
-  ['/crm/integrations', ['manage_integrations', 'manage_pipeline', 'view_lead']],
+  ['/crm/user-allocation', ['view_user_locations', 'view_staff']],
+  ['/crm/integrations', ['manage_integrations', 'manage_pipeline']],
   ['/crm/greetings', ['manage_greetings', 'manage_pipeline']],
   ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],
   ['/crm/projects', ['manage_deals', 'view_lead']],
@@ -102,10 +102,10 @@ const ROUTE_PERMISSIONS = [
   ['/expenses', ['view_purchase', 'create_bill', 'record_payment_out']],
 
   // Parties
-  ['/parties', ['manage_parties', 'view_parties', 'view_masters', 'manage_deals', 'view_lead']],
+  ['/parties', ['manage_parties', 'view_parties', 'view_masters']],
 
   // Product Inventory
-  ['/products', ['view_masters', 'manage_items', 'manage_masters', 'view_lead']],
+  ['/products', ['view_masters', 'manage_items', 'manage_masters']],
 
   // Inventory
   ['/inventory/raw-materials', ['view_inventory', 'manage_items']],
