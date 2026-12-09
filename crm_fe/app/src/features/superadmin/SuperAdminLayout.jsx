@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import {
   LayoutGrid,
@@ -35,6 +35,25 @@ export default function SuperAdminLayout() {
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
   const toggleMobileSidebar = useAppStore((s) => s.toggleMobileSidebar);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   if (currentUser && !currentUser.isSuperuser) {
     return <Navigate to="/crm/dashboard" replace />;
@@ -161,10 +180,12 @@ export default function SuperAdminLayout() {
             </div>
           </div>
 
-          <div className="relative">
+          <div className="relative" ref={menuRef}>
             <button
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
               className="flex items-center gap-2 rounded-full border border-border bg-card hover:bg-card-hover pl-1.5 pr-2.5 py-1 cursor-pointer transition-colors"
             >
               <span className="w-7 h-7 rounded-full bg-primary text-white font-bold text-xs flex items-center justify-center">
@@ -177,12 +198,7 @@ export default function SuperAdminLayout() {
             </button>
 
             {menuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setMenuOpen(false)}
-                />
-                <div className="absolute right-0 mt-2 w-56 bg-card rounded-xl shadow-popover border border-border py-2 z-40 text-text">
+              <div className="absolute right-0 mt-2 w-56 bg-card rounded-xl shadow-popover border border-border py-2 z-40 text-text">
                   <div className="px-4 py-2 border-b border-border-subtle">
                     <div className="text-xs font-bold text-text truncate">
                       {currentUser?.name || 'Super Admin'}
@@ -211,7 +227,6 @@ export default function SuperAdminLayout() {
                     Sign Out
                   </button>
                 </div>
-              </>
             )}
           </div>
         </header>
