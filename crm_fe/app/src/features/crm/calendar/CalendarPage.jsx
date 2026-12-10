@@ -20,6 +20,7 @@ import {
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
+import { hasPlanFeature } from '../../../utils/navAccess';
 import { fetchCalendarFeed } from '../../../services/crmCalendarService';
 import { describeError } from '../../../services/crmSync';
 import { completeTaskWithOutcome, resolveLeadForTask } from '../../../services/taskCompletionService';
@@ -128,6 +129,8 @@ export default function CalendarPage() {
   const tasks = useCrmStore((s) => s.tasks) || [];
   const teamMembers = useCrmStore((s) => s.teamMembers) || [];
   const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasTeamAllocations = hasPlanFeature('team_allocations', planFeatures);
 
   const canCreateMeeting = ['create_task', '*'].some((p) => permissions.includes(p));
   const canEditMeeting = ['edit_task', '*'].some((p) => permissions.includes(p));
@@ -168,9 +171,9 @@ export default function CalendarPage() {
     const list = [];
     if (showMeetings) list.push('meeting');
     if (showTasks) list.push('task');
-    if (showAllocations) list.push('allocation');
+    if (hasTeamAllocations && showAllocations) list.push('allocation');
     return list;
-  }, [showMeetings, showTasks, showAllocations]);
+  }, [showMeetings, showTasks, hasTeamAllocations, showAllocations]);
 
   const loadEvents = useCallback(async () => {
     if (wantedTypes.length === 0) {
@@ -452,18 +455,20 @@ export default function CalendarPage() {
               Tasks ({summaryCounts.tasks})
             </button>
 
-            <button
-              type="button"
-              onClick={() => setShowAllocations((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                showAllocations
-                  ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/50 dark:text-teal-200'
-                  : 'border-border bg-card text-muted'
-              }`}
-            >
-              <Layers size={12} />
-              Task Allocations ({summaryCounts.allocations})
-            </button>
+            {hasTeamAllocations && (
+              <button
+                type="button"
+                onClick={() => setShowAllocations((v) => !v)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
+                  showAllocations
+                    ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/50 dark:text-teal-200'
+                    : 'border-border bg-card text-muted'
+                }`}
+              >
+                <Layers size={12} />
+                Task Allocations ({summaryCounts.allocations})
+              </button>
+            )}
           </div>
 
           {/* Search + Assignee */}
@@ -891,7 +896,7 @@ export default function CalendarPage() {
                         Complete
                       </button>
                     )}
-                    {ev.kind === 'allocation' && (
+                    {hasTeamAllocations && ev.kind === 'allocation' && (
                       <Link
                         to="/crm/tasks/allocation"
                         className="rounded-lg border border-border bg-card px-2.5 py-1 text-[11px] font-semibold text-text hover:bg-card-hover"

@@ -20,9 +20,9 @@ from apps.crm.models import Lead
 
 from .authentication import build_tokens
 from .models import Client, Permission, Plan, Role, Subscription, User, UserSession
-from .permission_catalogue import seed_roles, sync_permissions
+from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
 from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans
-from .serializers import ClientSerializer, UserSerializer
+from .serializers import ClientSerializer, RoleSerializer, UserSerializer
 
 
 class IsPlatformSuperAdmin(BasePermission):
@@ -689,20 +689,85 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_201_CREATED,
             )
 
-    @action(detail=True, methods=["get"])
+    @action(detail=False, methods=["get"], url_path="permission-catalogue")
+    def permission_catalogue(self, request):
+        """Return the grouped permission catalogue for role configuration."""
+        sync_permissions()
+        return Response({"modules": grouped_catalogue()})
+
+    @action(detail=True, methods=["get", "post"])
     def roles(self, request, pk=None):
         client = self.get_object()
         with tenant_context(client.id, push_to_db=True):
+            if request.method == "POST":
+                sync_permissions()
+                serializer = RoleSerializer(
+                    data=request.data, context={"client_id": client.id}
+                )
+                serializer.is_valid(raise_exception=True)
+                role = serializer.save(client=client)
+                return Response(
+                    RoleSerializer(role, context={"client_id": client.id}).data,
+                    status=status.HTTP_201_CREATED,
+                )
+
             roles = (
-                Role.objects.filter(client=client, is_active=True, deleted_at__isnull=True)
+                Role.objects.filter(client=client, deleted_at__isnull=True)
                 .exclude(code="CU")
+                .annotate(
+                    user_count=Count("users", filter=Q(users__deleted_at__isnull=True))
+                )
                 .order_by("name")
             )
-            data = [
-                {"id": str(r.id), "code": r.code, "name": r.name}
-                for r in roles
-            ]
+            data = RoleSerializer(
+                roles, many=True, context={"client_id": client.id}
+            ).data
             return Response(envelope(data))
+
+    @action(
+        detail=True,
+        methods=["patch", "delete"],
+        url_path=r"roles/(?P<role_id>[^/.]+)",
+    )
+    def role_detail(self, request, pk=None, role_id=None):
+        client = self.get_object()
+        with tenant_context(client.id, push_to_db=True):
+            role = (
+                Role.objects.filter(
+                    pk=role_id, client=client, deleted_at__isnull=True
+                )
+                .annotate(
+                    user_count=Count("users", filter=Q(users__deleted_at__isnull=True))
+                )
+                .first()
+            )
+            if role is None:
+                raise NotFound("Role not found for this tenant.")
+
+            if request.method == "DELETE":
+                if role.is_system:
+                    raise ValidationFailed("System roles cannot be deleted.")
+                if role.users.filter(deleted_at__isnull=True).exists():
+                    raise ValidationFailed(
+                        "Reassign users from this role before deleting it."
+                    )
+                role.deleted_at = timezone.now()
+                role.is_active = False
+                role.save(update_fields=["deleted_at", "is_active", "updated_at"])
+                return Response(status=status.HTTP_204_NO_CONTENT)
+
+            sync_permissions()
+            serializer = RoleSerializer(
+                role,
+                data=request.data,
+                partial=True,
+                context={"client_id": client.id},
+            )
+            serializer.is_valid(raise_exception=True)
+            updated = serializer.save()
+            return Response(
+                RoleSerializer(updated, context={"client_id": client.id}).data
+            )
 
     @action(detail=True, methods=["post"], url_path="switch-token")
     def switch_token(self, request, pk=None):

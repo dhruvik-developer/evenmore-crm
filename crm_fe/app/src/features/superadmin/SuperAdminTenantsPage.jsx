@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Plus,
@@ -14,11 +14,15 @@ import {
   Plug,
   Eye,
   EyeOff,
+  Shield,
+  Trash2,
+  AlertCircle,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
+import { PermissionPicker } from '../administration/PermissionPicker';
 
 const STATUS_BADGE = {
   active: 'bg-emerald-500/10 text-success-text border-emerald-500/20',
@@ -44,6 +48,9 @@ export default function SuperAdminTenantsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createFieldErrors, setCreateFieldErrors] = useState({});
+  const createFormRef = useRef(null);
   const [showCreateAdminPassword, setShowCreateAdminPassword] = useState(false);
   const [createForm, setCreateForm] = useState({
     name: '',
@@ -52,6 +59,11 @@ export default function SuperAdminTenantsPage() {
     contact_name: '',
     contact_email: '',
     contact_phone: '',
+    timezone: 'Asia/Kolkata',
+    currency: 'INR',
+    fy_start_month: 4,
+    is_demo: false,
+    notes: '',
     plan_id: '',
     billing_cycle: 'monthly',
     subscription_status: 'active',
@@ -88,6 +100,29 @@ export default function SuperAdminTenantsPage() {
   });
   const [addingEmployee, setAddingEmployee] = useState(false);
   const [addEmployeeError, setAddEmployeeError] = useState('');
+
+  const [rolesModal, setRolesModal] = useState({
+    open: false,
+    tenant: null,
+    roles: [],
+    selectedRoleId: null,
+    loading: false,
+  });
+  const [permissionCatalogue, setPermissionCatalogue] = useState([]);
+  const [roleDraft, setRoleDraft] = useState({
+    name: '',
+    description: '',
+    isActive: true,
+    permissions: [],
+  });
+  const [newRoleOpen, setNewRoleOpen] = useState(false);
+  const [newRoleForm, setNewRoleForm] = useState({
+    name: '',
+    description: '',
+    permissions: [],
+  });
+  const [savingRole, setSavingRole] = useState(false);
+  const [roleError, setRoleError] = useState('');
 
   const loadData = async (overrides = {}) => {
     const targetPage = overrides.page ?? page;
@@ -138,18 +173,107 @@ export default function SuperAdminTenantsPage() {
     }
   };
 
+  const CREATE_FIELD_LABELS = {
+    name: 'Company / Tenant Name',
+    slug: 'Workspace Slug',
+    contact_email: 'Contact Email',
+    plan_id: 'Subscription Plan',
+    admin_name: 'Admin Name',
+    admin_email: 'Admin Email',
+    admin_password: 'Password',
+  };
+
+  const updateCreateField = (field, value) => {
+    setCreateForm((prev) => ({ ...prev, [field]: value }));
+    if (createFieldErrors[field]) {
+      setCreateFieldErrors((prev) => {
+        const next = { ...prev };
+        delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const scrollToCreateField = (fieldKey) => {
+    if (!fieldKey || !createFormRef.current) return;
+    const el = createFormRef.current.querySelector(`[data-create-field="${fieldKey}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const focusable = el.querySelector('input, select, textarea') || el;
+      if (typeof focusable.focus === 'function') {
+        focusable.focus({ preventScroll: true });
+      }
+    }
+  };
+
+  const validateCreateForm = () => {
+    const errors = {};
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!createForm.name.trim()) {
+      errors.name = 'Company / Tenant Name is required.';
+    }
+    if (createForm.contact_email.trim() && !emailRe.test(createForm.contact_email.trim())) {
+      errors.contact_email = 'Please enter a valid contact email address.';
+    }
+    if (!createForm.plan_id) {
+      errors.plan_id = 'Please select a subscription plan.';
+    }
+    if (!createForm.admin_email.trim()) {
+      errors.admin_email = 'Admin Email is required.';
+    } else if (!emailRe.test(createForm.admin_email.trim())) {
+      errors.admin_email = 'Please enter a valid admin email address.';
+    }
+    if (!createForm.admin_password) {
+      errors.admin_password = 'Password is required (min 8 characters).';
+    } else if (createForm.admin_password.length < 8) {
+      errors.admin_password = 'Password must be at least 8 characters.';
+    }
+
+    return errors;
+  };
+
+  const openCreateModal = () => {
+    setCreateError('');
+    setCreateFieldErrors({});
+    setCreateOpen(true);
+  };
+
+  const closeCreateModal = () => {
+    setCreateError('');
+    setCreateFieldErrors({});
+    setCreateOpen(false);
+  };
+
   const handleCreateTenant = async (e, openIntegrationsAfter = false) => {
     if (e?.preventDefault) e.preventDefault();
+    setCreateError('');
+    setCreateFieldErrors({});
+
+    const validationErrors = validateCreateForm();
+    if (Object.keys(validationErrors).length > 0) {
+      setCreateFieldErrors(validationErrors);
+      setCreateError('Please fill in all required fields highlighted below.');
+      const firstKey = Object.keys(validationErrors)[0];
+      requestAnimationFrame(() => scrollToCreateField(firstKey));
+      return;
+    }
+
     setCreating(true);
-    setError('');
     try {
       const payload = {
         ...createForm,
+        name: createForm.name.trim(),
+        admin_name: createForm.admin_name.trim() || 'Administrator',
+        admin_email: createForm.admin_email.trim(),
+        fy_start_month: Number(createForm.fy_start_month || 4),
         custom_price: createForm.custom_price === '' ? null : Number(createForm.custom_price),
         duration_days: Number(createForm.duration_days || 30),
       };
       const created = await superadminService.createTenant(payload);
       setCreateOpen(false);
+      setCreateError('');
+      setCreateFieldErrors({});
       setCreateForm((prev) => ({
         ...prev,
         name: '',
@@ -158,6 +282,11 @@ export default function SuperAdminTenantsPage() {
         contact_name: '',
         contact_email: '',
         contact_phone: '',
+        timezone: 'Asia/Kolkata',
+        currency: 'INR',
+        fy_start_month: 4,
+        is_demo: false,
+        notes: '',
         custom_price: '',
         allowed_integrations: [],
         admin_name: '',
@@ -170,7 +299,28 @@ export default function SuperAdminTenantsPage() {
       }
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to create tenant.');
+      const rawFieldErrors = err?.payload?.field_errors;
+      const parsedFieldErrors = {};
+      if (rawFieldErrors && typeof rawFieldErrors === 'object') {
+        Object.entries(rawFieldErrors).forEach(([key, val]) => {
+          const msg = Array.isArray(val) ? val[0] : val;
+          if (msg) parsedFieldErrors[key] = String(msg);
+        });
+      }
+      setCreateFieldErrors(parsedFieldErrors);
+      const nonField = err?.payload?.non_field_errors;
+      const nonFieldMsg = Array.isArray(nonField) ? nonField[0] : nonField;
+      setCreateError(
+        nonFieldMsg ||
+          err?.message ||
+          (Object.keys(parsedFieldErrors).length > 0
+            ? 'Please check the highlighted fields below.'
+            : 'Failed to create tenant.'),
+      );
+      const firstKey = Object.keys(parsedFieldErrors)[0];
+      if (firstKey) {
+        requestAnimationFrame(() => scrollToCreateField(firstKey));
+      }
     } finally {
       setCreating(false);
     }
@@ -277,6 +427,144 @@ export default function SuperAdminTenantsPage() {
     }
   };
 
+  const handleOpenRolesModal = async (tenant) => {
+    setRoleError('');
+    setNewRoleOpen(false);
+    setNewRoleForm({ name: '', description: '', permissions: [] });
+    setRolesModal({ open: true, tenant, roles: [], selectedRoleId: null, loading: true });
+    try {
+      const [rolesRes, catRes] = await Promise.all([
+        superadminService.listTenantRoles(tenant.id),
+        permissionCatalogue.length > 0
+          ? Promise.resolve({ modules: permissionCatalogue })
+          : superadminService.getPermissionCatalogue(),
+      ]);
+      const rolesList = rolesRes?.results || rolesRes?.data || rolesRes || [];
+      const modules = catRes?.modules || [];
+      if (modules.length > 0 && permissionCatalogue.length === 0) {
+        setPermissionCatalogue(modules);
+      }
+      const normalized = Array.isArray(rolesList) ? rolesList : [];
+      const first = normalized[0] || null;
+      setRolesModal({
+        open: true,
+        tenant,
+        roles: normalized,
+        selectedRoleId: first?.id || null,
+        loading: false,
+      });
+      if (first) {
+        setRoleDraft({
+          name: first.name || '',
+          description: first.description || '',
+          isActive: first.isActive ?? first.is_active ?? true,
+          permissions: Array.isArray(first.permissions) ? first.permissions : [],
+        });
+      }
+    } catch (err) {
+      setRoleError(err?.message || 'Failed to load tenant roles.');
+      setRolesModal((prev) => ({ ...prev, loading: false }));
+    }
+  };
+
+  const handleSelectRole = (role) => {
+    setRoleError('');
+    setNewRoleOpen(false);
+    setRolesModal((prev) => ({ ...prev, selectedRoleId: role.id }));
+    setRoleDraft({
+      name: role.name || '',
+      description: role.description || '',
+      isActive: role.isActive ?? role.is_active ?? true,
+      permissions: Array.isArray(role.permissions) ? role.permissions : [],
+    });
+  };
+
+  const handleSaveRole = async (e) => {
+    e?.preventDefault();
+    if (!rolesModal.tenant || !rolesModal.selectedRoleId) return;
+    setRoleError('');
+    setSavingRole(true);
+    try {
+      const updated = await superadminService.updateTenantRole(
+        rolesModal.tenant.id,
+        rolesModal.selectedRoleId,
+        {
+          name: roleDraft.name.trim(),
+          description: roleDraft.description,
+          is_active: roleDraft.isActive,
+          permissions: roleDraft.permissions,
+        }
+      );
+      setRolesModal((prev) => ({
+        ...prev,
+        roles: prev.roles.map((r) => (r.id === updated.id ? updated : r)),
+      }));
+    } catch (err) {
+      setRoleError(err?.message || 'Failed to update role.');
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
+  const handleCreateRole = async (e) => {
+    e.preventDefault();
+    if (!rolesModal.tenant || !newRoleForm.name.trim()) return;
+    setRoleError('');
+    setSavingRole(true);
+    try {
+      const created = await superadminService.createTenantRole(rolesModal.tenant.id, {
+        name: newRoleForm.name.trim(),
+        description: newRoleForm.description.trim(),
+        permissions: newRoleForm.permissions,
+      });
+      setRolesModal((prev) => ({
+        ...prev,
+        roles: [...prev.roles, created].sort((a, b) => a.name.localeCompare(b.name)),
+        selectedRoleId: created.id,
+      }));
+      setRoleDraft({
+        name: created.name || '',
+        description: created.description || '',
+        isActive: created.isActive ?? created.is_active ?? true,
+        permissions: Array.isArray(created.permissions) ? created.permissions : [],
+      });
+      setNewRoleForm({ name: '', description: '', permissions: [] });
+      setNewRoleOpen(false);
+    } catch (err) {
+      setRoleError(err?.message || 'Failed to create role.');
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
+  const handleDeleteRole = async (role) => {
+    if (!rolesModal.tenant || !role) return;
+    setRoleError('');
+    setSavingRole(true);
+    try {
+      await superadminService.deleteTenantRole(rolesModal.tenant.id, role.id);
+      const remaining = rolesModal.roles.filter((r) => r.id !== role.id);
+      const nextSelected = remaining[0] || null;
+      setRolesModal((prev) => ({
+        ...prev,
+        roles: remaining,
+        selectedRoleId: nextSelected?.id || null,
+      }));
+      if (nextSelected) {
+        setRoleDraft({
+          name: nextSelected.name || '',
+          description: nextSelected.description || '',
+          isActive: nextSelected.isActive ?? nextSelected.is_active ?? true,
+          permissions: Array.isArray(nextSelected.permissions) ? nextSelected.permissions : [],
+        });
+      }
+    } catch (err) {
+      setRoleError(err?.message || 'Failed to delete role.');
+    } finally {
+      setSavingRole(false);
+    }
+  };
+
   const handleSwitchWorkspace = async (tenant) => {
     if (tenant?.status === 'Suspended' || tenant?.status === 'Cancelled') {
       setError(`Cannot enter "${tenant.name}" because its status is ${tenant.status}. Activate it first.`);
@@ -307,7 +595,7 @@ export default function SuperAdminTenantsPage() {
         actions={
           <button
             type="button"
-            onClick={() => setCreateOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-1.5 bg-primary hover:bg-primary-hover text-white text-xs font-semibold px-4 py-2 rounded-[var(--btn-radius)] cursor-pointer"
           >
             <Plus size={15} />
@@ -453,6 +741,14 @@ export default function SuperAdminTenantsPage() {
                           </button>
                           <button
                             type="button"
+                            onClick={() => handleOpenRolesModal(t)}
+                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer shrink-0"
+                            title="Manage Tenant Roles & Permissions"
+                          >
+                            <Shield size={16} />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => handleViewUsers(t)}
                             className="p-2 rounded-lg text-muted hover:text-text hover:bg-soft cursor-pointer shrink-0"
                             title="View Tenant Users"
@@ -519,37 +815,103 @@ export default function SuperAdminTenantsPage() {
               </h2>
               <button
                 type="button"
-                onClick={() => setCreateOpen(false)}
+                onClick={closeCreateModal}
                 className="p-2 rounded-xl hover:bg-soft text-muted cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateTenant} autoComplete="off" className="flex-1 overflow-y-auto p-6 space-y-5">
+            {createError && (
+              <div
+                role="alert"
+                className="mx-6 mt-4 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-rose-700 dark:text-rose-300 text-xs shadow-sm"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle size={16} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                    <div className="space-y-1">
+                      <div className="font-bold text-rose-800 dark:text-rose-200">{createError}</div>
+                      {Object.keys(createFieldErrors).length > 0 && (
+                        <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                          {Object.entries(createFieldErrors).map(([field, msg]) => (
+                            <li key={field}>
+                              <button
+                                type="button"
+                                onClick={() => scrollToCreateField(field)}
+                                className="text-left underline decoration-rose-400/70 hover:text-rose-900 dark:hover:text-rose-100 cursor-pointer"
+                              >
+                                <span className="font-semibold">
+                                  {CREATE_FIELD_LABELS[field] || field}:
+                                </span>{' '}
+                                {msg}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCreateError('')}
+                    aria-label="Dismiss error"
+                    className="p-0.5 rounded hover:bg-rose-200/50 dark:hover:bg-rose-900/50 text-rose-600 dark:text-rose-400 cursor-pointer"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form
+              ref={createFormRef}
+              noValidate
+              onSubmit={handleCreateTenant}
+              autoComplete="off"
+              className="flex-1 overflow-y-auto p-6 space-y-5"
+            >
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
+                <div data-create-field="name">
                   <label className="block text-xs font-bold text-text-secondary mb-1">
                     Company / Tenant Name *
                   </label>
                   <input
                     required
                     value={createForm.name}
-                    onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
+                    onChange={(e) => updateCreateField('name', e.target.value)}
                     placeholder="Acme Corp"
-                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    className={`w-full px-3.5 py-2 rounded-xl border bg-card text-text text-sm ${
+                      createFieldErrors.name
+                        ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                        : 'border-border'
+                    }`}
                   />
+                  {createFieldErrors.name && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">
+                      {createFieldErrors.name}
+                    </p>
+                  )}
                 </div>
-                <div>
+                <div data-create-field="slug">
                   <label className="block text-xs font-bold text-text-secondary mb-1">
                     Workspace Slug
                   </label>
                   <input
                     value={createForm.slug}
-                    onChange={(e) => setCreateForm({ ...createForm, slug: e.target.value })}
+                    onChange={(e) => updateCreateField('slug', e.target.value)}
                     placeholder="auto-generated if blank"
-                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    className={`w-full px-3.5 py-2 rounded-xl border bg-card text-text text-sm ${
+                      createFieldErrors.slug
+                        ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                        : 'border-border'
+                    }`}
                   />
+                  {createFieldErrors.slug && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">
+                      {createFieldErrors.slug}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
@@ -577,6 +939,121 @@ export default function SuperAdminTenantsPage() {
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
                   />
                 </div>
+                <div data-create-field="contact_email">
+                  <label className="block text-xs font-bold text-text-secondary mb-1">
+                    Contact Email
+                  </label>
+                  <input
+                    type="email"
+                    value={createForm.contact_email}
+                    onChange={(e) => updateCreateField('contact_email', e.target.value)}
+                    placeholder="contact@company.com"
+                    className={`w-full px-3.5 py-2 rounded-xl border bg-card text-text text-sm ${
+                      createFieldErrors.contact_email
+                        ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                        : 'border-border'
+                    }`}
+                  />
+                  {createFieldErrors.contact_email && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">
+                      {createFieldErrors.contact_email}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-text-secondary mb-1">
+                    Industry
+                  </label>
+                  <input
+                    value={createForm.industry}
+                    onChange={(e) =>
+                      setCreateForm({ ...createForm, industry: e.target.value })
+                    }
+                    placeholder="e.g. Manufacturing, Real Estate, SaaS"
+                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-soft border border-border rounded-2xl p-4 space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-muted">
+                  Workspace &amp; Regional Settings
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                      Timezone
+                    </label>
+                    <select
+                      value={createForm.timezone}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, timezone: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    >
+                      <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                      <option value="UTC">UTC</option>
+                      <option value="America/New_York">America/New_York (EST)</option>
+                      <option value="Europe/London">Europe/London (GMT)</option>
+                      <option value="Asia/Dubai">Asia/Dubai (GST)</option>
+                      <option value="Asia/Singapore">Asia/Singapore (SGT)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                      Currency
+                    </label>
+                    <select
+                      value={createForm.currency}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, currency: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    >
+                      <option value="INR">INR (₹)</option>
+                      <option value="USD">USD ($)</option>
+                      <option value="EUR">EUR (€)</option>
+                      <option value="GBP">GBP (£)</option>
+                      <option value="AED">AED</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                      FY Start Month
+                    </label>
+                    <select
+                      value={createForm.fy_start_month}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, fy_start_month: Number(e.target.value) })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    >
+                      <option value={1}>January</option>
+                      <option value={4}>April (India FY)</option>
+                      <option value={7}>July</option>
+                      <option value={10}>October</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                  <input
+                    value={createForm.notes}
+                    onChange={(e) => setCreateForm({ ...createForm, notes: e.target.value })}
+                    placeholder="Internal onboarding notes (optional)"
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                  />
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-text cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(createForm.is_demo)}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, is_demo: e.target.checked })
+                      }
+                      className="rounded border-border"
+                    />
+                    Mark as Demo Workspace
+                  </label>
+                </div>
               </div>
 
               <div className="bg-soft border border-border rounded-2xl p-4 space-y-3">
@@ -584,15 +1061,19 @@ export default function SuperAdminTenantsPage() {
                   Subscription Package
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
+                  <div data-create-field="plan_id">
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Select Plan *
                     </label>
                     <select
                       required
                       value={createForm.plan_id}
-                      onChange={(e) => setCreateForm({ ...createForm, plan_id: e.target.value })}
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                      onChange={(e) => updateCreateField('plan_id', e.target.value)}
+                      className={`w-full px-3 py-2 rounded-xl border bg-card text-text text-sm ${
+                        createFieldErrors.plan_id
+                          ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                          : 'border-border'
+                      }`}
                     >
                       {plans
                         .filter((p) => p.isActive !== false || p.id === createForm.plan_id)
@@ -602,6 +1083,11 @@ export default function SuperAdminTenantsPage() {
                           </option>
                         ))}
                     </select>
+                    {createFieldErrors.plan_id && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {createFieldErrors.plan_id}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
@@ -800,20 +1286,27 @@ export default function SuperAdminTenantsPage() {
                   Initial Tenant Admin Account
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
+                  <div data-create-field="admin_name">
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Admin Name
                     </label>
                     <input
                       value={createForm.admin_name}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, admin_name: e.target.value })
-                      }
+                      onChange={(e) => updateCreateField('admin_name', e.target.value)}
                       placeholder="Administrator"
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                      className={`w-full px-3 py-2 rounded-xl border bg-card text-text text-sm ${
+                        createFieldErrors.admin_name
+                          ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                          : 'border-border'
+                      }`}
                     />
+                    {createFieldErrors.admin_name && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {createFieldErrors.admin_name}
+                      </p>
+                    )}
                   </div>
-                  <div>
+                  <div data-create-field="admin_email">
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Admin Email *
                     </label>
@@ -823,14 +1316,21 @@ export default function SuperAdminTenantsPage() {
                       name="tenant_admin_email"
                       autoComplete="off"
                       value={createForm.admin_email}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, admin_email: e.target.value })
-                      }
+                      onChange={(e) => updateCreateField('admin_email', e.target.value)}
                       placeholder="xyz@gmail.com"
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                      className={`w-full px-3 py-2 rounded-xl border bg-card text-text text-sm ${
+                        createFieldErrors.admin_email
+                          ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                          : 'border-border'
+                      }`}
                     />
+                    {createFieldErrors.admin_email && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {createFieldErrors.admin_email}
+                      </p>
+                    )}
                   </div>
-                  <div>
+                  <div data-create-field="admin_password">
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Password * (min 8 chars)
                     </label>
@@ -842,11 +1342,13 @@ export default function SuperAdminTenantsPage() {
                         autoComplete="new-password"
                         minLength={8}
                         value={createForm.admin_password}
-                        onChange={(e) =>
-                          setCreateForm({ ...createForm, admin_password: e.target.value })
-                        }
+                        onChange={(e) => updateCreateField('admin_password', e.target.value)}
                         placeholder="Password"
-                        className="w-full px-3 py-2 pr-9 rounded-xl border border-border bg-card text-text text-sm"
+                        className={`w-full px-3 py-2 pr-9 rounded-xl border bg-card text-text text-sm ${
+                          createFieldErrors.admin_password
+                            ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                            : 'border-border'
+                        }`}
                       />
                       <button
                         type="button"
@@ -857,6 +1359,11 @@ export default function SuperAdminTenantsPage() {
                         {showCreateAdminPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
                     </div>
+                    {createFieldErrors.admin_password && (
+                      <p className="text-[11px] font-medium text-rose-600 mt-1">
+                        {createFieldErrors.admin_password}
+                      </p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -864,7 +1371,7 @@ export default function SuperAdminTenantsPage() {
               <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-border-subtle">
                 <button
                   type="button"
-                  onClick={() => setCreateOpen(false)}
+                  onClick={closeCreateModal}
                   className="px-4 py-2 rounded-[var(--btn-radius)] text-sm font-semibold text-muted hover:bg-soft cursor-pointer"
                 >
                   Cancel
@@ -1174,6 +1681,237 @@ export default function SuperAdminTenantsPage() {
                 ))
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {/* Tenant Roles & Permissions Modal */}
+      {rolesModal.open && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
+              <div>
+                <h2 className="text-base font-extrabold text-text">
+                  Roles &amp; Permissions — {rolesModal.tenant?.name}
+                </h2>
+                <p className="text-xs text-muted">
+                  Create, edit, and assign module permissions for this tenant&apos;s roles.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoleError('');
+                    setNewRoleOpen((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark cursor-pointer"
+                >
+                  <Plus size={14} />
+                  {newRoleOpen ? 'Back to Roles' : 'Create Role'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setRolesModal({ open: false, tenant: null, roles: [], selectedRoleId: null, loading: false })
+                  }
+                  className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {roleError && (
+              <div className="mx-6 mt-4 text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {roleError}
+              </div>
+            )}
+
+            {rolesModal.loading ? (
+              <div className="p-10 text-center text-sm text-muted">Loading roles &amp; permissions...</div>
+            ) : newRoleOpen ? (
+              <form onSubmit={handleCreateRole} className="flex-1 overflow-y-auto p-6 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-text-secondary mb-1">
+                      Role Name *
+                    </label>
+                    <input
+                      required
+                      value={newRoleForm.name}
+                      onChange={(e) => setNewRoleForm((f) => ({ ...f, name: e.target.value }))}
+                      placeholder="e.g. Sales Assistant"
+                      className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-text-secondary mb-1">
+                      Description
+                    </label>
+                    <input
+                      value={newRoleForm.description}
+                      onChange={(e) => setNewRoleForm((f) => ({ ...f, description: e.target.value }))}
+                      placeholder="Optional description"
+                      className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-text-secondary mb-2">
+                    Permissions ({newRoleForm.permissions.length} selected)
+                  </div>
+                  <PermissionPicker
+                    modules={permissionCatalogue}
+                    selected={newRoleForm.permissions}
+                    onChange={(perms) => setNewRoleForm((f) => ({ ...f, permissions: perms }))}
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
+                  <button
+                    type="button"
+                    onClick={() => setNewRoleOpen(false)}
+                    className="px-4 py-2 rounded-lg text-xs font-semibold text-muted hover:bg-soft cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingRole}
+                    className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingRole ? 'Creating...' : 'Create Role'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="flex-1 overflow-hidden grid grid-cols-1 md:grid-cols-12">
+                <div className="md:col-span-4 border-r border-border-subtle overflow-y-auto p-4 space-y-2 bg-soft/40">
+                  {rolesModal.roles.length === 0 ? (
+                    <div className="text-xs text-muted text-center py-6">No roles found.</div>
+                  ) : (
+                    rolesModal.roles.map((role) => {
+                      const active = role.id === rolesModal.selectedRoleId;
+                      return (
+                        <button
+                          key={role.id}
+                          type="button"
+                          onClick={() => handleSelectRole(role)}
+                          className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-card border-primary shadow-xs'
+                              : 'bg-card/70 border-border hover:bg-card'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-bold text-text truncate">{role.name}</span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-soft text-muted border border-border">
+                              {role.code}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted mt-1 flex items-center justify-between">
+                            <span>{role.userCount ?? 0} user(s)</span>
+                            <span>{(role.permissions || []).length} perms</span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="md:col-span-8 overflow-y-auto p-5">
+                  {(() => {
+                    const selectedRole = rolesModal.roles.find(
+                      (r) => r.id === rolesModal.selectedRoleId
+                    );
+                    if (!selectedRole) {
+                      return (
+                        <div className="text-sm text-muted text-center py-10">
+                          Select a role to edit its permissions.
+                        </div>
+                      );
+                    }
+                    const isSystem = Boolean(selectedRole.isSystem ?? selectedRole.is_system);
+                    return (
+                      <form onSubmit={handleSaveRole} className="space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-bold text-text-secondary mb-1">
+                              Role Name
+                            </label>
+                            <input
+                              required
+                              disabled={isSystem}
+                              value={roleDraft.name}
+                              onChange={(e) =>
+                                setRoleDraft((d) => ({ ...d, name: e.target.value }))
+                              }
+                              className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-60"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-xs font-bold text-text-secondary mb-1">
+                              Description
+                            </label>
+                            <input
+                              value={roleDraft.description}
+                              onChange={(e) =>
+                                setRoleDraft((d) => ({ ...d, description: e.target.value }))
+                              }
+                              placeholder="Role description"
+                              className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between">
+                          <label className="inline-flex items-center gap-2 text-xs font-semibold text-text cursor-pointer">
+                            <input
+                              type="checkbox"
+                              disabled={isSystem}
+                              checked={Boolean(roleDraft.isActive)}
+                              onChange={(e) =>
+                                setRoleDraft((d) => ({ ...d, isActive: e.target.checked }))
+                              }
+                              className="rounded border-border"
+                            />
+                            Role Active
+                          </label>
+                          {!isSystem && (
+                            <button
+                              type="button"
+                              disabled={savingRole}
+                              onClick={() => handleDeleteRole(selectedRole)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-danger-text hover:bg-rose-500/10 cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                              Delete Role
+                            </button>
+                          )}
+                        </div>
+
+                        <PermissionPicker
+                          modules={permissionCatalogue}
+                          selected={roleDraft.permissions}
+                          onChange={(perms) =>
+                            setRoleDraft((d) => ({ ...d, permissions: perms }))
+                          }
+                        />
+
+                        <div className="flex justify-end pt-3 border-t border-border-subtle">
+                          <button
+                            type="submit"
+                            disabled={savingRole}
+                            className="px-4 py-2 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark disabled:opacity-50 cursor-pointer"
+                          >
+                            {savingRole ? 'Saving...' : 'Update Role'}
+                          </button>
+                        </div>
+                      </form>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

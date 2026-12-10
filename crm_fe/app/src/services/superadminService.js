@@ -53,6 +53,18 @@ export const superadminService = {
   listTenantRoles(id) {
     return api.get(`/superadmin/clients/${id}/roles/`);
   },
+  createTenantRole(id, payload) {
+    return api.post(`/superadmin/clients/${id}/roles/`, payload);
+  },
+  updateTenantRole(id, roleId, payload) {
+    return api.patch(`/superadmin/clients/${id}/roles/${roleId}/`, payload);
+  },
+  deleteTenantRole(id, roleId) {
+    return api.delete(`/superadmin/clients/${id}/roles/${roleId}/`);
+  },
+  getPermissionCatalogue() {
+    return api.get('/superadmin/clients/permission-catalogue/');
+  },
   switchTenantToken(id) {
     return api.post(`/superadmin/clients/${id}/switch-token/`, {});
   },
