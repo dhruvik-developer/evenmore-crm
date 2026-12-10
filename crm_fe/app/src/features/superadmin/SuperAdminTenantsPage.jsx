@@ -16,6 +16,7 @@ import {
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { Pagination } from '../../components/ui/Pagination';
 
 const STATUS_BADGE = {
   active: 'bg-emerald-500/10 text-success-text border-emerald-500/20',
@@ -35,6 +36,9 @@ export default function SuperAdminTenantsPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [totalTenants, setTotalTenants] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -81,12 +85,19 @@ export default function SuperAdminTenantsPage() {
   const [addingEmployee, setAddingEmployee] = useState(false);
   const [addEmployeeError, setAddEmployeeError] = useState('');
 
-  const loadData = async () => {
+  const loadData = async (overrides = {}) => {
+    const targetPage = overrides.page ?? page;
+    const targetPageSize = overrides.pageSize ?? pageSize;
     setLoading(true);
     setError('');
     try {
       const [tenantsRes, plansRes, catRes] = await Promise.all([
-        superadminService.listTenants({ search, status: statusFilter }),
+        superadminService.listTenants({
+          search,
+          status: statusFilter,
+          page: targetPage,
+          page_size: targetPageSize,
+        }),
         superadminService.listPlans(),
         superadminService.getIntegrationCatalogue().catch(() => ({ categories: [] })),
       ]);
@@ -95,6 +106,7 @@ export default function SuperAdminTenantsPage() {
       const cats = catRes.categories || catRes.data?.categories || [];
       setIntegrationCatalogue(cats.flatMap((c) => c.integrations || []));
       setTenants(Array.isArray(tList) ? tList : []);
+      setTotalTenants(tenantsRes.count ?? (Array.isArray(tList) ? tList.length : 0));
       setPlans(pList);
       setFeatureCatalogue(plansRes.featureCatalogue || []);
       const activePlans = pList.filter((p) => p.isActive !== false);
@@ -111,11 +123,15 @@ export default function SuperAdminTenantsPage() {
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter]);
+  }, [statusFilter, page, pageSize]);
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    loadData();
+    if (page !== 1) {
+      setPage(1);
+    } else {
+      loadData({ page: 1 });
+    }
   };
 
   const handleCreateTenant = async (e, openIntegrationsAfter = false) => {
@@ -309,7 +325,10 @@ export default function SuperAdminTenantsPage() {
         </form>
         <select
           value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
+          onChange={(e) => {
+            setStatusFilter(e.target.value);
+            setPage(1);
+          }}
           className="px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
         >
           <option value="">All Statuses</option>
@@ -388,7 +407,7 @@ export default function SuperAdminTenantsPage() {
                         </button>
                       </td>
                       <td className="py-3.5 px-4">
-                        <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-primary-text">
+                        <span className="inline-block whitespace-nowrap text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-primary-text">
                           {sub?.planName || t.plan || 'Standard'}
                         </span>
                       </td>
@@ -411,11 +430,11 @@ export default function SuperAdminTenantsPage() {
                           : '—'}
                       </td>
                       <td className="py-3.5 px-5">
-                        <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex items-center justify-end gap-1.5 shrink-0">
                           <button
                             type="button"
                             onClick={() => navigate(`/superadmin/integrations?tenant=${t.id}`)}
-                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer"
+                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer shrink-0"
                             title="Manage Subscribed Integrations & API Keys"
                           >
                             <Plug size={16} />
@@ -423,7 +442,7 @@ export default function SuperAdminTenantsPage() {
                           <button
                             type="button"
                             onClick={() => openAssignPlan(t)}
-                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer"
+                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer shrink-0"
                             title="Assign / Renew Plan"
                           >
                             <CreditCard size={16} />
@@ -431,7 +450,7 @@ export default function SuperAdminTenantsPage() {
                           <button
                             type="button"
                             onClick={() => handleViewUsers(t)}
-                            className="p-2 rounded-lg text-muted hover:text-text hover:bg-soft cursor-pointer"
+                            className="p-2 rounded-lg text-muted hover:text-text hover:bg-soft cursor-pointer shrink-0"
                             title="View Tenant Users"
                           >
                             <Users size={16} />
@@ -439,7 +458,7 @@ export default function SuperAdminTenantsPage() {
                           <button
                             type="button"
                             onClick={() => handleToggleSuspend(t)}
-                            className={`p-2 rounded-lg cursor-pointer ${
+                            className={`p-2 rounded-lg cursor-pointer shrink-0 ${
                               t.status === 'Suspended'
                                 ? 'text-success-text hover:bg-emerald-500/10'
                                 : 'text-warning-text hover:bg-amber-500/10'
@@ -470,6 +489,19 @@ export default function SuperAdminTenantsPage() {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="border-t border-border-subtle px-4 py-2">
+          <Pagination
+            total={totalTenants}
+            page={page}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 50, 100]}
+            onPageSizeChange={(sz) => {
+              setPageSize(sz);
+              setPage(1);
+            }}
+            onChange={(nextPage) => setPage(nextPage)}
+          />
         </div>
       </div>
 
