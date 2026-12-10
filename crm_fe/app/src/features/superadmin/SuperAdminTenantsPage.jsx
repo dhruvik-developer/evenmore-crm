@@ -12,6 +12,8 @@ import {
   X,
   RefreshCw,
   Plug,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
@@ -42,6 +44,7 @@ export default function SuperAdminTenantsPage() {
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [showCreateAdminPassword, setShowCreateAdminPassword] = useState(false);
   const [createForm, setCreateForm] = useState({
     name: '',
     slug: '',
@@ -74,6 +77,7 @@ export default function SuperAdminTenantsPage() {
 
   const [usersModal, setUsersModal] = useState({ open: false, tenant: null, users: [], roles: [] });
   const [addEmployeeOpen, setAddEmployeeOpen] = useState(false);
+  const [showAddEmployeePassword, setShowAddEmployeePassword] = useState(false);
   const [addEmployeeForm, setAddEmployeeForm] = useState({
     name: '',
     email: '',
@@ -522,7 +526,7 @@ export default function SuperAdminTenantsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateTenant} className="flex-1 overflow-y-auto p-6 space-y-5">
+            <form onSubmit={handleCreateTenant} autoComplete="off" className="flex-1 overflow-y-auto p-6 space-y-5">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
@@ -816,11 +820,13 @@ export default function SuperAdminTenantsPage() {
                     <input
                       required
                       type="email"
+                      name="tenant_admin_email"
+                      autoComplete="off"
                       value={createForm.admin_email}
                       onChange={(e) =>
                         setCreateForm({ ...createForm, admin_email: e.target.value })
                       }
-                      placeholder="admin@company.com"
+                      placeholder="xyz@gmail.com"
                       className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
                     />
                   </div>
@@ -828,17 +834,29 @@ export default function SuperAdminTenantsPage() {
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Password * (min 8 chars)
                     </label>
-                    <input
-                      required
-                      type="password"
-                      minLength={8}
-                      value={createForm.admin_password}
-                      onChange={(e) =>
-                        setCreateForm({ ...createForm, admin_password: e.target.value })
-                      }
-                      placeholder="••••••••"
-                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
-                    />
+                    <div className="relative">
+                      <input
+                        required
+                        type={showCreateAdminPassword ? 'text' : 'password'}
+                        name="tenant_admin_password"
+                        autoComplete="new-password"
+                        minLength={8}
+                        value={createForm.admin_password}
+                        onChange={(e) =>
+                          setCreateForm({ ...createForm, admin_password: e.target.value })
+                        }
+                        placeholder="Password"
+                        className="w-full px-3 py-2 pr-9 rounded-xl border border-border bg-card text-text text-sm"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowCreateAdminPassword((prev) => !prev)}
+                        aria-label={showCreateAdminPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-text cursor-pointer"
+                      >
+                        {showCreateAdminPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1048,6 +1066,7 @@ export default function SuperAdminTenantsPage() {
               {addEmployeeOpen && (
                 <form
                   onSubmit={handleAddTenantEmployee}
+                  autoComplete="off"
                   className="p-4 rounded-xl bg-soft border border-border space-y-3 mb-2"
                 >
                   <div className="text-xs font-bold text-text">Add New Employee to {usersModal.tenant?.name}</div>
@@ -1067,19 +1086,33 @@ export default function SuperAdminTenantsPage() {
                     />
                     <input
                       type="email"
+                      name="tenant_employee_email"
+                      autoComplete="off"
                       required
-                      placeholder="Email Address *"
+                      placeholder="xyz@gmail.com"
                       value={addEmployeeForm.email}
                       onChange={(e) => setAddEmployeeForm((f) => ({ ...f, email: e.target.value }))}
                       className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
                     />
-                    <input
-                      type="password"
-                      placeholder="Password (optional - sends invite if blank)"
-                      value={addEmployeeForm.password}
-                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, password: e.target.value }))}
-                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showAddEmployeePassword ? 'text' : 'password'}
+                        name="tenant_employee_password"
+                        autoComplete="new-password"
+                        placeholder="Password (optional - sends invite if blank)"
+                        value={addEmployeeForm.password}
+                        onChange={(e) => setAddEmployeeForm((f) => ({ ...f, password: e.target.value }))}
+                        className="w-full px-3 py-2 pr-9 text-xs rounded-lg border border-border bg-card text-text"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAddEmployeePassword((prev) => !prev)}
+                        aria-label={showAddEmployeePassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-text cursor-pointer"
+                      >
+                        {showAddEmployeePassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
                     <select
                       value={addEmployeeForm.roleId}
                       onChange={(e) => setAddEmployeeForm((f) => ({ ...f, roleId: e.target.value }))}

@@ -51,6 +51,7 @@ import {
   UserPlus,
   ShieldCheck,
   Eye,
+  EyeOff,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -440,8 +441,10 @@ export function UsersPage() {
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // ── Password Reset State ─────────────────────────────────────
+  // ── Password Reset & Visibility State ────────────────────────
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
 
   // ── Notification toast ───────────────────────────────────────
@@ -539,6 +542,7 @@ export function UsersPage() {
 
   const openCreateModal = () => {
     setCreateModalError('');
+    setShowCreatePassword(false);
     setUserForm({
       name: '',
       email: '',
@@ -771,6 +775,7 @@ export function UsersPage() {
     if (!target) return;
     setUserToModify(target);
     setNewPassword('');
+    setShowResetPassword(false);
     setPasswordSuccess(false);
     setIsResetPasswordModalOpen(true);
   };
@@ -1316,7 +1321,7 @@ export function UsersPage() {
               </button>
             </div>
 
-            <form ref={createFormRef} onSubmit={handleCreateSubmit} noValidate className="space-y-4 mt-4 text-xs">
+            <form ref={createFormRef} onSubmit={handleCreateSubmit} autoComplete="off" noValidate className="space-y-4 mt-4 text-xs">
               {createModalError && (
                 <div role="alert" data-form-error className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2 animate-in fade-in duration-150">
                   <div className="flex items-center gap-2">
@@ -1349,8 +1354,10 @@ export function UsersPage() {
                   <label className="block font-semibold text-slate-700 mb-1">Email Address *</label>
                   <input
                     type="email"
+                    name="new_user_email"
+                    autoComplete="off"
                     required
-                    placeholder="ramesh@yourcompany.com"
+                    placeholder="xyz@gmail.com"
                     value={userForm.email}
                     onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -1434,14 +1441,26 @@ export function UsersPage() {
                   Password <span className="text-rose-500">*</span> <span className="font-normal text-slate-400">(enter password or click Generate)</span>
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter or generate password"
-                    value={userForm.password || ''}
-                    onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-xs"
-                  />
+                  <div className="relative flex-1">
+                    <input
+                      type={showCreatePassword ? 'text' : 'password'}
+                      name="new_user_password"
+                      autoComplete="new-password"
+                      required
+                      placeholder="Password"
+                      value={userForm.password || ''}
+                      onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                      className="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatePassword((prev) => !prev)}
+                      aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showCreatePassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1770,7 +1789,7 @@ export function UsersPage() {
               </button>
             </div>
 
-            <form onSubmit={handlePasswordResetSubmit} className="space-y-4 mt-4 text-xs">
+            <form onSubmit={handlePasswordResetSubmit} autoComplete="off" className="space-y-4 mt-4 text-xs">
               <p className="text-slate-600">
                 Set a new temporary password for{' '}
                 <strong className="text-slate-900">{userToModify.name}</strong> ({userToModify.email}).
@@ -1779,13 +1798,26 @@ export function UsersPage() {
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">New Temporary Password</label>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
+                  <div className="relative flex-1">
+                    <input
+                      type={showResetPassword ? 'text' : 'password'}
+                      name="reset_temp_password"
+                      autoComplete="new-password"
+                      required
+                      placeholder="Password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPassword((prev) => !prev)}
+                      aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
