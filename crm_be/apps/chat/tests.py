@@ -1,12 +1,17 @@
 """Tests for live employee chat & department groups."""
+import importlib
+
+from django.apps import apps as django_apps
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.accounts.models import Client, Role, User
+from apps.accounts.models import Client, Role, RolePermission, User
+from apps.accounts.permission_catalogue import sync_permissions
 
 
 class ChatApiTests(TestCase):
     def setUp(self):
+        sync_permissions()
         self.client_a = Client.objects.create(name="Acme Corp", slug="acme-chat-test")
         self.client_b = Client.objects.create(name="Other Corp", slug="other-chat-test")
 
@@ -19,6 +24,9 @@ class ChatApiTests(TestCase):
         self.customer_role = Role.objects.create(
             client=self.client_a, code="CU", name="Customer", is_system=True
         )
+        # The customer role gets it too: being a customer is what bars them.
+        for role in (self.admin_role, self.staff_role, self.customer_role):
+            RolePermission.objects.create(role=role, permission_id="use_team_chat")
 
         self.tenant_admin = User.objects.create_user(
             email="admin@acme.test",
@@ -93,6 +101,38 @@ class ChatApiTests(TestCase):
         self._auth(self.customer)
         res = self.api.get("/api/v1/chat/rooms/")
         self.assertEqual(res.status_code, 403)
+
+    def test_employee_without_the_chat_permission_is_refused(self):
+        RolePermission.objects.filter(role=self.staff_role).delete()
+        self._auth(self.alice)
+        for path in ("employees", "rooms"):
+            res = self.api.get(f"/api/v1/chat/{path}/")
+            self.assertEqual(res.status_code, 403, path)
+
+    def test_either_chat_permission_is_enough(self):
+        RolePermission.objects.filter(role=self.staff_role).update(permission_id="use_live_chat")
+        self._auth(self.alice)
+        self.assertEqual(self.api.get("/api/v1/chat/rooms/").status_code, 200)
+
+    def test_migration_gives_chat_to_built_in_roles_only(self):
+        def role(code, *permissions, is_system=True):
+            row = Role.objects.create(
+                client=self.client_b, code=code, name=code, is_system=is_system
+            )
+            for permission in permissions:
+                RolePermission.objects.create(role=row, permission_id=permission)
+            return row
+
+        old = role("SMH", "view_lead")
+        one = role("SE", "use_live_chat")
+        custom = role("QLV", "view_lead", is_system=False)
+        migration = importlib.import_module(
+            "apps.accounts.migrations.0010_grant_chat_to_default_roles"
+        )
+        migration.grant_chat(django_apps, None)
+        self.assertEqual(old.permission_ids(), {"view_lead", "use_live_chat", "use_team_chat"})
+        self.assertEqual(one.permission_ids(), {"use_live_chat"})
+        self.assertEqual(custom.permission_ids(), {"view_lead"})
 
     def test_direct_chat_deduplication_and_messaging(self):
         self._auth(self.alice)
