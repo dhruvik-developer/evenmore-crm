@@ -106,12 +106,12 @@ const useCrmStoreBase = create((set, get) => ({
 
     set((s) => ({ status: { ...s.status, loading: true, error: null } }));
     try {
-      const permissions = useAppStore.getState().permissions || [];
+      const { permissions = [], currentUser = null, planFeatures = null } = useAppStore.getState();
       const keysToPull = CRM_PULL_ORDER.filter((key) => {
         const path = CRM_KEY_PERMISSIONS[key];
-        return !path || canOpenPath(path, permissions);
+        return !path || canOpenPath(path, permissions, currentUser, planFeatures);
       });
-      const canSeeLeads = canOpenPath('/crm/leads', permissions);
+      const canSeeLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
       const canSeeRoster = sessionCan(['view_task', 'view_pms']);
 
       const [collections, roster, stats] = await Promise.all([

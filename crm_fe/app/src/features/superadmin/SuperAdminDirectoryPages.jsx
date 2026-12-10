@@ -86,7 +86,7 @@ export function SuperAdminAccessControlPage() {
         <h2 className="text-sm font-bold text-text mb-3">
           Global Permission Catalogue ({data.permissions.length})
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 max-h-96 overflow-y-auto">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
           {data.permissions.map((p) => (
             <div key={p.id} className="p-2.5 rounded-xl bg-card-alt border border-border-subtle text-xs">
               <div className="font-bold text-text">{p.name}</div>

@@ -341,7 +341,11 @@ export function useCrmNotificationDigest() {
   );
 
   const permissions = useAppStore((s) => s.permissions) || [];
-  const hasCrm = !isCustomer && (canOpenPath('/crm', permissions) || canOpenPath('/crm/tasks', permissions));
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasCrm =
+    !isCustomer &&
+    (canOpenPath('/crm', permissions, currentUser, planFeatures) ||
+      canOpenPath('/crm/tasks', permissions, currentUser, planFeatures));
 
   // The lead / task reminders read the CRM store. Load it once the browser is
   // idle so the bell is the same on every page, not only after a CRM screen has filled the store.

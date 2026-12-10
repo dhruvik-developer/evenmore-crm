@@ -1963,6 +1963,7 @@ def _import_rows(
 # Item Types and Categories (api.md §4.3, Phase 2)
 # ---------------------------------------------------------------------------
 class ItemTypeViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = ItemType.objects.all()
     serializer_class = ItemTypeSerializer
     audit_entity_type = "ItemType"
@@ -1999,6 +2000,7 @@ class ItemTypeViewSet(TenantModelViewSet):
 
 
 class MaterialGradeViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = MaterialGrade.objects.select_related("material_category")
     serializer_class = MaterialGradeSerializer
     audit_entity_type = "MaterialGrade"
@@ -2039,6 +2041,7 @@ class MaterialGradeViewSet(TenantModelViewSet):
 
 
 class ItemCategoryViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = ItemCategory.objects.prefetch_related("custom_fields").select_related("item_type", "default_unit")
     serializer_class = ItemCategorySerializer
     audit_entity_type = "ItemCategory"
@@ -2112,6 +2115,7 @@ class ItemCategoryViewSet(TenantModelViewSet):
 
 
 class UnitViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Unit.objects.all()
     serializer_class = UnitSerializer
     audit_entity_type = "Unit"
@@ -2124,6 +2128,7 @@ class UnitViewSet(TenantModelViewSet):
 
 
 class LocationViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Location.objects.select_related("parent")
     serializer_class = LocationSerializer
     audit_entity_type = "Location"

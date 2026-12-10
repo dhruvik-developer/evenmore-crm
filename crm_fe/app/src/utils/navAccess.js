@@ -40,11 +40,11 @@ const ROUTE_PERMISSIONS = [
   // CRM
   ['/crm/dashboard', 'show_crm_dashboard'],
   ['/crm/reports', ['view_crm_reports', 'manage_pipeline']],
-  ['/crm/chat', null],
+  ['/crm/chat', ['use_team_chat', 'use_live_chat']],
   ['/crm/deals', 'manage_deals'],
   ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_pipeline']],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
-  ['/crm/calendar', ['view_crm_calendar', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
+  ['/crm/calendar', ['view_crm_calendar', 'view_meetings', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
   ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
   ['/crm/leads/forms', ['manage_lead_forms', 'manage_pipeline']],
@@ -55,9 +55,9 @@ const ROUTE_PERMISSIONS = [
   ['/crm/leads', 'view_lead'],
   ['/crm/user-allocation', ['view_user_locations', 'view_staff']],
   ['/crm/integrations', ['manage_integrations', 'manage_pipeline']],
-  ['/crm/greetings', ['manage_greetings', 'manage_pipeline']],
+  ['/crm/greetings', ['view_greetings', 'manage_greetings', 'manage_pipeline']],
   ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],
-  ['/crm/projects', ['manage_deals', 'view_lead']],
+  ['/crm/projects', ['manage_crm_projects', 'manage_deals', 'view_lead']],
   ['/crm', ['view_lead', 'show_crm_dashboard', 'manage_deals', 'view_task']],
 
   // PMS (Projects)
@@ -105,7 +105,7 @@ const ROUTE_PERMISSIONS = [
   ['/parties', ['manage_parties', 'view_parties', 'view_masters']],
 
   // Product Inventory
-  ['/products', ['view_masters', 'manage_items', 'manage_masters']],
+  ['/products', ['view_masters', 'manage_items', 'manage_masters', 'view_inventory', 'edit_inventory']],
 
   // Inventory
   ['/inventory/raw-materials', ['view_inventory', 'manage_items']],
@@ -164,9 +164,9 @@ const ROUTE_PERMISSIONS = [
   // Administration
   ['/administration/users', 'menu_admin'],
   ['/administration/roles', 'menu_admin'],
-  ['/administration/custom-fields', ['manage_custom_fields', 'menu_admin']],
+  ['/administration/custom-fields', ['view_custom_fields', 'manage_custom_fields', 'menu_admin']],
   ['/administration/settings', 'menu_admin'],
-  ['/administration/support-tickets', 'manage_support_tickets'],
+  ['/administration/support-tickets', ['view_support_tickets', 'manage_support_tickets']],
   ['/administration', 'menu_admin'],
   // Outgoing webhooks: admin data (the API answers 403 to anyone else).
   ['/settings/webhooks', ['manage_webhooks', 'manage_company_profile', 'menu_admin']],
@@ -216,7 +216,6 @@ function isAssignedRecordPath(path) {
 }
 
 const SELF_SERVICE_ROUTES = new Set([
-  '/crm/chat',
   '/employee/portal',
   '/customer/projects',
   '/customer/estimates',
@@ -238,13 +237,15 @@ const ROUTE_FEATURES = [
   ['/crm/tasks', 'tasks_reminders'],
   ['/crm/calendar', 'tasks_reminders'],
   ['/crm/chat', 'leads_deals'],
-  ['/crm/user-allocation', 'team_allocations'],
+  ['/crm/user-allocation', 'user_locations'],
   ['/crm/deals', 'leads_deals'],
   ['/crm/contracts', 'contracts'],
   ['/crm/projects', 'projects'],
   ['/crm/system-setup', 'crm_setup'],
+  ['/crm/greetings', 'crm_setup'],
   ['/parties', 'parties_products'],
   ['/products', 'parties_products'],
+  ['/administration/roles', 'custom_roles'],
   ['/administration/custom-fields', 'custom_fields'],
   ['/administration', 'administration'],
   ['/settings/webhooks', 'webhooks'],

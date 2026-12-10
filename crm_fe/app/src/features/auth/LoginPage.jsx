@@ -14,7 +14,9 @@ import {
   KeyRound,
   Users,
   Briefcase,
-  Layers,
+  Target,
+  ListChecks,
+  MessagesSquare,
   HelpCircle,
   Check,
   Sparkles,
@@ -161,7 +163,7 @@ export default function LoginPage() {
   // outside it, so without this it kept the last page's title (e.g. an
   // access-denied screen) after sign-out.
   useEffect(() => {
-    document.title = 'Sign in | Evenmore ERP';
+    document.title = 'Sign in | Evenmore CRM';
   }, []);
 
   // Open forgot password modal if navigated with ?action=forgot-password or ?action=reset-password
@@ -274,7 +276,7 @@ export default function LoginPage() {
               Evenmore Infotech
             </span>
             <span className="text-[11px] font-medium tracking-widest text-[var(--muted)]">
-              Grow Your Enterprise With Us
+              Standalone CRM Platform
             </span>
           </div>
         </div>
@@ -297,15 +299,15 @@ export default function LoginPage() {
           <div className="hidden lg:flex lg:col-span-6 flex-col justify-center space-y-6 pr-4">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-semibold w-fit">
               <Sparkles size={14} />
-              <span>Unified Business Operating System</span>
+              <span>Standalone CRM Platform</span>
             </div>
 
             <div>
               <h1 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-[var(--text)] leading-tight">
-                Connect Every Pillar of Your Organization.
+                Turn Every Lead Into Lasting Relationships.
               </h1>
               <p className="mt-3 text-sm sm:text-base text-[var(--muted)] leading-relaxed max-w-xl">
-                Experience unified intelligence across CRM leads, Project milestones, ERP inventory & invoicing, and HRMS employee management.
+                Experience unified intelligence across lead pipelines, calling pools, deals & contracts, live customer chat, and real-time sales analytics.
               </p>
             </div>
 
@@ -313,31 +315,31 @@ export default function LoginPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-blue-500/40">
                 <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center mb-2.5">
-                  <Briefcase size={16} />
+                  <Target size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">End-to-End Sales & PMS</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Leads & Deal Pipeline</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Lead pipelines, task allocations, stage gates, and client proof approvals.
+                  Lead capture forms, stage-gate tracking, deal conversions, and contract management.
                 </p>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-emerald-500/40">
                 <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-2.5">
-                  <Layers size={16} />
+                  <ListChecks size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">Supply Chain & ERP</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Tasks & Calling Pools</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Automated stock positions, GRN audits, GST invoices, and vendor bills.
+                  Task allocations, calling pool workflows, follow-up calendars, and calling reports.
                 </p>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-purple-500/40">
                 <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-600 flex items-center justify-center mb-2.5">
-                  <Users size={16} />
+                  <MessagesSquare size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">HRMS & Attendance</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Chat, Parties & Catalog</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Biometric synchronization, payroll runs, leave carryovers, and appraisals.
+                  Live team & client chat, greeting templates, party directories, and product inventory.
                 </p>
               </div>
 
@@ -345,9 +347,9 @@ export default function LoginPage() {
                 <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center mb-2.5">
                   <ShieldCheck size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">Enterprise Security</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Role Security & Analytics</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Tenant boundary isolation, JWT sessions, role policies, and audit trails.
+                  Role-based access policies, JWT sessions, user tracking, and CRM performance reports.
                 </p>
               </div>
             </div>
@@ -376,7 +378,7 @@ export default function LoginPage() {
             <div className="lg:hidden text-center mb-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-semibold">
                 <Sparkles size={12} />
-                <span>Unified Business Operating System</span>
+                <span>Standalone CRM Platform</span>
               </span>
             </div>
 
@@ -386,14 +388,14 @@ export default function LoginPage() {
               <div className="text-center mb-5 sm:mb-6">
                 <img
                   src="/evenmore-mark.png"
-                  alt="Evenmore ERP"
+                  alt="Evenmore CRM"
                   className="h-9 sm:h-10 w-auto object-contain mx-auto mb-2.5 sm:mb-3"
                 />
                 <h2 className="text-lg sm:text-2xl font-black text-[var(--text)] tracking-tight">
-                  Welcome to Evenmore ERP
+                  Welcome to Evenmore CRM
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--muted)] mt-1">
-                  Sign in to access your organization workspace
+                  Sign in to access your CRM workspace
                 </p>
                 {lastWorkspace && (
                   // The client company last used on this device (cached
@@ -567,9 +569,9 @@ export default function LoginPage() {
       {/* Footer Copyright Strip */}
       <footer className="relative z-10 w-full px-4 sm:px-6 py-3 sm:py-4 border-t border-[var(--border)]/50 bg-[var(--card)]/90 text-center text-xs text-[var(--muted)] flex flex-col sm:flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[11px] sm:text-[11px] flex-wrap justify-center">
-          <span className="font-semibold text-[var(--text)]">Evenmore Infotech ERP Suite</span>
+          <span className="font-semibold text-[var(--text)]">Evenmore Infotech CRM</span>
           <span>•</span>
-          <span>PEOPLE | PROCESS | PROGRESS</span>
+          <span>LEADS | PIPELINE | GROWTH</span>
         </div>
         <div className="flex items-center gap-3 sm:gap-4 text-[11px] sm:text-[11px] flex-wrap justify-center">
           <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-[var(--text)] transition cursor-pointer">Privacy Policy</button>
@@ -606,7 +608,7 @@ export default function LoginPage() {
             <p className="text-xs text-[var(--muted)] leading-relaxed">
               {legalDoc === 'privacy'
                 ? 'All workspace data is isolated per organization tenant. Access is audited and restricted to authorized members of your organization.'
-                : 'Use of the Evenmore ERP & CRM platform is governed by your organization workspace agreement and role-based access policies.'}
+                : 'Use of the Evenmore CRM platform is governed by your organization workspace agreement and role-based access policies.'}
             </p>
             <div className="mt-5">
               <button
@@ -648,7 +650,7 @@ export default function LoginPage() {
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Ext:</span>{' '}
-                  <span>{helpdeskInfo.phone || '+91 (022) 4800-ERP1'}</span>
+                  <span>{helpdeskInfo.phone || '+91 (022) 4800-CRM1'}</span>
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Hours:</span>{' '}

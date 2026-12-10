@@ -89,11 +89,14 @@ export default function Topbar() {
     String(currentUser?.role?.name || currentUser?.role || '').toLowerCase() === 'customer'
   );
   const grantedPermissions = useAppStore((s) => s.permissions);
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const quickActions = useMemo(() => {
     if (isCustomer) return [];
     const granted = grantedPermissions || [];
-    return QUICK_ACTIONS.filter((a) => canUse(a.permission, granted) && canOpenPath(a.path, granted));
-  }, [grantedPermissions, isCustomer]);
+    return QUICK_ACTIONS.filter(
+      (a) => canUse(a.permission, granted) && canOpenPath(a.path, granted, currentUser, planFeatures)
+    );
+  }, [grantedPermissions, isCustomer, currentUser, planFeatures]);
 
   const erp = useERP();
   const brand = useCompanyBrand();
@@ -315,7 +318,7 @@ export default function Topbar() {
               </Link>
 
               {/* Messages & Tasks Shortcut */}
-              {canOpenPath('/crm/tasks', grantedPermissions) && (
+              {canOpenPath('/crm/tasks', grantedPermissions, currentUser, planFeatures) && (
                 <Link
                   to="/crm/tasks"
                   className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text hidden sm:flex items-center justify-center transition shadow-2xs"
@@ -327,7 +330,7 @@ export default function Topbar() {
               )}
 
               {/* Settings Shortcut */}
-              {canOpenPath('/administration/settings', grantedPermissions) && (
+              {canOpenPath('/administration/settings', grantedPermissions, currentUser, planFeatures) && (
                 <Link
                   to="/administration/settings"
                   className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text hidden sm:flex items-center justify-center transition shadow-2xs"

@@ -554,6 +554,7 @@ class EventStreamView(APIView):
 # api.md §1.10 -- Audit
 # ---------------------------------------------------------------------------
 class AuditLogViewSet(ReadOnlyTenantViewSet):
+    required_feature = "audit_logs"
     queryset = AuditLog.objects.all()
     # IP + role: only behind view_audit_logs (see AuditLogDetailSerializer).
     serializer_class = AuditLogDetailSerializer
@@ -757,6 +758,23 @@ class SupportTicketViewSet(TenantModelViewSet):
     status_field = "status"
     ordering = ["-created_at"]
 
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        if self.action in ("list", "retrieve", "create"):
+            user = getattr(request, "user", None)
+            if (
+                user
+                and not getattr(user, "is_superuser", False)
+                and not is_portal_customer(user)
+                and not (has_permission(user, "view_support_tickets") or has_permission(user, "manage_support_tickets"))
+            ):
+                from .exceptions import PermissionDenied
+
+                raise PermissionDenied(
+                    "You don't have permission to do that.",
+                    code="view_support_tickets",
+                )
+
     def get_queryset(self):
         """api.md §12.3 -- ``GET /support/tickets/`` returns caller's tickets, or all tenant tickets for authorized ticket managers."""
         user = getattr(self.request, "user", None)
@@ -873,16 +891,21 @@ class GlobalSearchView(APIView):
 # Upgradation Scope: Generic Custom Fields & Webhooks (Dev Spec §2.7)
 # ---------------------------------------------------------------------------
 class CustomFieldDefinitionViewSet(TenantModelViewSet):
+    required_feature = "custom_fields"
     queryset = CustomFieldDefinition.objects.all()
     serializer_class = CustomFieldDefinitionSerializer
     audit_entity_type = "CustomFieldDefinition"
     status_field = None
     ordering = ["sort_order", "created_at"]
     filter_map = {"entityType": "entity_type", "isActive": "is_active"}
-    permission_map = {"read": [], "write": [("manage_custom_fields", "manage_company_profile")]}
+    permission_map = {
+        "read": [("view_custom_fields", "manage_custom_fields", "manage_company_profile")],
+        "write": [("manage_custom_fields", "manage_company_profile")],
+    }
 
 
 class WebhookEndpointViewSet(TenantModelViewSet):
+    required_feature = "webhooks"
     queryset = WebhookEndpoint.objects.prefetch_related("deliveries").all()
     serializer_class = WebhookEndpointSerializer
     audit_entity_type = "WebhookEndpoint"
@@ -924,6 +947,10 @@ class WebhookEndpointViewSet(TenantModelViewSet):
 
 class SendOmnichannelNotificationView(APIView):
     """Dispatches messages to Slack, Telegram, WhatsApp or Webhooks (Spec §2.7.4)."""
+
+    permission_classes = [HasModulePermission]
+    required_feature = "omnichannel"
+    required_permissions = ["send_omnichannel_notification"]
 
     def post(self, request):
         channel = request.data.get("channel", "webhook")  # slack, telegram, whatsapp, webhook

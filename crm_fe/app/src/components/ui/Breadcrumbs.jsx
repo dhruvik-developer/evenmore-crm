@@ -16,13 +16,15 @@ import { canOpenPath } from '../../utils/navAccess';
  */
 export function Breadcrumbs({ items = [] }) {
   const permissions = useAppStore((s) => s.permissions) || [];
+  const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const trail = [{ label: 'Dashboard', path: '/crm/dashboard' }, ...items];
 
   return (
     <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-muted font-medium overflow-x-auto whitespace-nowrap scrollbar-none pb-2">
       {trail.map((crumb, idx) => {
         const isLast = idx === trail.length - 1;
-        const linkable = !isLast && crumb.path && canOpenPath(crumb.path, permissions);
+        const linkable = !isLast && crumb.path && canOpenPath(crumb.path, permissions, currentUser, planFeatures);
         return (
           <React.Fragment key={`${crumb.label}-${idx}`}>
             {idx > 0 && <ChevronRight size={12} className="text-muted shrink-0" aria-hidden="true" />}

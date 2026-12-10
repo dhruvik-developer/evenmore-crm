@@ -49,7 +49,8 @@ export function FloatingSupportModal() {
   // User & permissions
   const currentUser = useAppStore((s) => s.currentUser);
   const permissions = useAppStore((s) => s.permissions) || [];
-  const canOpenSupportDesk = canOpenPath('/administration/support-tickets', permissions, currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canOpenSupportDesk = canOpenPath('/administration/support-tickets', permissions, currentUser, planFeatures);
 
   // Dynamic Support configuration from System Settings
   const [helpdesk, setHelpdesk] = useState(() => {

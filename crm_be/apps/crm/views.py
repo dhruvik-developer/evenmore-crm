@@ -2283,7 +2283,7 @@ class CrmProjectViewSet(TenantModelViewSet):
     search_fields = ["name", "code", "party__name", "customer_name"]
     ordering = ["-created_at"]
     # Read is scoped by ``get_queryset``: owners and the people on its deal.
-    permission_map = {"read": [], "write": ["manage_deals"]}
+    permission_map = {"read": [], "write": [("manage_crm_projects", "manage_deals")]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -2711,12 +2711,12 @@ class MeetingViewSet(TenantModelViewSet):
         "meetingType": "meeting_type",
     }
     permission_map = {
-        "list": [],
-        "retrieve": [],
-        "create": ["create_task"],
-        "update": ["edit_task"],
-        "partial_update": ["edit_task"],
-        "destroy": ["delete_task"],
+        "list": [("view_meetings", "view_task")],
+        "retrieve": [("view_meetings", "view_task")],
+        "create": [("manage_meetings", "create_task")],
+        "update": [("manage_meetings", "edit_task")],
+        "partial_update": [("manage_meetings", "edit_task")],
+        "destroy": [("manage_meetings", "delete_task")],
     }
 
     def get_queryset(self):
@@ -2920,7 +2920,10 @@ class GreetingTemplateViewSet(TenantModelViewSet):
     audit_entity_type = "GreetingTemplate"
     audit_label_field = "name"
     status_field = None
-    permission_map = {"read": [], "write": [("manage_greetings", "manage_pipeline")]}
+    permission_map = {
+        "read": [("view_greetings", "manage_greetings", "manage_pipeline")],
+        "write": [("manage_greetings", "manage_pipeline")],
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -3106,13 +3109,17 @@ class GreetingLogViewSet(ReadOnlyTenantViewSet):
 
     queryset = GreetingLog.objects.select_related("template").all()
     serializer_class = GreetingLogSerializer
-    permission_map = {"read": [], "write": []}
+    permission_map = {
+        "read": [("view_greetings", "manage_greetings", "manage_pipeline")],
+        "write": [("manage_greetings", "manage_pipeline")],
+    }
 
 
 class UpcomingCelebrationsView(APIView):
     """``GET /crm/greetings/upcoming/`` -- upcoming employee & customer birthdays/anniversaries."""
 
     permission_classes = [HasModulePermission]
+    required_permissions = [("view_greetings", "manage_greetings", "manage_pipeline")]
 
     def get(self, request):
         from datetime import timedelta

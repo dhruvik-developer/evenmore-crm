@@ -4,7 +4,7 @@ import {
   Users,
   CheckCircle2,
   Clock,
-  DollarSign,
+  IndianRupee,
   UserPlus,
   AlertCircle,
   Ban,
@@ -144,7 +144,7 @@ export default function SuperAdminDashboardPage() {
           <KpiCard
             label="Monthly Revenue (MRR)"
             value={formatMoneyCompact(kpis.monthlyRevenue)}
-            icon={DollarSign}
+            icon={IndianRupee}
             tone="teal"
             loading={loading}
           >

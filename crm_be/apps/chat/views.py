@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
-from apps.core.permissions import IsAuthenticatedInTenant, is_portal_customer
+from apps.core.permissions import HasModulePermission, is_portal_customer
 from apps.core.realtime import emit, user_room
 
 from .models import ChatMessage, ChatParticipant, ChatRoom
@@ -103,7 +103,9 @@ def _emit_room_changed(room, action, extra_user_ids=None):
 class ChatEmployeesView(APIView):
     """GET /api/v1/chat/employees/ — colleagues and distinct departments."""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request):
         qs = _active_employees_qs(request.client_id)
@@ -136,7 +138,9 @@ class ChatEmployeesView(APIView):
 class ChatRoomListCreateView(APIView):
     """GET / POST /api/v1/chat/rooms/"""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request):
         rooms = list(
@@ -292,7 +296,9 @@ class ChatRoomListCreateView(APIView):
 class ChatRoomDetailView(APIView):
     """GET / PATCH / DELETE /api/v1/chat/rooms/<pk>/"""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     def _get_room(self, request, pk):
         room = _room_queryset(request.client_id).filter(id=pk).first()
@@ -349,7 +355,9 @@ class ChatRoomDetailView(APIView):
 class ChatRoomMembersView(APIView):
     """POST /api/v1/chat/rooms/<pk>/members/ — add employees or a whole department."""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
     def post(self, request, pk):
@@ -424,7 +432,9 @@ class ChatRoomMembersView(APIView):
 class ChatRoomMemberRemoveView(APIView):
     """DELETE /api/v1/chat/rooms/<pk>/members/<user_id>/ — remove member or leave group."""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
     def delete(self, request, pk, user_id):
@@ -468,7 +478,9 @@ class ChatRoomMemberRemoveView(APIView):
 class ChatMessageListCreateView(APIView):
     """GET / POST /api/v1/chat/rooms/<pk>/messages/"""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request, pk):
         room = ChatRoom.live_objects.filter(client_id=request.client_id, id=pk).first()
@@ -550,7 +562,9 @@ class ChatMessageListCreateView(APIView):
 class ChatMessageDeleteView(APIView):
     """DELETE /api/v1/chat/rooms/<pk>/messages/<msg_id>/"""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
     def delete(self, request, pk, msg_id):
@@ -593,7 +607,9 @@ class ChatMessageDeleteView(APIView):
 class ChatRoomReadView(APIView):
     """POST /api/v1/chat/rooms/<pk>/read/"""
 
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
+    required_permissions = [("use_team_chat", "use_live_chat")]
 
     def post(self, request, pk):
         room = ChatRoom.live_objects.filter(client_id=request.client_id, id=pk).first()

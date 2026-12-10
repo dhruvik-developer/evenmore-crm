@@ -427,13 +427,16 @@ class ChangePasswordView(APIView):
 class ImpersonateCustomerView(APIView):
     """Secure client impersonation for staff override mode (Dev Spec §2.1.2)."""
 
+    permission_classes = [HasModulePermission]
+    required_permissions = ["impersonate_customer"]
+
     def post(self, request):
         from apps.masters.models import Party
         from apps.core.exceptions import PermissionDenied, NotFound
 
         user = request.user
         role_code = getattr(getattr(user, "role", None), "code", "")
-        if not (user.is_superuser or role_code in ("AD", "OM")):
+        if not (user.is_superuser or role_code in ("AD", "OM") or has_permission(user, "impersonate_customer")):
             raise PermissionDenied("Only administrative staff can impersonate customer accounts.")
 
         customer_id = request.data.get("customerId") or request.data.get("customer_id")
@@ -822,6 +825,7 @@ class SessionDetailView(APIView):
 # api.md §3.1 -- Users
 # ---------------------------------------------------------------------------
 class UserViewSet(TenantModelViewSet):
+    required_feature = "administration"
     queryset = User.objects.select_related("role", "reporting_manager", "party").all()
     serializer_class = UserSerializer
     audit_entity_type = "User"
@@ -1119,6 +1123,16 @@ class UserViewSet(TenantModelViewSet):
 # ---------------------------------------------------------------------------
 class RoleViewSet(TenantModelViewSet):
     required_feature = "administration"
+    feature_map = {
+        "list": "administration",
+        "retrieve": "administration",
+        "create": "custom_roles",
+        "update": "custom_roles",
+        "partial_update": "custom_roles",
+        "destroy": "custom_roles",
+        "activate": "custom_roles",
+        "deactivate": "custom_roles",
+    }
     queryset = Role.objects.all()
     serializer_class = RoleSerializer
     audit_entity_type = "Role"
