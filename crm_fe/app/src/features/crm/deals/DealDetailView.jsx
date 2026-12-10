@@ -13,6 +13,8 @@ import { useLeadDetailStore, EMPTY_DETAIL } from '../../../stores/leadDetailStor
 import { describeError, pullDealActivities, pushDealActivity } from '../../../services/crmSync';
 import { CONTRACT_TYPES, createContract } from '../../../services/contractService';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
+import { inventoryService } from '../../../services/domainServices';
+import { hasPlanFeature } from '../../../utils/navAccess';
 
 const money = (value) => `₹ ${Number(value || 0).toLocaleString('en-IN')}`;
 const date = (value) => {
@@ -29,7 +31,32 @@ function Empty({ children }) { return <p className="deal-detail-empty">{children
 
 export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDuplicate, onDelete }) {
   const navigate = useNavigate();
-  const { quotations, customers, estimates, items = [] } = useERP();
+  const planFeatures = useAppStore((state) => state.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
+  const hasProjects = hasPlanFeature('projects', planFeatures);
+  const hasContracts = hasPlanFeature('contracts', planFeatures);
+  const hasTasksReminders = hasPlanFeature('tasks_reminders', planFeatures);
+  const { quotations, customers, estimates, items: erpInventoryItems = [] } = useERP();
+  const [freshInventoryItems, setFreshInventoryItems] = useState(null);
+  const items = useMemo(
+    () => (hasPartiesProducts ? (Array.isArray(freshInventoryItems) ? freshInventoryItems : erpInventoryItems) : []),
+    [hasPartiesProducts, freshInventoryItems, erpInventoryItems],
+  );
+  const loadLatestProductInventory = useCallback(async () => {
+    if (!hasPartiesProducts) return;
+    try {
+      const res = await inventoryService.getItems({ page_size: 500 });
+      const rows = Array.isArray(res) ? res : (res?.results || res?.data || []);
+      setFreshInventoryItems(rows);
+    } catch {
+      // Keep ERPContext items if direct fetch fails
+    }
+  }, [hasPartiesProducts]);
+  useEffect(() => {
+    if (hasPartiesProducts) {
+      loadLatestProductInventory();
+    }
+  }, [hasPartiesProducts, loadLatestProductInventory]);
   const leads = useCrmStore((state) => state.leads) || EMPTY_LEADS;
   const sourceLead = leads.find((l) => String(l.id) === String(deal?.leadId)) || null;
   // Products added on the source lead (Lead Detail > Users & Products) live in
@@ -226,11 +253,14 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
   const openEditor = (type, values = {}) => {
     setError('');
     if (type === 'Product') {
+      if (hasPartiesProducts) {
+        loadLatestProductInventory();
+      }
       const isExistingCustom = values.title && !productOptions.some((p) =>
         (values.itemId && p.itemId && String(p.itemId) === String(values.itemId)) ||
         p.name.trim().toLowerCase() === values.title.trim().toLowerCase()
       );
-      setIsCustomProduct(Boolean(isExistingCustom));
+      setIsCustomProduct(!hasPartiesProducts || Boolean(isExistingCustom));
     }
     setEditor({ type, ...values });
   };
@@ -336,29 +366,31 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
   return <div className="crm-deal-detail">
     <button type="button" className="deal-mobile-menu btn-outline btn-sm" aria-label={navigationOpen ? 'Close navigation' : 'Open navigation'} aria-expanded={navigationOpen} onClick={toggleNavigation}>{navigationOpen ? <X size={16} /> : <Menu size={16} />}Menu</button>
     <DealProjectHandoff deal={deal} onNotify={onNotify} renderTrigger={({ open, project, referenceError }) => {
-      const projectAction = project ? <Link className="btn-primary btn-sm" to={`/crm/projects/${encodeURIComponent(project.id)}`}><FolderPlus size={15} />View Project</Link> : <button className="btn-primary btn-sm" disabled={deal.stage !== 'Won' || Boolean(referenceError)} title={deal.stage !== 'Won' ? 'Save this deal as Won to create a project' : undefined} onClick={open}><FolderPlus size={15} />Create Project</button>;
-      const related = <><dl className="deal-info-list"><div><dt>Source Lead</dt><dd>{deal.leadId != null ? <Link to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>{sourceLead?.leadNumber || deal.leadNumber || deal.leadId}</Link> : 'No source lead linked'}</dd></div><div><dt>Project</dt><dd>{project ? <Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>{project.projectNumber} <span className="deal-stage">{project.status}</span></Link> : 'Not created'}</dd></div><div><dt>Created On</dt><dd>{date(deal.createdAt)}</dd></div></dl>{referenceError && <p role="alert" className="text-rose-600 text-xs">{referenceError}</p>}{project && <><div className="deal-linked-note"><Link2 size={20} /><div><strong>Project Linked</strong><p>This deal has been converted to a project.</p><Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>Open {project.projectNumber} <ArrowRight size={12} /></Link></div></div><div className="deal-handoff-complete"><CheckCircle2 size={22} /><div><strong>Project hand-off complete</strong><p>Project created and deal linked. Customer, owner and available team information transferred.</p></div></div></>}</>;
+      const projectAction = hasProjects
+        ? (project ? <Link className="btn-primary btn-sm" to={`/crm/projects/${encodeURIComponent(project.id)}`}><FolderPlus size={15} />View Project</Link> : <button className="btn-primary btn-sm" disabled={deal.stage !== 'Won' || Boolean(referenceError)} title={deal.stage !== 'Won' ? 'Save this deal as Won to create a project' : undefined} onClick={open}><FolderPlus size={15} />Create Project</button>)
+        : null;
+      const related = <><dl className="deal-info-list"><div><dt>Source Lead</dt><dd>{deal.leadId != null ? <Link to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>{sourceLead?.leadNumber || deal.leadNumber || deal.leadId}</Link> : 'No source lead linked'}</dd></div>{hasProjects && <div><dt>Project</dt><dd>{project ? <Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>{project.projectNumber} <span className="deal-stage">{project.status}</span></Link> : 'Not created'}</dd></div>}<div><dt>Created On</dt><dd>{date(deal.createdAt)}</dd></div></dl>{hasProjects && referenceError && <p role="alert" className="text-rose-600 text-xs">{referenceError}</p>}{hasProjects && project && <><div className="deal-linked-note"><Link2 size={20} /><div><strong>Project Linked</strong><p>This deal has been converted to a project.</p><Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>Open {project.projectNumber} <ArrowRight size={12} /></Link></div></div><div className="deal-handoff-complete"><CheckCircle2 size={22} /><div><strong>Project hand-off complete</strong><p>Project created and deal linked. Customer, owner and available team information transferred.</p></div></div></>}</>;
       return <>
         <header className="deal-detail-header"><nav aria-label="Breadcrumb"><Link to="/crm/deals">CRM</Link><span> / </span><Link to="/crm/deals">Deals</Link><span> / {deal.dealNumber || deal.id}</span></nav><div className="deal-detail-heading"><div><p className="deal-eyebrow">Deal Detail</p><h1>{deal.name}</h1><div className="deal-detail-subtitle"><span>{deal.dealNumber || deal.id}</span><span className="deal-stage" data-won={deal.stage === 'Won'}>{deal.stage}</span>{deal.stage === 'Won' && <Trophy size={18} className="text-amber-500" />}<span>{customerName}</span></div></div><div className="deal-header-actions"><Link to="/crm/deals" className="btn-outline btn-sm"><ArrowLeft size={14} />Back to Deals</Link><button className="btn-outline btn-sm" onClick={() => onEdit(deal)}><Pencil size={14} />Edit</button>{projectAction}<details className="deal-more"><summary className="btn-outline btn-sm"><MoreHorizontal size={15} />More</summary><div><Link to="/crm/deals"><ArrowLeft size={14} />Back to Deals</Link><button disabled={Boolean(project) || Boolean(referenceError)} title={project ? 'Linked projects must retain their source deal' : undefined} onClick={() => onDelete(deal)}>Delete Deal</button></div></details></div></div></header>
         {/* BUG-034: an open deal whose contract has lapsed is flagged, not left looking covered. */}
-        {(deal.expiredContracts || []).length > 0 && (
+        {hasContracts && (deal.expiredContracts || []).length > 0 && (
           <div role="alert" className="mx-0 my-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">
             <strong>Contract expired on an open deal:</strong>{' '}
             {deal.expiredContracts.map((c) => `${c.contractNumber} (ended ${date(c.endDate)})`).join(', ')}. Renew the contract or close this deal.
           </div>
         )}
-        <div className="deal-detail-tabs" role="tablist" aria-label="Deal sections">{['Overview', 'Products', 'Activities', 'Documents', 'Quotations', 'Tasks', 'Related'].map((name) => {
-          const count = { Products: products.length, Activities: activities.length, Documents: documents.length, Quotations: linkedQuotes.length, Tasks: linkedTasks.length, Related: contracts.length + Number(Boolean(project)) + Number(deal.leadId != null) + Number(Boolean(customer || deal.client)) }[name];
+        <div className="deal-detail-tabs" role="tablist" aria-label="Deal sections">{['Overview', 'Products', 'Activities', 'Documents', 'Quotations', 'Tasks', 'Related'].filter((name) => name !== 'Tasks' || hasTasksReminders).map((name) => {
+          const count = { Products: products.length, Activities: activities.length, Documents: documents.length, Quotations: linkedQuotes.length, Tasks: linkedTasks.length, Related: (hasContracts ? contracts.length : 0) + (hasProjects ? Number(Boolean(project)) : 0) + Number(deal.leadId != null) + Number(Boolean(customer || deal.client)) }[name];
           return <button key={name} id={`deal-tab-${name}`} role="tab" aria-selected={tab === name} aria-controls="deal-tab-panel" tabIndex={tab === name ? 0 : -1} onKeyDown={(event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...event.currentTarget.parentElement.children]; const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (buttons.indexOf(event.currentTarget) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); }} onClick={() => setTab(name)}>{name}{count != null && <span>{count}</span>}</button>;
         })}</div>
         <div role="tabpanel" id="deal-tab-panel" aria-labelledby={`deal-tab-${tab}`}>
-          {tab === 'Overview' && <div className="deal-overview-grid"><Panel title="Deal Information"><dl className="deal-info-list">{[['Customer', customerName], ['Contact Person', contactPerson], ['Email', email ? <a href={`mailto:${email}`}>{email}</a> : null], ['Phone', phone ? <a href={`tel:${phone}`}>{phone}</a> : null], ['Deal Value', money(deal.price || deal.value)], ['Expected Close Date', date(expectedCloseDate)], ['Source', source], ['Owner', deal.assignedUser || deal.owner], ['Team', team], ['Stage', deal.stage]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Panel><div className="deal-detail-stack"><Panel title="Summary" action={<button aria-label="Edit summary" onClick={() => openEditor('Summary', { title: deal.description || deal.notes || '' })}><Pencil size={14} /></button>}><p className="deal-summary-text">{deal.description || deal.notes || 'Add a summary of the customer requirements and next steps.'}</p></Panel></div><div className="deal-detail-stack"><Panel title="Quick Actions"><div className="deal-quick-actions">{projectAction}<button className="btn-outline btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><FileText size={16} />Create Contract</button></div>{deal.stage !== 'Won' && !project && <p className="deal-action-hint">Project creation is available when the deal is Won.</p>}</Panel><Panel title="Related Information">{related}</Panel></div></div>}
+          {tab === 'Overview' && <div className="deal-overview-grid"><Panel title="Deal Information"><dl className="deal-info-list">{[['Customer', customerName], ['Contact Person', contactPerson], ['Email', email ? <a href={`mailto:${email}`}>{email}</a> : null], ['Phone', phone ? <a href={`tel:${phone}`}>{phone}</a> : null], ['Deal Value', money(deal.price || deal.value)], ['Expected Close Date', date(expectedCloseDate)], ['Source', source], ['Owner', deal.assignedUser || deal.owner], ['Team', team], ['Stage', deal.stage]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Panel><div className="deal-detail-stack"><Panel title="Summary" action={<button aria-label="Edit summary" onClick={() => openEditor('Summary', { title: deal.description || deal.notes || '' })}><Pencil size={14} /></button>}><p className="deal-summary-text">{deal.description || deal.notes || 'Add a summary of the customer requirements and next steps.'}</p></Panel></div><div className="deal-detail-stack">{(hasProjects || hasContracts) && <Panel title="Quick Actions"><div className="deal-quick-actions">{projectAction}{hasContracts && <button className="btn-outline btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><FileText size={16} />Create Contract</button>}</div>{hasProjects && deal.stage !== 'Won' && !project && <p className="deal-action-hint">Project creation is available when the deal is Won.</p>}</Panel>}<Panel title="Related Information">{related}</Panel></div></div>}
           {tab === 'Products' && <Panel title={`Products (${products.length})`}>{productTable}</Panel>}
           {tab === 'Activities' && <Panel title="Activities" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Activity')}><Plus size={14} />Add Activity</button>}><ActivitiesTimeline activities={activities} /></Panel>}
           {tab === 'Documents' && <Panel title={`Documents (${documents.length})`} action={<label className="btn-primary btn-sm cursor-pointer"><Upload size={14} />Upload Document<input aria-label="Upload document" type="file" className="sr-only" onChange={upload} /></label>}><DocumentsTable documents={documents} onRemove={(item) => setRemoval({ type: 'Document', item })} /><p className="deal-action-hint">Maximum file size: 25 MB.</p></Panel>}
-          {tab === 'Quotations' && <Panel title={`Quotations (${linkedQuotes.length})`} action={<button className="btn-primary btn-sm" onClick={createQuote}><Plus size={14} />Create Quotation</button>}><QuotationsTable quotations={linkedQuotes} /></Panel>}
-          {tab === 'Tasks' && <Panel title={`Tasks (${linkedTasks.length})`}><TasksTable tasks={linkedTasks} onEdit={(task) => openEditor('Task', task)} onRemove={(item) => setRemoval({ type: 'Task', item })} /></Panel>}
-          {tab === 'Related' && <div className="deal-detail-stack"><Panel title="Related Records"><RelatedCards deal={deal} project={project} customer={customer} /></Panel><Panel title="Contract Drafts" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><Plus size={14} />Create Contract</button>}>{contracts.length ? <ul className="deal-record-list">{contracts.map((contract) => <li key={contract.id}><FileText size={18} /><div><strong>{contract.contractNumber ? <Link to={`/crm/contracts/${encodeURIComponent(contract.id)}`}>{contract.contractNumber}</Link> : null} {contract.description || contract.title}</strong><p>{contract.status} · {date(contract.createdAt)}</p><p className="whitespace-pre-wrap">{contract.terms}</p><a download={`${contract.title}.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${contract.title}\nDeal: ${deal.dealNumber || deal.id}\nCustomer: ${deal.client}\nStatus: Draft\n\n${contract.terms}`)}`}>Download draft</a></div></li>)}</ul> : <Empty>No contract drafts created yet.</Empty>}</Panel></div>}
+          {tab === 'Quotations' && <Panel title={`Quotations (${linkedQuotes.length})`} action={hasPartiesProducts ? <button className="btn-primary btn-sm" onClick={createQuote}><Plus size={14} />Create Quotation</button> : null}><QuotationsTable quotations={linkedQuotes} /></Panel>}
+          {tab === 'Tasks' && hasTasksReminders && <Panel title={`Tasks (${linkedTasks.length})`}><TasksTable tasks={linkedTasks} onEdit={(task) => openEditor('Task', task)} onRemove={(item) => setRemoval({ type: 'Task', item })} /></Panel>}
+          {tab === 'Related' && <div className="deal-detail-stack"><Panel title="Related Records"><RelatedCards deal={deal} project={hasProjects ? project : null} customer={customer} /></Panel>{hasContracts && <Panel title="Contract Drafts" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><Plus size={14} />Create Contract</button>}>{contracts.length ? <ul className="deal-record-list">{contracts.map((contract) => <li key={contract.id}><FileText size={18} /><div><strong>{contract.contractNumber ? <Link to={`/crm/contracts/${encodeURIComponent(contract.id)}`}>{contract.contractNumber}</Link> : null} {contract.description || contract.title}</strong><p>{contract.status} · {date(contract.createdAt)}</p><p className="whitespace-pre-wrap">{contract.terms}</p><a download={`${contract.title}.txt`} href={`data:text/plain;charset=utf-8,${encodeURIComponent(`${contract.title}\nDeal: ${deal.dealNumber || deal.id}\nCustomer: ${deal.client}\nStatus: Draft\n\n${contract.terms}`)}`}>Download draft</a></div></li>)}</ul> : <Empty>No contract drafts created yet.</Empty>}</Panel>}</div>}
         </div>
       </>;
     }} />
@@ -369,15 +401,17 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <label style={{ margin: 0, fontWeight: 600 }}>Product name *</label>
-              <button
-                type="button"
-                onClick={() => setIsCustomProduct((prev) => !prev)}
-                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
-              >
-                {isCustomProduct ? '← Choose from product list' : '+ Enter custom product'}
-              </button>
+              {hasPartiesProducts && (
+                <button
+                  type="button"
+                  onClick={() => setIsCustomProduct((prev) => !prev)}
+                  style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                >
+                  {isCustomProduct ? '← Choose from product list' : '+ Enter custom product'}
+                </button>
+              )}
             </div>
-            {!isCustomProduct ? (
+            {hasPartiesProducts && !isCustomProduct ? (
               <select
                 autoFocus
                 required

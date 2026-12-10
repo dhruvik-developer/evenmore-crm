@@ -79,9 +79,20 @@ import { LineItemEditor } from '../../../components/common/LineItemEditor';
 import { loadCrmTasks, saveCrmTasks, runLeadStageAutomation, TASK_SOURCE_AUTOMATION } from '../../../services/leadStageAutomation';
 import { emitCrmEvent, CRM_EVENT_TYPES } from '../../../services/crmEventNotifications';
 import { useAppStore } from '../../../stores/appStore';
-import { canOpenPath } from '../../../utils/navAccess';
+import { canOpenPath, hasPlanFeature } from '../../../utils/navAccess';
 import { completeTaskWithOutcome, NEXT_ACTION_LABELS, getLeadStageOrder } from '../../../services/taskCompletionService';
 import CompleteTaskModal from '../tasks/CompleteTaskModal';
+
+/** Fetch latest inventory items directly from the backend and normalize price fields. */
+async function fetchNormalizedInventoryItems() {
+  const res = await inventoryService.getItems({ page_size: 500 });
+  const rows = Array.isArray(res) ? res : (res?.results || res?.data || []);
+  return rows.map((it) => ({
+    ...it,
+    sellingPrice: Number(it.sellingPrice ?? it.selling_price ?? 0),
+    costPrice: Number(it.costPrice ?? it.cost_price ?? 0),
+  }));
+}
 
 const DETAIL_TABS = [
   'General',
@@ -1812,6 +1823,8 @@ function LeadAccountField({ lead, customers }) {
 }
 
 function QuotationsTab({ lead, onCountsChange, onActivity }) {
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
   const detailState = useLeadDetailState(lead);
   const linked = detailState.quotations || [];
   const storedProducts = detailState.products || [];
@@ -1850,19 +1863,14 @@ function QuotationsTab({ lead, onCountsChange, onActivity }) {
 
   async function loadLatestProductInventory() {
     try {
-      const res = await inventoryService.getItems({ page_size: 500 });
-      const rows = Array.isArray(res) ? res : (res?.results || res?.data || []);
-      setFreshInventoryItems(rows.map((it) => ({
-        ...it,
-        sellingPrice: Number(it.sellingPrice ?? it.selling_price ?? 0),
-        costPrice: Number(it.costPrice ?? it.cost_price ?? 0),
-      })));
+      setFreshInventoryItems(await fetchNormalizedInventoryItems());
     } catch {
       // Keep ERPContext items if direct fetch fails
     }
   }
 
   function openCreateModal() {
+    if (!hasPartiesProducts) return;
     refreshFormLead();
     loadLatestProductInventory();
     setValidUntil('15 Days');
@@ -2027,9 +2035,11 @@ function QuotationsTab({ lead, onCountsChange, onActivity }) {
           <button type="button" onClick={openUploadModal} className="btn-outline btn-sm flex items-center gap-1.5 cursor-pointer">
             <Upload size={13} strokeWidth={2.2} /> Upload Quotation
           </button>
-          <button type="button" onClick={openCreateModal} className="btn-primary btn-sm flex items-center gap-1.5 cursor-pointer">
-            <Plus size={13} strokeWidth={2.4} /> New Quotation
-          </button>
+          {hasPartiesProducts && (
+            <button type="button" onClick={openCreateModal} className="btn-primary btn-sm flex items-center gap-1.5 cursor-pointer">
+              <Plus size={13} strokeWidth={2.4} /> New Quotation
+            </button>
+          )}
         </div>
       </div>
       <div className="table-scroll">
@@ -2131,7 +2141,9 @@ function QuotationsTab({ lead, onCountsChange, onActivity }) {
             ))}
             {linked.length === 0 && (
               <tr>
-                <td colSpan={8} className="empty-row">No quotations for {lead?.name || 'this lead'} yet. Click New Quotation or Upload Quotation to add one.</td>
+                <td colSpan={8} className="empty-row">
+                  No quotations for {lead?.name || 'this lead'} yet. {hasPartiesProducts ? 'Click New Quotation or Upload Quotation to add one.' : 'Click Upload Quotation to add one.'}
+                </td>
               </tr>
             )}
           </tbody>
@@ -2588,9 +2600,29 @@ function GeneralTab({ lead, activities = [] }) {
 
 // ── 3. Users | Products Tab ──────────────────────────────────
 function UsersProductsTab({ lead, onCountsChange, onActivity }) {
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
   const initialState = useLeadDetailState(lead);
   const { users, products } = initialState;
-  const { items = [] } = useERP() || {};
+  const { items: erpInventoryItems = [] } = useERP() || {};
+  const [freshInventoryItems, setFreshInventoryItems] = useState(null);
+  const items = useMemo(
+    () => (Array.isArray(freshInventoryItems) ? freshInventoryItems : erpInventoryItems),
+    [freshInventoryItems, erpInventoryItems],
+  );
+  const loadLatestProductInventory = React.useCallback(async () => {
+    if (!hasPartiesProducts) return;
+    try {
+      setFreshInventoryItems(await fetchNormalizedInventoryItems());
+    } catch {
+      // Keep ERPContext items if direct fetch fails
+    }
+  }, [hasPartiesProducts]);
+  useEffect(() => {
+    if (hasPartiesProducts) {
+      loadLatestProductInventory();
+    }
+  }, [hasPartiesProducts, loadLatestProductInventory]);
   const teamMembers = useCrmStore((s) => s.teamMembers);
   const [isAddUserOpen, setIsAddUserOpen] = useState(false);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
@@ -2682,8 +2714,13 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
   }
 
   function openEditProduct(product) {
-    const matchedItem = items.find((i) => (product.itemId && String(i.id) === String(product.itemId)) || (i.name && i.name.toLowerCase() === (product.name || '').toLowerCase()));
-    setIsEditCustomProduct(!matchedItem && !!product.name);
+    if (hasPartiesProducts) {
+      loadLatestProductInventory();
+    }
+    const matchedItem = hasPartiesProducts
+      ? items.find((i) => (product.itemId && String(i.id) === String(product.itemId)) || (i.name && i.name.toLowerCase() === (product.name || '').toLowerCase()))
+      : null;
+    setIsEditCustomProduct(!hasPartiesProducts || (!matchedItem && !!product.name));
     setEditingProduct({
       id: product.id,
       itemId: product.itemId || matchedItem?.id || '',
@@ -2894,8 +2931,11 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
             <button
               type="button"
               onClick={() => {
+                if (hasPartiesProducts) {
+                  loadLatestProductInventory();
+                }
                 setProductDraft({ itemId: '', name: '', sku: '', price: '', qty: 1, status: 'Active', image: '' });
-                setIsCustomProduct(false);
+                setIsCustomProduct(!hasPartiesProducts);
                 setSkuTouched(false);
                 setIsAddProductOpen(true);
               }}
@@ -2920,15 +2960,17 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                 <div className="sm:col-span-2">
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-slate-700">Product Name</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsCustomProduct((prev) => !prev)}
-                      className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
-                    >
-                      {isCustomProduct ? '← Choose from inventory' : '+ Enter custom product'}
-                    </button>
+                    {hasPartiesProducts && (
+                      <button
+                        type="button"
+                        onClick={() => setIsCustomProduct((prev) => !prev)}
+                        className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
+                      >
+                        {isCustomProduct ? '← Choose from inventory' : '+ Enter custom product'}
+                      </button>
+                    )}
                   </div>
-                  {!isCustomProduct ? (
+                  {hasPartiesProducts && !isCustomProduct ? (
                     <select
                       value={productDraft.itemId || ''}
                       onChange={(event) => {
@@ -3109,15 +3151,17 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                 <div className="sm:col-span-2">
                   <div className="flex items-center justify-between mb-1.5">
                     <label className="text-xs font-semibold text-slate-700">Product Name</label>
-                    <button
-                      type="button"
-                      onClick={() => setIsEditCustomProduct((prev) => !prev)}
-                      className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
-                    >
-                      {isEditCustomProduct ? '← Choose from inventory' : '+ Enter custom product'}
-                    </button>
+                    {hasPartiesProducts && (
+                      <button
+                        type="button"
+                        onClick={() => setIsEditCustomProduct((prev) => !prev)}
+                        className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
+                      >
+                        {isEditCustomProduct ? '← Choose from inventory' : '+ Enter custom product'}
+                      </button>
+                    )}
                   </div>
-                  {!isEditCustomProduct ? (
+                  {hasPartiesProducts && !isEditCustomProduct ? (
                     <select
                       value={editingProduct.itemId || ''}
                       onChange={(event) => {
@@ -3381,6 +3425,10 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const navigate = useNavigate();
   const permissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
+  const hasTasksReminders = hasPlanFeature('tasks_reminders', planFeatures);
+  const canOpenParties = canOpenPath('/parties', permissions, currentUser, planFeatures);
   const isSuperOrAdmin = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin);
   const canEditLead = Boolean(isSuperOrAdmin || permissions.includes('edit_lead') || permissions.includes('*'));
   const canExportLead = Boolean(isSuperOrAdmin || permissions.includes('export_excel') || permissions.includes('*'));
@@ -3652,7 +3700,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
     { label: 'Products', value: detailCounts.products, icon: ShoppingBag, color: '#ec4899', bg: '#fdf2f8' },
     { label: 'Source', value: detailCounts.sources, icon: Globe, color: '#10b981', bg: '#f0fdf4' },
     { label: 'Files', value: detailCounts.files, icon: FileStack, color: '#8b5cf6', bg: '#f5f3ff' },
-    { label: 'Open Tasks', value: openTaskCount, icon: ListChecks, color: '#f59e0b', bg: '#fffbeb' },
+    ...(hasTasksReminders ? [{ label: 'Open Tasks', value: openTaskCount, icon: ListChecks, color: '#f59e0b', bg: '#fffbeb' }] : []),
     { label: 'Quotations', value: detailCounts.quotations ?? detailCounts.estimates, icon: Receipt, color: '#06b6d4', bg: '#ecfeff' },
   ];
 
@@ -3796,9 +3844,15 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             {customerId ? (
               <>
                 Customer:{' '}
-                <Link className="font-semibold text-blue-600 hover:underline" to={`/parties?view=${encodeURIComponent(customerId)}`}>
-                  {activeLeadData.customerCode ? `${activeLeadData.customerCode} · ` : ''}{activeLeadData.customerName || 'View customer'}
-                </Link>
+                {canOpenParties ? (
+                  <Link className="font-semibold text-blue-600 hover:underline" to={`/parties?view=${encodeURIComponent(customerId)}`}>
+                    {activeLeadData.customerCode ? `${activeLeadData.customerCode} · ` : ''}{activeLeadData.customerName || 'View customer'}
+                  </Link>
+                ) : (
+                  <span className="font-semibold text-slate-700">
+                    {activeLeadData.customerCode ? `${activeLeadData.customerCode} · ` : ''}{activeLeadData.customerName || 'Customer linked'}
+                  </span>
+                )}
                 {activeLeadData.conversionDate && (
                   <span className="text-slate-500"> · Won on {new Date(activeLeadData.conversionDate).toLocaleDateString('en-GB')}{activeLeadData.convertedBy ? ` by ${activeLeadData.convertedBy}` : ''}</span>
                 )}
@@ -3806,7 +3860,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             ) : 'No customer linked'}
           </span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {canMoveLead && !isLostStage && (!isWonStage || !customerId) && (
+            {canMoveLead && !isLostStage && (!isWonStage || (hasPartiesProducts && !customerId)) && (
               <button type="button" onClick={handleMarkWon} disabled={winning} className="btn-outline h-8 px-3 rounded-lg text-xs font-semibold disabled:opacity-50">
                 {winning ? 'Saving…' : (isWonStage ? 'Create / link customer' : 'Mark as Won')}
               </button>
@@ -3894,7 +3948,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
       </div>
 
       <div role="tablist" aria-label="Lead sections" className="flex items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card-alt p-1.5 shadow-xs scrollbar-none">
-        {DETAIL_TABS.map((tab) => {
+        {DETAIL_TABS.filter((tab) => tab !== 'Tasks' || hasTasksReminders).map((tab) => {
           const isActive = activeTab === tab;
           const TabIcon = DETAIL_TAB_ICONS[tab];
           return (

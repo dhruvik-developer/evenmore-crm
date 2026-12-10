@@ -104,6 +104,8 @@ export function SuperAdminAccessControlPage() {
 export function SuperAdminUsersPage() {
   const [users, setUsers] = useState([]);
   const [totalUsers, setTotalUsers] = useState(0);
+  const [tenants, setTenants] = useState([]);
+  const [selectedTenant, setSelectedTenant] = useState('');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
@@ -112,13 +114,16 @@ export function SuperAdminUsersPage() {
   const load = async (overrides = {}) => {
     const targetPage = overrides.page ?? page;
     const targetPageSize = overrides.pageSize ?? pageSize;
+    const targetTenant = overrides.tenantId ?? selectedTenant;
     setLoading(true);
     try {
-      const res = await superadminService.listUsers({
+      const params = {
         search,
         page: targetPage,
         page_size: targetPageSize,
-      });
+      };
+      if (targetTenant) params.clientId = targetTenant;
+      const res = await superadminService.listUsers(params);
       const list = res.results || res.data || res || [];
       setUsers(Array.isArray(list) ? list : []);
       setTotalUsers(res.count ?? (Array.isArray(list) ? list.length : 0));
@@ -126,6 +131,16 @@ export function SuperAdminUsersPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    superadminService
+      .listTenants({ page_size: 200 })
+      .then((res) => {
+        const list = res?.results || res?.data || res || [];
+        setTenants(Array.isArray(list) ? list : []);
+      })
+      .catch(() => setTenants([]));
+  }, []);
 
   useEffect(() => {
     load();
@@ -152,9 +167,9 @@ export function SuperAdminUsersPage() {
             load({ page: 1 });
           }
         }}
-        className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3 shadow-card"
+        className="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center gap-3 shadow-card"
       >
-        <div className="relative flex-1">
+        <div className="relative flex-1 min-w-[220px]">
           <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             value={search}
@@ -163,6 +178,27 @@ export function SuperAdminUsersPage() {
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
           />
         </div>
+        <select
+          value={selectedTenant}
+          onChange={(e) => {
+            const nextTenant = e.target.value;
+            setSelectedTenant(nextTenant);
+            if (page !== 1) {
+              setPage(1);
+            } else {
+              load({ tenantId: nextTenant, page: 1 });
+            }
+          }}
+          aria-label="Filter by tenant"
+          className="px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary min-w-[180px]"
+        >
+          <option value="">All Tenants</option>
+          {tenants.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
         <button
           type="submit"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
