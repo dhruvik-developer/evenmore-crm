@@ -3,6 +3,7 @@ import InfoBanner from '../../components/ui/InfoBanner';
 import AdministrationGuideButton from './AdministrationGuideButton';
 import KpiCard from '../../components/ui/KpiCard';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   adminSync,
@@ -834,15 +835,16 @@ export function UsersPage() {
   return (
     <div className="space-y-4" style={{ color: 'var(--text)' }}>
       {/* ── Toast Notification ─────────────────────────────────── */}
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[100] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
+      {toastMessage && createPortal(
+        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           {String(toastMessage).toLowerCase().includes('not') || String(toastMessage).toLowerCase().includes('failed') || String(toastMessage).toLowerCase().includes('required') || String(toastMessage).toLowerCase().includes('must') ? (
             <AlertTriangle size={18} className="text-rose-400 shrink-0" />
           ) : (
             <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
           )}
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── Breadcrumb & Page Header ───────────────────────────── */}
