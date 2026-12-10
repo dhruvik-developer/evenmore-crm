@@ -177,6 +177,10 @@ export default function LeadsPage() {
   const canCreateLead = Boolean(isSuperOrAdmin || permissions.includes('create_lead') || permissions.includes('*'));
   const canDeleteLead = Boolean(isSuperOrAdmin || permissions.includes('delete_lead') || permissions.includes('*'));
   const canEditLead = Boolean(isSuperOrAdmin || permissions.includes('edit_lead') || permissions.includes('*'));
+  // Same rule as the server: only these roles may hand a lead to someone else.
+  const canReassignLead = canEditLead && Boolean(
+    isSuperOrAdmin || ['reassign_crm_task', 'assign_task', 'manage_task_allocation', '*'].some((p) => permissions.includes(p))
+  );
   const canExportLead = Boolean(isSuperOrAdmin || permissions.includes('export_excel') || permissions.includes('*'));
 
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -640,7 +644,7 @@ export default function LeadsPage() {
         onCloseRecordAction={clearSelected}
         onDeleteRecord={canDeleteLead ? requestDeleteSelection : undefined}
         onPrint={canExportLead ? () => setIsPrintOpen(true) : undefined}
-        onBulkAssign={canEditLead ? () => setIsBulkAssignOpen(true) : undefined}
+        onBulkAssign={canReassignLead ? () => setIsBulkAssignOpen(true) : undefined}
       />
 
       {isPrintOpen && (

@@ -614,7 +614,40 @@ class StageTaskSerializer(BaseModelSerializer):
         return attrs
 
 
-class TaskSerializer(ApprovalFieldsMixin, BaseModelSerializer):
+class VisibleLeadDealMixin:
+    """``leadId`` / ``dealId`` may only name a lead or deal the caller can see.
+
+    Having a task or a deal on a lead is itself what makes the lead visible
+    (``access.lead_ids``), so linking one to a colleague's lead would grant
+    access to it. An id the caller cannot see fails exactly like one that does
+    not exist. The link a record already has may be sent back unchanged.
+    """
+
+    def _require_visible(self, record, field, can_see):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if record is None or user is None:
+            return record
+        if self.instance is not None and getattr(self.instance, f"{field}_id", None) == record.pk:
+            return record
+        if not can_see(user, record):
+            raise serializers.ValidationError(
+                f'Invalid pk "{record.pk}" - object does not exist.', code="does_not_exist"
+            )
+        return record
+
+    def validate_leadId(self, lead):
+        from . import access
+
+        return self._require_visible(lead, "lead", access.can_see_lead)
+
+    def validate_dealId(self, deal):
+        from . import access
+
+        return self._require_visible(deal, "deal", access.can_see_deal)
+
+
+class TaskSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSerializer):
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
@@ -959,7 +992,7 @@ def deal_is_open(deal):
     return deal is not None and deal.stage not in CLOSED_DEAL_STAGES
 
 
-class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
+class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSerializer):
     customerId = TenantPrimaryKeyRelatedField(
         source="party", model="masters.Party", required=False, allow_null=True
     )

@@ -347,6 +347,8 @@ class RefreshView(APIView):
             ).first()
         if user is None or user.status != "Active":
             raise NotAuthenticated("This account is not active.", code="ACCOUNT_INACTIVE")
+        if user.client.status != "Active" and not user.is_superuser:
+            raise NotAuthenticated("This workspace is not active.", code="TENANT_INACTIVE")
 
         set_current_client_id(user.client_id)
         session.last_seen_at = timezone.now()

@@ -201,8 +201,10 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         "export": ["view_lead", "export_excel"],
         "destroy": ["delete_lead"],
         "bulk_delete_action": ["delete_lead"],
-        "bulk_assign": ["edit_lead"],
-        "mark_lost": ["edit_lead"],
+        # Both hand leads to someone else, so both need the same right.
+        "bulk_assign": ["edit_lead", REASSIGN_PERMISSIONS],
+        # Losing a lead is a stage move, as winning one is.
+        "mark_lost": ["move_lead"],
         "mark_won": ["move_lead"],
         "reassign": [REASSIGN_PERMISSIONS],
         "request_approval": ["edit_lead"],
@@ -313,9 +315,12 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         services.annotate_lead_counters(lead.client_id, [lead])
         return lead
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         """api.md §9.3 -- returns ``{ lead, createdTasks: [] }`` so the UI can
         toast what the stage automation generated."""
+        from apps.core.permissions import require_permission
+
         partial = kwargs.pop("partial", False)
         lead = self.get_object()
         previous_stage_id = lead.stage_id
@@ -324,23 +329,22 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
         serializer = self.get_serializer(lead, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        target = serializer.validated_data.get("stage")
-        if (
-            target is not None
-            and previous_stage is not None
-            and previous_stage.is_lost
-            and not target.is_lost
-            and not services.is_crm_admin(request.user)
-        ):
-            raise PermissionDenied("Only an admin can reopen a lost lead.")
+        # Every check comes before the save: a 403 must not leave the change in.
+        services.check_lead_move(
+            request.user, previous_stage, serializer.validated_data.get("stage")
+        )
+        if "owner" in serializer.validated_data:
+            new_owner = serializer.validated_data["owner"]
+            if (new_owner.pk if new_owner else None) != lead.owner_id:
+                require_permission(
+                    request.user, REASSIGN_PERMISSIONS,
+                    "You don't have permission to change the lead's owner.",
+                )
         self.perform_update(serializer)
 
         lead.refresh_from_db()
         created_tasks = []
         if str(lead.stage_id) != str(previous_stage_id):
-            from apps.core.permissions import require_permission
-
-            require_permission(request.user, "move_lead")
             created_tasks = services.run_stage_automation(
                 lead, lead.stage, user=request.user
             )
@@ -387,10 +391,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     def mark_lost(self, request):
         """``POST /crm/leads/mark-lost/ {ids, lostReasonId?}`` -- what the Leads
         list offers instead of Delete. Each lead moves to the Lost stage and
-        its deal to the pipeline's Lost column, where an admin can reopen it."""
-        from apps.core.permissions import require_permission
-
-        require_permission(request.user, ("move_lead", "edit_lead", "delete_lead"))
+        its deal to the pipeline's Lost column, where an admin can reopen it.
+        Only leads the caller can see are touched."""
         ids = request.data.get("ids") or []
         if not isinstance(ids, list) or not ids:
             raise ValidationFailed("Pick at least one lead.", field_errors={"ids": ["Required."]})
@@ -400,7 +402,9 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             reason = LostReason.objects.filter(
                 client_id=request.client_id, pk=reason_id, deleted_at__isnull=True
             ).first()
-        leads = list(Lead.objects.filter(pk__in=ids, client_id=request.client_id, deleted_at__isnull=True))
+        leads = list(self.get_queryset().filter(pk__in=ids))
+        if not leads:
+            raise NotFound("No matching leads found.")
         for lead in leads:
             services.mark_lead_lost(lead, lost_reason=reason, user=request.user)
         services.annotate_lead_counters(request.client_id, leads)
@@ -869,7 +873,7 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         if not lead_ids:
             raise ValidationFailed("leadIds list cannot be empty.", field_errors={"leadIds": ["Please select at least one lead."]})
 
-        leads = list(Lead.objects.filter(pk__in=lead_ids, client_id=request.client_id, deleted_at__isnull=True))
+        leads = list(self.get_queryset().filter(pk__in=lead_ids))
         if not leads:
             raise NotFound("No matching active leads found for reassignment.")
 
@@ -1770,6 +1774,14 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         target = serializer.validated_data.get("stage", previous)
         if previous == "Lost" and target != "Lost" and not services.is_crm_admin(self.request.user):
             raise PermissionDenied("Only an admin can reopen a lost deal.")
+        lead = serializer.validated_data.get("lead", serializer.instance.lead)
+        if target != previous and lead is not None:
+            # The lead follows its deal: a lost one is reopened by an admin only.
+            services.check_reopen_allowed(
+                self.request.user,
+                lead.stage,
+                services.lead_stage_after_deal_move(lead, target, previous),
+            )
         deal = super().perform_update(serializer)
         if deal.stage != previous:
             is_closed_stage = deal.stage in ("Won", "Lost") or Stage.objects.filter(

@@ -138,6 +138,14 @@ def deal_ids(user, leads=None):
     return ids
 
 
+def can_see_lead(user, lead):
+    return sees_all(user) or lead.pk in lead_ids(user)
+
+
+def can_see_deal(user, deal):
+    return sees_all(user) or deal.pk in deal_ids(user)
+
+
 def project_ids(user):
     deals = deal_ids(user)
     return set(

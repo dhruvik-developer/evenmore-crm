@@ -414,9 +414,39 @@ def change_lead_stage(lead, target_stage, *, user=None, due_at=None):
     )
 
     created = run_stage_automation(lead, target_stage, user=user, due_at=due_at)
+    # Lost / Won / reopened: the lead's deals follow.
+    sync_deals_after_lead_move(lead, previous, user=user)
     # A won lead becomes (or links to) a customer in the same transaction.
     conversion.convert_if_won(lead, user=user)
     return lead, created
+
+
+def check_reopen_allowed(user, previous, target):
+    """A lost lead leaves the Lost stage only for an admin, whichever screen
+    (lead, task or deal) the move comes from."""
+    if (
+        previous is not None
+        and previous.is_lost
+        and target is not None
+        and not target.is_lost
+        and not is_crm_admin(user)
+    ):
+        from apps.core.exceptions import PermissionDenied
+
+        raise PermissionDenied("Only an admin can reopen a lost lead.")
+
+
+def check_lead_move(user, previous, target):
+    """Whether ``user`` may move a lead from ``previous`` to ``target``.
+
+    Called before anything is saved, so a refusal leaves the lead as it was.
+    """
+    from apps.core.permissions import require_permission
+
+    if target is None or previous_id_equals(previous, target):
+        return
+    check_reopen_allowed(user, previous, target)
+    require_permission(user, "move_lead")
 
 
 def previous_id_equals(previous, target):
@@ -518,7 +548,8 @@ def complete_task(
       tasks the stage creates are due on ``follow_up_at`` when it is given.
 
     ``move-next-stage`` is refused while a required task of the current stage
-    is still open.
+    is still open, and for a ``user`` who may not make that move on the lead
+    itself (``check_lead_move``).
     """
     if task.status == "Completed":
         from apps.core.exceptions import Conflict, Codes
@@ -531,7 +562,11 @@ def complete_task(
             field_errors={"nextAction": ["Maximum repeat attempts reached for this stage task."]},
         )
 
+    target = None
     if next_action == "move-next-stage" and task.lead_id:
+        target = resolve_target_stage(task.lead, target_stage)
+        if user is not None:
+            check_lead_move(user, task.lead.stage, target)
         blocking = list(open_required_tasks(task.lead, exclude=task).values_list("title", flat=True))
         if blocking:
             from apps.core.exceptions import BusinessRuleViolation
@@ -557,7 +592,6 @@ def complete_task(
 
     if next_action == "move-next-stage" and task.lead_id:
         lead = task.lead
-        target = resolve_target_stage(lead, target_stage)
         if target is not None:
             # Advancing runs the target stage's own automation, per api.md §9.3.
             lead, created_tasks = change_lead_stage(
@@ -948,6 +982,40 @@ def sync_deals_after_lead_move(lead, previous_stage, *, user=None):
         _move_lead_deals(lead, "Open", user=user, only_from=CLOSED_DEAL_STAGES, reason=reason)
 
 
+def lead_stage_after_deal_move(lead, deal_stage, previous):
+    """The stage ``lead`` moves to when its deal goes from ``previous`` to
+    ``deal_stage``, or ``None`` when it stays where it is."""
+    if lead is None or lead.deleted_at is not None:
+        return None
+    current = lead.stage
+    current_is_lost = bool(current and current.is_lost)
+    current_is_won = bool(current and current.is_won)
+    matched_stage = Stage.objects.filter(
+        client_id=lead.client_id,
+        name__iexact=(deal_stage or "").strip(),
+        deleted_at__isnull=True,
+    ).first()
+    if deal_stage == "Lost" or (matched_stage and matched_stage.is_lost):
+        if current_is_lost:
+            return None
+        return matched_stage or closing_stage(lead.client_id, lost=True)
+    if deal_stage == "Won" or (matched_stage and matched_stage.is_won):
+        if current_is_won:
+            return None
+        return matched_stage or closing_stage(lead.client_id, lost=False)
+    if matched_stage is not None:
+        if current and current.id == matched_stage.id:
+            return None
+        return matched_stage
+    if (
+        previous in CLOSED_DEAL_STAGES
+        and deal_stage not in CLOSED_DEAL_STAGES
+        and (current_is_lost or current_is_won)
+    ):
+        return reopen_target(lead)
+    return None
+
+
 @transaction.atomic
 def sync_lead_after_deal_move(deal, previous, *, user=None):
     """A deal's stage moved: its lead follows.
@@ -957,38 +1025,12 @@ def sync_lead_after_deal_move(deal, previous, *, user=None):
     Returns the tasks the lead's stage automation created.
     """
     lead = deal.lead
-    if lead is None or lead.deleted_at is not None:
+    target = lead_stage_after_deal_move(lead, deal.stage, previous)
+    if target is None:
         return []
     current = lead.stage
     current_is_lost = bool(current and current.is_lost)
     current_is_won = bool(current and current.is_won)
-    matched_stage = Stage.objects.filter(
-        client_id=lead.client_id,
-        name__iexact=(deal.stage or "").strip(),
-        deleted_at__isnull=True,
-    ).first()
-    if deal.stage == "Lost" or (matched_stage and matched_stage.is_lost):
-        if current_is_lost:
-            return []
-        target = matched_stage or closing_stage(lead.client_id, lost=True)
-    elif deal.stage == "Won" or (matched_stage and matched_stage.is_won):
-        if current_is_won:
-            return []
-        target = matched_stage or closing_stage(lead.client_id, lost=False)
-    elif matched_stage is not None:
-        if current and current.id == matched_stage.id:
-            return []
-        target = matched_stage
-    elif (
-        previous in CLOSED_DEAL_STAGES
-        and deal.stage not in CLOSED_DEAL_STAGES
-        and (current_is_lost or current_is_won)
-    ):
-        target = reopen_target(lead)
-    else:
-        return []
-    if target is None:
-        return []
 
     if target.is_lost or target.is_won:
         if not (current_is_lost or current_is_won):

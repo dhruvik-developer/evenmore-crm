@@ -255,7 +255,8 @@ def resolve_client_features(client):
 
     Falls back to ``Plan`` matching ``client.plan`` by code/name if no
     ``Subscription`` row exists, and defaults core features to ``True`` when
-    an older plan record predates newly added catalogue keys.
+    an older plan record predates newly added catalogue keys. A core feature a
+    plan explicitly sets to ``False`` stays off.
     """
     from django.db.models import Q
     from apps.core.tenancy import bypass_rls_context
@@ -285,7 +286,7 @@ def resolve_client_features(client):
         return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
     return {
-        item["key"]: bool(plan_features.get(item["key"], False))
+        item["key"]: bool(plan_features.get(item["key"], item.get("core", False)))
         for item in SAAS_FEATURE_CATALOGUE
     }
 

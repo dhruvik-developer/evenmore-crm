@@ -88,6 +88,12 @@ class TenantJWTAuthentication(JWTAuthentication):
         if user.deleted_at is not None or user.status == "Deleted":
             raise NotAuthenticated("This account no longer exists.", code="TOKEN_INVALID")
 
+        # A suspended or cancelled workspace stops at once, not when its access
+        # tokens expire. Platform superusers are exempt, so suspending their
+        # home tenant cannot lock them out of reactivating it.
+        if not user.is_superuser and not _tenant_is_active(user.client_id):
+            raise NotAuthenticated("This workspace is not active.", code="TENANT_INACTIVE")
+
         # A signed-out session must stop working now, not when its access
         # token expires: logout, "sign out other devices", a password change
         # and deactivation all revoke the session row this token points at.
@@ -139,6 +145,17 @@ def _session_is_live(session_id, user):
     except (ValueError, ValidationError):
         # Not a UUID -- not a session this server issued.
         return False
+
+
+def _tenant_is_active(client_id):
+    from apps.core.tenancy import bypass_rls_context
+
+    from .models import Client
+
+    with bypass_rls_context():
+        return Client.objects.filter(
+            pk=client_id, status="Active", deleted_at__isnull=True
+        ).exists()
 
 
 def _resolve_superuser_tenant_id(raw_client_id):
