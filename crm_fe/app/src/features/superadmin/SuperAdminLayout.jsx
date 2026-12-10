@@ -163,7 +163,7 @@ export default function SuperAdminLayout() {
 
       {/* Main Content Area */}
       <div className="main-col">
-        <header className="topbar flex items-center justify-between px-5">
+        <header className="topbar flex items-center justify-between px-3 sm:px-5">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -231,7 +231,7 @@ export default function SuperAdminLayout() {
           </div>
         </header>
 
-        <main className="content pb-20">
+        <main className="content">
           <Outlet />
         </main>
       </div>

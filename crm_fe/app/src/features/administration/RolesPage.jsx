@@ -382,7 +382,7 @@ export function RolesPage() {
   };
 
   return (
-    <div className="min-h-screen text-slate-800 space-y-6" style={{ color: 'var(--text)' }}>
+    <div className="space-y-4" style={{ color: 'var(--text)' }}>
       {toastMessage && (
         <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200">
           <CheckCircle2 size={18} className="text-emerald-400" />

@@ -255,7 +255,7 @@ export default function CRMSystemSetupPage() {
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2 sm:gap-3 px-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 px-4">
             <CrmKpiCard label="Total Stages" value={leadStages.length} icon={Users} tone="blue" />
             <CrmKpiCard label="Active" value={leadActive} icon={ShieldCheck} tone="emerald" />
             <CrmKpiCard label="Inactive" value={leadInactive} icon={GitBranch} tone="rose" />

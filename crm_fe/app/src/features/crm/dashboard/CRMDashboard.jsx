@@ -292,7 +292,7 @@ export default function DashboardView() {
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Leads by Source</h3>
             <span style={{ fontSize: 11, fontWeight: 700, border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", color: "var(--text-secondary)" }}>This month</span>
           </div>
-          <div className="flex flex-wrap gap-3.5 items-center mt-2">
+          <div className="flex flex-wrap gap-3.5 items-center justify-center sm:justify-start mt-2">
             <div style={{ position: "relative", width: 150, height: 150, flexShrink: 0 }}>
               <svg viewBox="0 0 180 180" style={{ width: "100%", height: "100%" }}>
                 <circle cx="90" cy="90" r="62" fill="none" stroke="#eef2f7" strokeWidth="22" />
@@ -495,7 +495,7 @@ export default function DashboardView() {
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Quick Actions</h3>
           <p style={{ margin: "2px 0 12px", fontSize: 11, color: "var(--muted)" }}>Perform tasks with one click | {deals.length} deals</p>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, textAlign: "center" }}>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-center">
             {canCreateLead && canOpenLeads && (
               <button
                 type="button"

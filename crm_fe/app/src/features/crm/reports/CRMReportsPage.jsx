@@ -395,7 +395,7 @@ export default function CRMReportsPage() {
           <p className="text-[11px] text-slate-500">{new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {printSummary.map(([label, value]) => (
             <div key={label} className="rounded border border-slate-300 bg-slate-50 px-2.5 py-2 text-center">
               <div className="text-[11px] uppercase tracking-wide text-slate-500 font-bold">{label}</div>

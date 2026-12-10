@@ -560,7 +560,7 @@ export default function WebhooksPage() {
                 <label className="block text-xs font-semibold text-slate-600 uppercase mb-2">
                   Subscribed Event Topics
                 </label>
-                <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-200 rounded-lg">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-200 rounded-lg">
                   {AVAILABLE_EVENTS.map((ev) => (
                     <label
                       key={ev.id}

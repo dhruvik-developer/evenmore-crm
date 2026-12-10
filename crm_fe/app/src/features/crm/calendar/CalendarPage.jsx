@@ -501,8 +501,9 @@ export default function CalendarPage() {
           {loading && events.length === 0 ? (
             <div className="p-10 text-center text-xs text-muted">Loading calendar...</div>
           ) : view === 'month' ? (
-            <div>
-              <div className="grid grid-cols-7 border-b border-border bg-soft">
+            <div className="overflow-x-auto">
+              <div className="min-w-[600px]">
+                <div className="grid grid-cols-7 border-b border-border bg-soft">
                 {WEEKDAYS.map((day) => (
                   <div
                     key={day}
@@ -591,6 +592,7 @@ export default function CalendarPage() {
                   );
                 })}
               </div>
+              </div>
             </div>
           ) : view === 'week' ? (
             <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-7 md:divide-y-0 md:divide-x">
@@ -603,7 +605,7 @@ export default function CalendarPage() {
                   <div
                     key={ymd}
                     onClick={() => setSelectedDate(ymd)}
-                    className={`min-h-[340px] p-2 transition cursor-pointer ${
+                    className={`min-h-[90px] md:min-h-[340px] p-2 transition cursor-pointer ${
                       isSelected ? 'bg-primary/5' : 'bg-card hover:bg-card-hover/50'
                     }`}
                   >

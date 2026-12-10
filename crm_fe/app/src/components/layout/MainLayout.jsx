@@ -184,7 +184,7 @@ export default function MainLayout() {
       <NotificationsProvider>
         <div className="main-col">
           <Topbar />
-          <main className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
+          <main className={`content${isErpRoute ? ' erp-scope' : ''}`}>
             <RouteBreadcrumbs />
             <RouteAccessGuard>
               <Suspense

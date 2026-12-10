@@ -1318,7 +1318,7 @@ body {
    Preferences on Administration > Settings (BUG-065). Scrolling to the end of
    any page leaves this much clear space under its content. */
 .content {
-  padding-bottom: 88px;
+  padding-bottom: 64px;
 }
 
 /* Keep the page itself from scrolling sideways; wide
@@ -2972,6 +2972,8 @@ dialog::backdrop {
 }
 
 @media (max-width: 640px) {
+  .modal-overlay { padding: 10px; }
+  .builder-properties-overlay { padding: 12px; }
   .lead-create-modal-body { grid-template-columns: 1fr; }
   .lead-create-photo-field { grid-column: auto; grid-row: auto; }
   .lead-create-modal-actions { align-items: stretch; flex-direction: column; }

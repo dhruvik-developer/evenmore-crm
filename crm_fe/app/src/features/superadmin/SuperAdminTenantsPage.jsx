@@ -638,7 +638,7 @@ export default function SuperAdminTenantsPage() {
                     </select>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Duration (Days)
@@ -904,7 +904,7 @@ export default function SuperAdminTenantsPage() {
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
                     Billing Cycle
@@ -939,7 +939,7 @@ export default function SuperAdminTenantsPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
                     Extend / Duration (Days)
