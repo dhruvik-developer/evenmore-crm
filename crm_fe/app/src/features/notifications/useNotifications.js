@@ -300,11 +300,12 @@ export function useNotificationFeed() {
 /** The shared feed plus this caller's own search / type / module filters. */
 export function useNotifications() {
   const {
-    allNotifications,
+    allNotifications: rawNotifications,
     markAsRead,
     markAllRead,
     openNotification,
   } = useNotificationFeed();
+  const allNotifications = Array.isArray(rawNotifications) ? rawNotifications : [];
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'unread' | 'alerts' | 'tasks'
   const [moduleFilter, setModuleFilter] = useState('all'); // 'all' | 'system' | 'hr' | 'inventory' | ...

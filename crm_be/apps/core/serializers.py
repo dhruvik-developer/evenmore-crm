@@ -191,9 +191,10 @@ class TenantPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
 
         request = self.context.get("request")
         client_id = (
-            getattr(request, "client_id", None)
-            or getattr(getattr(request, "user", None), "client_id", None)
+            self.context.get("client_id")
             or get_current_client_id()
+            or getattr(request, "client_id", None)
+            or getattr(getattr(request, "user", None), "client_id", None)
         )
         if client_id is not None and hasattr(queryset.model, "client_id"):
             queryset = queryset.filter(client_id=client_id)

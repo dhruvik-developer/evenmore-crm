@@ -79,6 +79,7 @@ import { LineItemEditor } from '../../../components/common/LineItemEditor';
 import { loadCrmTasks, saveCrmTasks, runLeadStageAutomation, TASK_SOURCE_AUTOMATION } from '../../../services/leadStageAutomation';
 import { emitCrmEvent, CRM_EVENT_TYPES } from '../../../services/crmEventNotifications';
 import { useAppStore } from '../../../stores/appStore';
+import { canOpenPath } from '../../../utils/navAccess';
 import { completeTaskWithOutcome, NEXT_ACTION_LABELS, getLeadStageOrder } from '../../../services/taskCompletionService';
 import CompleteTaskModal from '../tasks/CompleteTaskModal';
 
@@ -1379,6 +1380,13 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
   const [formError, setFormError] = useState('');
   const [completeId, setCompleteId] = useState(null);
   const currentUser = useAppStore((s) => s.currentUser);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const canCreateTask = Boolean(
+    currentUser?.isSuperuser ||
+    currentUser?.isAdmin ||
+    permissions.includes('create_task') ||
+    permissions.includes('*')
+  );
   /** The task-list payload for what the editor holds. */
   function crmTaskFromEditor() {
     const assigneeId = teamMembers.find((m) => String(m.name || '').trim() === String(form.assignee || '').trim())?.id;
@@ -1621,15 +1629,17 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
       <div className="flex items-center justify-between px-4 sm:px-5 py-3">
         <h3 className="text-[15px] font-bold text-slate-900">Tasks</h3>
-        <button
-          type="button"
-          onClick={openCreate}
-          title="Add Lead Task"
-          aria-label="Add Lead Task"
-          className="p-1.5 text-muted hover:text-primary hover:bg-card-hover rounded-lg cursor-pointer transition-colors"
-        >
-          <Plus size={16} />
-        </button>
+        {canCreateTask && (
+          <button
+            type="button"
+            onClick={openCreate}
+            title="Add Lead Task"
+            aria-label="Add Lead Task"
+            className="p-1.5 text-muted hover:text-primary hover:bg-card-hover rounded-lg cursor-pointer transition-colors"
+          >
+            <Plus size={16} />
+          </button>
+        )}
       </div>
 
       <div className="flex items-center gap-2 px-4 sm:px-5 py-2.5 bg-rose-100/80 border-y border-rose-100">
@@ -2732,16 +2742,18 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-sm text-slate-900">Users ({filteredUsers.length})</h3>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedEmployeeId(availableEmployees[0]?.id || '');
-              setIsAddUserOpen(true);
-            }}
-            className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Plus size={14} /> Add User
-          </button>
+          {Boolean(useAppStore.getState().currentUser?.isSuperuser || useAppStore.getState().currentUser?.isAdmin || (useAppStore.getState().permissions || []).includes('edit_lead') || (useAppStore.getState().permissions || []).includes('*')) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedEmployeeId(availableEmployees[0]?.id || '');
+                setIsAddUserOpen(true);
+              }}
+              className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Plus size={14} /> Add User
+            </button>
+          )}
         </div>
 
         {isAddUserOpen && (
@@ -2878,18 +2890,20 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
       <div className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-xs">
         <div className="flex items-center justify-between mb-4">
           <h3 className="font-bold text-sm text-slate-900">Products ({filteredProducts.length})</h3>
-          <button
-            type="button"
-            onClick={() => {
-              setProductDraft({ itemId: '', name: '', sku: '', price: '', qty: 1, status: 'Active', image: '' });
-              setIsCustomProduct(false);
-              setSkuTouched(false);
-              setIsAddProductOpen(true);
-            }}
-            className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-          >
-            <Plus size={14} /> Add Product
-          </button>
+          {Boolean(useAppStore.getState().currentUser?.isSuperuser || useAppStore.getState().currentUser?.isAdmin || (useAppStore.getState().permissions || []).includes('edit_lead') || (useAppStore.getState().permissions || []).includes('*')) && (
+            <button
+              type="button"
+              onClick={() => {
+                setProductDraft({ itemId: '', name: '', sku: '', price: '', qty: 1, status: 'Active', image: '' });
+                setIsCustomProduct(false);
+                setSkuTouched(false);
+                setIsAddProductOpen(true);
+              }}
+              className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+            >
+              <Plus size={14} /> Add Product
+            </button>
+          )}
         </div>
 
         {isAddProductOpen && (
@@ -3391,9 +3405,12 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const storeMembers = useCrmStore((s) => s.teamMembers);
   // A task deep link (`?task=<id>`, from a notification or global search)
   // opens the lead on its Tasks tab.
-  const [activeTab, setActiveTab] = useState(() => (
-    new URLSearchParams(window.location.search).get('task') ? 'Tasks' : 'Users & Products'
-  ));
+  const [activeTab, setActiveTab] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('task')) return 'Tasks';
+    const requested = params.get('tab');
+    return requested && DETAIL_TABS.includes(requested) ? requested : 'General';
+  });
   const { refreshFromBackend, showToast } = useERP() || {};
   const [isConverted, setIsConverted] = useState(Boolean(lead?.convertedDealId || lead?.converted_deal || lead?.party || lead?.status === 'Converted'));
   const [isExportOpen, setIsExportOpen] = useState(false);
@@ -3773,7 +3790,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             actually converted says "Converted"; show the deal number, not its id. */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <span>
-            {convertedDeal ? <>{isConverted ? 'Converted to Deal' : 'Pipeline Deal'}: {convertedDeal.dealNumber || convertedDeal.title || 'Deal'}{convertedDeal.stage ? ` (${convertedDeal.stage})` : ''} <Link className="ml-2 text-blue-600 hover:underline" to={`/crm/deals?deal=${encodeURIComponent(convertedDeal.id)}`}>View Deal</Link></> : 'Not converted / No Deal'}
+            {convertedDeal ? <>{isConverted ? 'Converted to Deal' : 'Pipeline Deal'}: {convertedDeal.dealNumber || convertedDeal.title || 'Deal'}{convertedDeal.stage ? ` (${convertedDeal.stage})` : ''} {canOpenPath('/crm/deals', useAppStore.getState().permissions || [], useAppStore.getState().currentUser, useAppStore.getState().planFeatures) && <Link className="ml-2 text-blue-600 hover:underline" to={`/crm/deals?deal=${encodeURIComponent(convertedDeal.id)}`}>View Deal</Link>}</> : 'Not converted / No Deal'}
           </span>
           <span>
             {customerId ? (

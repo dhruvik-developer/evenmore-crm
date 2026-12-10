@@ -334,7 +334,11 @@ export function UsersPage() {
     grantedPermissions.includes('manage_roles')
   );
   const canManageRoles = isAdmin && grantedPermissions.includes('manage_roles');
-  const canCreateStaff = Boolean(currentUser?.isSuperuser);
+  const canCreateStaff = Boolean(
+    currentUser?.isSuperuser ||
+    isAdmin ||
+    grantedPermissions.includes('create_staff')
+  );
 
   // The permission catalogue the server will actually enforce.
   const [permissionModules, setPermissionModules] = useState([]);

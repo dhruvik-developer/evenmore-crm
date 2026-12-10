@@ -108,10 +108,11 @@ def _me_payload(user, request=None):
         permissions = sorted(Permission.objects.values_list("id", flat=True))
     else:
         permissions = sorted(user.effective_permissions())
+    client = getattr(request, "client", None) or user.client
     return {
         "user": MeUserSerializer(user).data,
         "permissions": permissions,
-        "tenant": TenantSerializer(user.client).data,
+        "tenant": TenantSerializer(client).data,
     }
 
 # ---------------------------------------------------------------------------

@@ -103,14 +103,25 @@ export function SuperAdminAccessControlPage() {
 
 export function SuperAdminUsersPage() {
   const [users, setUsers] = useState([]);
+  const [totalUsers, setTotalUsers] = useState(0);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
-  const load = async () => {
+  const load = async (overrides = {}) => {
+    const targetPage = overrides.page ?? page;
+    const targetPageSize = overrides.pageSize ?? pageSize;
     setLoading(true);
     try {
-      const res = await superadminService.listUsers({ search });
-      setUsers(res.results || res.data || res || []);
+      const res = await superadminService.listUsers({
+        search,
+        page: targetPage,
+        page_size: targetPageSize,
+      });
+      const list = res.results || res.data || res || [];
+      setUsers(Array.isArray(list) ? list : []);
+      setTotalUsers(res.count ?? (Array.isArray(list) ? list.length : 0));
     } finally {
       setLoading(false);
     }
@@ -119,7 +130,7 @@ export function SuperAdminUsersPage() {
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [page, pageSize]);
 
   return (
     <div className="space-y-5">
@@ -135,7 +146,11 @@ export function SuperAdminUsersPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          load();
+          if (page !== 1) {
+            setPage(1);
+          } else {
+            load({ page: 1 });
+          }
         }}
         className="bg-card rounded-2xl border border-border p-4 flex items-center gap-3 shadow-card"
       >
@@ -214,6 +229,19 @@ export function SuperAdminUsersPage() {
               )}
             </tbody>
           </table>
+        </div>
+        <div className="border-t border-border-subtle px-4 py-2">
+          <Pagination
+            total={totalUsers}
+            page={page}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 50, 100]}
+            onPageSizeChange={(sz) => {
+              setPageSize(sz);
+              setPage(1);
+            }}
+            onChange={(nextPage) => setPage(nextPage)}
+          />
         </div>
       </div>
     </div>

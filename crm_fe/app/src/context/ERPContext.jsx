@@ -356,7 +356,7 @@ export const ERPProvider = ({ children, }) => {
         if (requiredPermission && !(currentUser.isSuperuser || currentUser.isAdmin)
             && !canUse(requiredPermission, granted)) return false;
         const requiredRoute = COLLECTION_ROUTE_MAP[key];
-        return !requiredRoute || canOpenPath(requiredRoute, granted);
+        return !requiredRoute || canOpenPath(requiredRoute, granted, currentUser, appState.planFeatures);
     }, []);
 
     const canOverrideCreditLimit = useCallback(() => {

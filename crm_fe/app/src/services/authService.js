@@ -8,6 +8,7 @@
  */
 import { api } from './api';
 import { clearNotificationFeed } from './crmEventNotifications';
+import { useAppStore } from '../stores/appStore';
 import {
   saveStoredAuth,
   clearStoredAuth,
@@ -96,12 +97,18 @@ export async function login({ email, password, tenant, remember = true }) {
   }
 
   const user = normalizeUser(response.user);
+  const permissions = response.permissions || [];
+  const resolvedTenant = response.tenant || null;
+  const appStore = useAppStore.getState();
+  appStore.setCurrentUser(user);
+  appStore.setPermissions(permissions);
+  appStore.setPlanFeatures(resolvedTenant?.features || null);
   saveStoredAuth(token, { refreshToken: response.refresh, remember, user });
 
   return {
     user,
-    permissions: response.permissions || [],
-    tenant: response.tenant || null,
+    permissions,
+    tenant: resolvedTenant,
   };
 }
 

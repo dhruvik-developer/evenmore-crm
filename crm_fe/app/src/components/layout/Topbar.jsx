@@ -106,8 +106,13 @@ export default function Topbar() {
   const notificationsState = useNotifications();
   const totalUnreadCount = notificationsState.counts.unread;
 
+  const canUseChat = !isCustomer && Boolean(currentUser?.id) && canOpenPath('/crm/chat', grantedPermissions, currentUser, planFeatures);
+
   useEffect(() => {
-    if (isCustomer || !currentUser?.id) return undefined;
+    if (!canUseChat) {
+      setChatUnreadCount(0);
+      return undefined;
+    }
     let active = true;
     const refreshChatUnread = async () => {
       try {
@@ -132,7 +137,7 @@ export default function Topbar() {
       offRead();
       offRoom();
     };
-  }, [isCustomer, currentUser?.id]);
+  }, [canUseChat]);
 
   const storeShowToast = useAppStore((s) => s.showToast || s.setToast);
   const showToast = erp?.showToast || storeShowToast;
@@ -303,19 +308,21 @@ export default function Topbar() {
           {!isCustomer && (
             <>
               {/* Live Chat Shortcut */}
-              <Link
-                to="/crm/chat"
-                className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text flex items-center justify-center transition relative shadow-2xs"
-                aria-label={chatUnreadCount > 0 ? `Live Chat (${chatUnreadCount} unread)` : 'Live Chat'}
-                title="Live Chat"
-              >
-                <MessagesSquare size={16} />
-                {chatUnreadCount > 0 && (
-                  <span className="topbar-count-badge" aria-hidden="true">
-                    {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
-                  </span>
-                )}
-              </Link>
+              {canUseChat && (
+                <Link
+                  to="/crm/chat"
+                  className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text flex items-center justify-center transition relative shadow-2xs"
+                  aria-label={chatUnreadCount > 0 ? `Live Chat (${chatUnreadCount} unread)` : 'Live Chat'}
+                  title="Live Chat"
+                >
+                  <MessagesSquare size={16} />
+                  {chatUnreadCount > 0 && (
+                    <span className="topbar-count-badge" aria-hidden="true">
+                      {chatUnreadCount > 99 ? '99+' : chatUnreadCount}
+                    </span>
+                  )}
+                </Link>
+              )}
 
               {/* Messages & Tasks Shortcut */}
               {canOpenPath('/crm/tasks', grantedPermissions, currentUser, planFeatures) && (

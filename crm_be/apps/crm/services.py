@@ -1225,6 +1225,8 @@ def contract_from_estimate(estimate, *, user=None):
 @transaction.atomic
 def mark_lead_lost(lead, *, lost_reason=None, user=None):
     """The Leads list's "Mark as Lost": the lead moves to the Lost stage."""
+    if lead.party_id or lead.converted_deal_id or (lead.stage and lead.stage.is_won):
+        raise ValidationFailed("A converted or won lead cannot be marked as lost.")
     target = closing_stage(lead.client_id, lost=True)
     if target is None:
         raise ValidationFailed("No Lost stage is configured. Add one in CRM System Setup.")

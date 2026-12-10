@@ -122,15 +122,17 @@ export default function LeadCardGridView({
                     <Pin size={13} fill={isPinned ? "currentColor" : "none"} />
                   </button>
 
-                  <button
-                    type="button"
-                    className="h-7 w-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
-                    onClick={() => onRequestDelete?.(row)}
-                    aria-label={`Mark ${row.name} as lost`}
-                    title="Mark as Lost"
-                  >
-                    <XCircle size={14} />
-                  </button>
+                  {onRequestDelete && !(row.party || row.convertedDealId || row.status === "Converted") && (
+                    <button
+                      type="button"
+                      className="h-7 w-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors cursor-pointer"
+                      onClick={() => onRequestDelete?.(row)}
+                      aria-label={`Mark ${row.name} as lost`}
+                      title="Mark as Lost"
+                    >
+                      <XCircle size={14} />
+                    </button>
+                  )}
 
                   <button
                     type="button"

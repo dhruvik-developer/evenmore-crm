@@ -13,7 +13,7 @@
 import { create } from 'zustand';
 import { lazyStore, sessionCan } from '../services/lazyModules';
 import { useAppStore } from './appStore';
-import { canOpenPath } from '../utils/navAccess';
+import { canOpenPath, isFeatureEnabled } from '../utils/navAccess';
 import {
   crmSync,
   CRM_PULL_ORDER,
@@ -112,7 +112,7 @@ const useCrmStoreBase = create((set, get) => ({
         return !path || canOpenPath(path, permissions, currentUser, planFeatures);
       });
       const canSeeLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
-      const canSeeRoster = sessionCan(['view_task', 'view_pms']);
+      const canSeeRoster = sessionCan(['view_task', 'view_pms']) && isFeatureEnabled('/crm/tasks/allocation', planFeatures);
 
       const [collections, roster, stats] = await Promise.all([
         keysToPull.length ? crmSync.pullMany(keysToPull) : Promise.resolve({}),

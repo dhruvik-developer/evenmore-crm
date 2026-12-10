@@ -6,6 +6,7 @@ import { useCrmStore } from "../../../stores/crmStore";
 import { initials, describeError } from "../../../services/crmSync";
 import { useERP } from "../../../context/ERPContext";
 import { useAppStore } from "../../../stores/appStore";
+import { canOpenPath, canUse } from "../../../utils/navAccess";
 import { completeTaskWithOutcome, resolveLeadForTask, NEXT_ACTION_LABELS } from "../../../services/taskCompletionService";
 import CompleteTaskModal from "../tasks/CompleteTaskModal";
 import CreateLeadModal from "../leads/CreateLeadModal";
@@ -86,6 +87,14 @@ function formatShortINR(value) {
 export default function DashboardView() {
   const { formatCurrency, items } = useERP() || {};
   const currentUser = useAppStore((s) => s.currentUser);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canCreateLead = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin || canUse('create_lead', permissions));
+  const canOpenCalendar = canOpenPath('/crm/calendar', permissions, currentUser, planFeatures);
+  const canOpenTasks = canOpenPath('/crm/tasks', permissions, currentUser, planFeatures);
+  const canOpenReports = canOpenPath('/crm/reports', permissions, currentUser, planFeatures);
+  const canOpenLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
+  const canOpenDeals = canOpenPath('/crm/deals', permissions, currentUser, planFeatures);
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const tasks = useCrmStore((s) => s.tasks);
@@ -463,7 +472,9 @@ export default function DashboardView() {
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Today Calendar</h3>
-            <Link to="/crm/calendar" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
+            {canOpenCalendar && (
+              <Link to="/crm/calendar" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
+            )}
           </div>
           <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
             {calendar.length === 0 && (
@@ -485,69 +496,85 @@ export default function DashboardView() {
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Quick Actions</h3>
           <p style={{ margin: "2px 0 12px", fontSize: 11, color: "var(--muted)" }}>Perform tasks with one click | {deals.length} deals</p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, textAlign: "center" }}>
-            <button
-              type="button"
-              onClick={() => setIsCreateLeadOpen(true)}
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <UserPlus size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Lead</span>
-            </button>
-            <Link
-              to="/crm/tasks"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <ClipboardList size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Task</span>
-            </Link>
-            <Link
-              to="/crm/calendar"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
-                <Video size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Meeting</span>
-            </Link>
-            <Link
-              to="/crm/leads"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <Send size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Send Email</span>
-            </Link>
-            <Link
-              to="/crm/leads"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <Phone size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Log Call</span>
-            </Link>
-            <Link
-              to="/crm/reports"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-primary flex items-center justify-center shrink-0">
-                <FileText size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Reports</span>
-            </Link>
+            {canCreateLead && canOpenLeads && (
+              <button
+                type="button"
+                onClick={() => setIsCreateLeadOpen(true)}
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <UserPlus size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Lead</span>
+              </button>
+            )}
+            {canOpenTasks && (
+              <Link
+                to="/crm/tasks"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <ClipboardList size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Task</span>
+              </Link>
+            )}
+            {canOpenCalendar && (
+              <Link
+                to="/crm/calendar"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                  <Video size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Meeting</span>
+              </Link>
+            )}
+            {canOpenLeads && (
+              <Link
+                to="/crm/leads"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Send size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Send Email</span>
+              </Link>
+            )}
+            {canOpenLeads && (
+              <Link
+                to="/crm/leads"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Phone size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Log Call</span>
+              </Link>
+            )}
+            {canOpenReports && (
+              <Link
+                to="/crm/reports"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-primary flex items-center justify-center shrink-0">
+                  <FileText size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Reports</span>
+              </Link>
+            )}
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <Link to="/crm/leads" className="btn-primary h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition active:scale-[0.99] cursor-pointer flex items-center gap-1.5">
-              <Users size={14} /> Leads
-            </Link>
-            <Link to="/crm/deals" className="btn-outline h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer flex items-center justify-center">
-              Deals
-            </Link>
+            {canOpenLeads && (
+              <Link to="/crm/leads" className="btn-primary h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition active:scale-[0.99] cursor-pointer flex items-center gap-1.5">
+                <Users size={14} /> Leads
+              </Link>
+            )}
+            {canOpenDeals && (
+              <Link to="/crm/deals" className="btn-outline h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer flex items-center justify-center">
+                Deals
+              </Link>
+            )}
           </div>
         </div>
       </div>

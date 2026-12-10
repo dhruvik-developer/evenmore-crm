@@ -252,26 +252,30 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                             {row.party ? "Converted to Customer" : "Convert to Customer"}
                           </button>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onAddNote?.(row);
-                            }}
-                          >
-                            <NotebookPen size={16} />
-                            Add Note
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onOpenLead?.(row);
-                            }}
-                          >
-                            <Activity size={16} />
-                            Add Activity
-                          </button>
+                          {canEditLead && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  onAddNote?.(row);
+                                }}
+                              >
+                                <NotebookPen size={16} />
+                                Add Note
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  onOpenLead?.(row);
+                                }}
+                              >
+                                <Activity size={16} />
+                                Add Activity
+                              </button>
+                            </>
+                          )}
                         </div>,
                         document.body
                       )}
