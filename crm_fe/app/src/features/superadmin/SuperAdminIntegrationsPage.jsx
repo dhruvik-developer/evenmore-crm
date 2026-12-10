@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -66,6 +67,7 @@ function ProviderIcon({ providerKey, size = 14 }) {
 }
 
 export default function SuperAdminIntegrationsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [categories, setCategories] = useState([]);
   const [tenants, setTenants] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -201,9 +203,27 @@ export default function SuperAdminIntegrationsPage() {
     loadAllIntegrations();
   };
 
-  const openTenant = (tenant) => {
+  const openTenant = useCallback((tenant) => {
     setSelectedTenant(tenant);
-    loadTenantIntegrations(tenant.id);
+    if (tenant?.id) {
+      setSearchParams({ tenant: tenant.id }, { replace: true });
+      loadTenantIntegrations(tenant.id);
+    }
+  }, [loadTenantIntegrations, setSearchParams]);
+
+  useEffect(() => {
+    const paramTenantId = searchParams.get('tenant');
+    if (paramTenantId && tenants.length > 0 && selectedTenant?.id !== paramTenantId) {
+      const match = tenants.find((t) => String(t.id) === String(paramTenantId));
+      if (match) {
+        openTenant(match);
+      }
+    }
+  }, [searchParams, tenants, selectedTenant?.id, openTenant]);
+
+  const isProviderSubscribed = (providerKey) => {
+    if (!selectedTenant) return true;
+    return tenantAllowed.includes('*') || tenantAllowed.includes(providerKey);
   };
 
   const openAssignModal = (presetProvider = 'meta', presetTenantId = '') => {
@@ -418,9 +438,13 @@ export default function SuperAdminIntegrationsPage() {
       <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
         <div className="px-6 py-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-extrabold text-text">Integration Catalogue</h2>
+            <h2 className="text-base font-extrabold text-text">
+              {selectedTenant ? `Subscribed Integrations — ${selectedTenant.name}` : 'Integration Catalogue'}
+            </h2>
             <p className="text-xs text-muted mt-0.5">
-              Click any integration option to assign and configure API keys for a tenant.
+              {selectedTenant
+                ? `Showing only integrations subscribed by ${selectedTenant.name}. Click any option to set up API keys.`
+                : 'Click any integration option to assign and configure API keys for a tenant.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -429,7 +453,10 @@ export default function SuperAdminIntegrationsPage() {
               onChange={(e) => {
                 const t = tenants.find((c) => c.id === e.target.value);
                 if (t) openTenant(t);
-                else setSelectedTenant(null);
+                else {
+                  setSelectedTenant(null);
+                  setSearchParams({}, { replace: true });
+                }
               }}
               className="px-3 py-1.5 rounded-xl border border-border bg-card text-text text-xs font-medium focus:outline-none focus:border-primary"
             >
@@ -443,48 +470,69 @@ export default function SuperAdminIntegrationsPage() {
           </div>
         </div>
         <div className="p-4">
-          {categories.length === 0 && !loading ? (
-            <div className="text-sm text-muted text-center py-8">No integration categories found.</div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {categories.map((cat) => {
-                const CatIcon = CATEGORY_ICONS[cat.key] || Building2;
-                return (
-                  <div key={cat.key} className="rounded-xl border border-border bg-card p-4">
-                    <div className="flex items-center gap-2 mb-3 pb-2 border-b border-border-subtle">
-                      <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                        <CatIcon size={15} />
+          {(() => {
+            const visibleCategories = selectedTenant
+              ? categories
+                  .map((cat) => ({
+                    ...cat,
+                    integrations: (cat.integrations || []).filter((integ) =>
+                      isProviderSubscribed(integ.key)
+                    ),
+                  }))
+                  .filter((cat) => cat.integrations.length > 0)
+              : categories;
+
+            if (visibleCategories.length === 0 && !loading) {
+              return (
+                <div className="text-sm text-muted text-center py-8">
+                  {selectedTenant
+                    ? `No subscribed integrations enabled for ${selectedTenant.name}. Enable integrations in the "Subscribed Integrations" section below to configure them.`
+                    : 'No integration categories found.'}
+                </div>
+              );
+            }
+
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {visibleCategories.map((cat) => {
+                  const CatIcon = CATEGORY_ICONS[cat.key] || Building2;
+                  return (
+                    <div key={cat.key} className="rounded-xl border border-border bg-card p-4">
+                      <div className="flex items-center gap-2 mb-3 pb-2 border-b border-border-subtle">
+                        <div className="w-7 h-7 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                          <CatIcon size={15} />
+                        </div>
+                        <div className="text-xs font-extrabold uppercase tracking-wider text-text">
+                          {CATEGORY_LABELS[cat.key] || cat.label || cat.key}
+                        </div>
                       </div>
-                      <div className="text-xs font-extrabold uppercase tracking-wider text-text">
-                        {CATEGORY_LABELS[cat.key] || cat.label || cat.key}
-                      </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      {(cat.integrations || []).map((integ) => (
-                        <button
-                          key={integ.key}
-                          type="button"
-                          onClick={() => openAssignModal(integ.key)}
-                          className="w-full text-left flex items-start gap-2.5 p-2 rounded-lg hover:bg-soft cursor-pointer transition-colors"
-                          title={integ.description}
-                        >
-                          <div className="w-7 h-7 rounded-lg bg-soft border border-border flex items-center justify-center shrink-0 mt-0.5 text-primary">
-                            <ProviderIcon providerKey={integ.key} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-sm font-bold text-text leading-tight">{integ.label}</div>
-                            <div className="text-[11px] text-muted line-clamp-2 mt-0.5">
-                              {integ.description}
+                      <div className="space-y-1.5">
+                        {(cat.integrations || []).map((integ) => (
+                          <button
+                            key={integ.key}
+                            type="button"
+                            onClick={() => openAssignModal(integ.key)}
+                            className="w-full text-left flex items-start gap-2.5 p-2 rounded-lg hover:bg-soft cursor-pointer transition-colors"
+                            title={integ.description}
+                          >
+                            <div className="w-7 h-7 rounded-lg bg-soft border border-border flex items-center justify-center shrink-0 mt-0.5 text-primary">
+                              <ProviderIcon providerKey={integ.key} />
                             </div>
-                          </div>
-                        </button>
-                      ))}
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-bold text-text leading-tight">{integ.label}</div>
+                              <div className="text-[11px] text-muted line-clamp-2 mt-0.5">
+                                {integ.description}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -504,7 +552,10 @@ export default function SuperAdminIntegrationsPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => openAssignModal('meta', selectedTenant.id)}
+                onClick={() => {
+                  const firstSub = allProviders.find((p) => isProviderSubscribed(p.key))?.key || 'meta';
+                  openAssignModal(firstSub, selectedTenant.id);
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-hover cursor-pointer"
               >
                 <Plus size={13} />
@@ -512,7 +563,10 @@ export default function SuperAdminIntegrationsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setSelectedTenant(null)}
+                onClick={() => {
+                  setSelectedTenant(null);
+                  setSearchParams({}, { replace: true });
+                }}
                 className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
               >
                 <X size={16} />
@@ -845,7 +899,10 @@ export default function SuperAdminIntegrationsPage() {
                   }}
                   className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                 >
-                  {allProviders.map((p) => (
+                  {(selectedTenant && assignModal.tenantId === selectedTenant.id && tenantAllowed.length > 0
+                    ? allProviders.filter((p) => isProviderSubscribed(p.key))
+                    : allProviders
+                  ).map((p) => (
                     <option key={p.key} value={p.key}>
                       {p.label}
                     </option>

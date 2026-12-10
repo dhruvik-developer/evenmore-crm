@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -10,6 +11,7 @@ import {
   LogIn,
   X,
   RefreshCw,
+  Plug,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
@@ -25,6 +27,7 @@ const STATUS_BADGE = {
 };
 
 export default function SuperAdminTenantsPage() {
+  const navigate = useNavigate();
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
   const [featureCatalogue, setFeatureCatalogue] = useState([]);
@@ -115,8 +118,8 @@ export default function SuperAdminTenantsPage() {
     loadData();
   };
 
-  const handleCreateTenant = async (e) => {
-    e.preventDefault();
+  const handleCreateTenant = async (e, openIntegrationsAfter = false) => {
+    if (e?.preventDefault) e.preventDefault();
     setCreating(true);
     setError('');
     try {
@@ -125,7 +128,7 @@ export default function SuperAdminTenantsPage() {
         custom_price: createForm.custom_price === '' ? null : Number(createForm.custom_price),
         duration_days: Number(createForm.duration_days || 30),
       };
-      await superadminService.createTenant(payload);
+      const created = await superadminService.createTenant(payload);
       setCreateOpen(false);
       setCreateForm((prev) => ({
         ...prev,
@@ -136,10 +139,15 @@ export default function SuperAdminTenantsPage() {
         contact_email: '',
         contact_phone: '',
         custom_price: '',
+        allowed_integrations: [],
         admin_name: '',
         admin_email: '',
         admin_password: '',
       }));
+      if (openIntegrationsAfter && created?.id) {
+        navigate(`/superadmin/integrations?tenant=${created.id}`);
+        return;
+      }
       await loadData();
     } catch (err) {
       setError(err?.message || 'Failed to create tenant.');
@@ -362,17 +370,22 @@ export default function SuperAdminTenantsPage() {
                   return (
                     <tr key={t.id} className="hover:bg-table-row-hover transition-colors">
                       <td className="py-3.5 px-5">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-soft text-primary-text font-bold text-xs flex items-center justify-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => navigate(`/superadmin/integrations?tenant=${t.id}`)}
+                          className="flex items-center gap-3 text-left group cursor-pointer"
+                          title="Click to configure integrations & API keys for this tenant"
+                        >
+                          <div className="w-9 h-9 rounded-xl bg-soft text-primary-text font-bold text-xs flex items-center justify-center shrink-0 group-hover:bg-primary group-hover:text-white transition-colors">
                             <Building2 size={16} />
                           </div>
                           <div>
-                            <div className="font-bold text-text">{t.name}</div>
+                            <div className="font-bold text-text group-hover:text-primary-text transition-colors">{t.name}</div>
                             <div className="text-xs text-muted">
                               {t.slug} • {t.contactEmail || t.contact_email || '—'}
                             </div>
                           </div>
-                        </div>
+                        </button>
                       </td>
                       <td className="py-3.5 px-4">
                         <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-primary-text">
@@ -399,6 +412,14 @@ export default function SuperAdminTenantsPage() {
                       </td>
                       <td className="py-3.5 px-5">
                         <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/superadmin/integrations?tenant=${t.id}`)}
+                            className="p-2 rounded-lg text-primary-text hover:bg-soft cursor-pointer"
+                            title="Manage Subscribed Integrations & API Keys"
+                          >
+                            <Plug size={16} />
+                          </button>
                           <button
                             type="button"
                             onClick={() => openAssignPlan(t)}
@@ -684,36 +705,58 @@ export default function SuperAdminTenantsPage() {
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {integrationCatalogue.map((integ) => {
-                    const list = createForm.allowed_integrations || [];
-                    const selected = list.includes('*') || list.includes(integ.key);
-                    return (
-                      <button
-                        key={integ.key}
-                        type="button"
-                        onClick={() => {
-                          let next;
-                          if (list.includes('*')) {
-                            next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
-                          } else if (list.includes(integ.key)) {
-                            next = list.filter((k) => k !== integ.key);
-                          } else {
-                            next = [...list, integ.key];
-                          }
-                          setCreateForm((prev) => ({ ...prev, allowed_integrations: next }));
-                        }}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
-                          selected
-                            ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
-                            : 'bg-card text-muted border-border hover:bg-soft'
-                        }`}
-                      >
-                        {integ.label}
-                      </button>
-                    );
-                  })}
-                </div>
+                {(() => {
+                  const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
+                  const planAllowed = Array.isArray(selectedPlan?.allowedIntegrations)
+                    ? selectedPlan.allowedIntegrations
+                    : [];
+                  const isInheriting = (createForm.allowed_integrations || []).length === 0;
+                  const effectiveList = isInheriting ? planAllowed : createForm.allowed_integrations;
+
+                  return (
+                    <>
+                      <div className="text-[11px] text-muted">
+                        {isInheriting
+                          ? planAllowed.includes('*')
+                            ? `Inheriting from ${selectedPlan?.name || 'Plan'}: All integrations allowed.`
+                            : planAllowed.length > 0
+                              ? `Inheriting from ${selectedPlan?.name || 'Plan'}: ${planAllowed.length} integration(s) included.`
+                              : `Selected plan (${selectedPlan?.name || 'Plan'}) has no default integrations — pick below to override.`
+                          : `Custom override: ${effectiveList.includes('*') ? 'All' : effectiveList.length} integration(s) selected.`}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {integrationCatalogue.map((integ) => {
+                          const selected = effectiveList.includes('*') || effectiveList.includes(integ.key);
+                          return (
+                            <button
+                              key={integ.key}
+                              type="button"
+                              onClick={() => {
+                                const baseList = isInheriting ? [...planAllowed] : [...(createForm.allowed_integrations || [])];
+                                let next;
+                                if (baseList.includes('*')) {
+                                  next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
+                                } else if (baseList.includes(integ.key)) {
+                                  next = baseList.filter((k) => k !== integ.key);
+                                } else {
+                                  next = [...baseList, integ.key];
+                                }
+                                setCreateForm((prev) => ({ ...prev, allowed_integrations: next }));
+                              }}
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                                selected
+                                  ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
+                                  : 'bg-card text-muted border-border hover:bg-soft'
+                              }`}
+                            >
+                              {integ.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </>
+                  );
+                })()}
               </div>
 
               <div className="space-y-3">
@@ -768,13 +811,21 @@ export default function SuperAdminTenantsPage() {
                 </div>
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
+              <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-border-subtle">
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
                   className="px-4 py-2 rounded-[var(--btn-radius)] text-sm font-semibold text-muted hover:bg-soft cursor-pointer"
                 >
                   Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={creating}
+                  onClick={() => handleCreateTenant(null, true)}
+                  className="px-4 py-2 rounded-[var(--btn-radius)] text-sm font-semibold border border-primary/40 text-primary-text hover:bg-primary/10 disabled:opacity-60 cursor-pointer"
+                >
+                  {creating ? 'Provisioning...' : 'Create & Setup Integrations'}
                 </button>
                 <button
                   type="submit"
