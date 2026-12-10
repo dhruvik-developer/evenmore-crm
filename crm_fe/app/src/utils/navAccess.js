@@ -230,6 +230,7 @@ const ROUTE_FEATURES = [
   ['/crm/leads/create-form', 'public_forms'],
   ['/crm/leads/tasks-master', 'stage_tasks'],
   ['/crm/leads/stage-tasks', 'stage_tasks'],
+  ['/crm/stage-tasks', 'stage_tasks'],
   ['/crm/leads', 'leads_deals'],
   ['/crm/tasks/calling-pools', 'calling_pools'],
   ['/crm/tasks/calling-report', 'calling_pools'],
@@ -276,11 +277,16 @@ export function routeFeature(path) {
   return best ? best[1] : null;
 }
 
+export function hasPlanFeature(featureKey, planFeatures = null) {
+  if (!featureKey || !planFeatures || typeof planFeatures !== 'object') return true;
+  return planFeatures[featureKey] !== false;
+}
+
 export function isFeatureEnabled(path, planFeatures = null) {
   if (!planFeatures || typeof planFeatures !== 'object') return true;
   const featureKey = routeFeature(path);
   if (!featureKey) return true;
-  return planFeatures[featureKey] !== false;
+  return hasPlanFeature(featureKey, planFeatures);
 }
 
 export function routePermission(path) {

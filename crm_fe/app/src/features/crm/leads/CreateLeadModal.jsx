@@ -8,6 +8,8 @@ import { activeLeadForm, customLeadFields, isBlankValue, isSupportedCustomField,
 import { PERMANENT_LEAD_FIELD_ID } from '../../../data/crm/leadFormSchema';
 import { CustomLeadFieldInput } from './CustomLeadFieldInput';
 import { validateEmail, validatePhone } from '../../../utils/validators';
+import { useAppStore } from '../../../stores/appStore';
+import { canOpenPath, hasPlanFeature } from '../../../utils/navAccess';
 
 /** Who a lead can be assigned to, from `/crm/team-roster/` (one row per person). */
 function useUserOptions() {
@@ -25,9 +27,11 @@ function useUserOptions() {
 /** Product names from the item master. */
 function useProductOptions() {
   const { items } = useERP() || {};
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
   return useMemo(
-    () => [...new Set((items || []).map((item) => item?.name).filter(Boolean))],
-    [items],
+    () => (hasPartiesProducts ? [...new Set((items || []).map((item) => item?.name).filter(Boolean))] : []),
+    [items, hasPartiesProducts],
   );
 }
 
@@ -144,6 +148,11 @@ function MultiValueSelect({ label, required = false, placeholder, options, value
 
 export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayout, showTour }) {
   const navigate = useNavigate();
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canEditLeadLayout = canOpenPath('/crm/leads/form-builder', permissions, currentUser, planFeatures);
+  const canManageLeadForms = canOpenPath('/crm/leads/forms', permissions, currentUser, planFeatures);
   const [products, setProducts] = useState([]);
   const [leadUsers, setLeadUsers] = useState([]);
   const [photoPreview, setPhotoPreview] = useState("");
@@ -595,24 +604,26 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
         <div className="lead-create-modal-actions">
           {activeForm ? (
             <>
-              <div className="relative inline-block">
-                {showTour && isFormComplete && (
-                <div className="pointer-events-none absolute bottom-[calc(100%+6px)] left-0 z-30 flex flex-col items-start">
-                  <div className="inline-flex w-max max-w-[280px] items-start gap-2.5 rounded-[16px] bg-[#1d6bff] px-4 py-3 text-left text-[14px] font-medium leading-snug text-white shadow-[0_4px_14px_rgba(29,107,255,0.35)]">
-                    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[15px] font-bold text-[#1d6bff]">4</span>
-                    <span>Click here to edit the form layout<br />(if needed)</span>
+              {canEditLeadLayout && (
+                <div className="relative inline-block">
+                  {showTour && isFormComplete && (
+                  <div className="pointer-events-none absolute bottom-[calc(100%+6px)] left-0 z-30 flex flex-col items-start">
+                    <div className="inline-flex w-max max-w-[280px] items-start gap-2.5 rounded-[16px] bg-[#1d6bff] px-4 py-3 text-left text-[14px] font-medium leading-snug text-white shadow-[0_4px_14px_rgba(29,107,255,0.35)]">
+                      <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[15px] font-bold text-[#1d6bff]">4</span>
+                      <span>Click here to edit the form layout<br />(if needed)</span>
+                    </div>
+                    <svg width="64" height="42" viewBox="0 0 64 42" fill="none" className="mb-[-6px] ml-[24px] mt-[-4px]" aria-hidden="true">
+                      <path d="M54 2 C 36 10, 22 20, 16 34" stroke="#1d6bff" strokeWidth="3.5" strokeLinecap="round" fill="none" />
+                      <path d="M8 26 L15 35 L25 28" stroke="#1d6bff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                    </svg>
                   </div>
-                  <svg width="64" height="42" viewBox="0 0 64 42" fill="none" className="mb-[-6px] ml-[24px] mt-[-4px]" aria-hidden="true">
-                    <path d="M54 2 C 36 10, 22 20, 16 34" stroke="#1d6bff" strokeWidth="3.5" strokeLinecap="round" fill="none" />
-                    <path d="M8 26 L15 35 L25 28" stroke="#1d6bff" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" fill="none" />
-                  </svg>
+                  )}
+                  <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer" onClick={handleEditPageLayout}>
+                    <Plus size={15} />
+                    Edit Page Layout
+                  </button>
                 </div>
-                )}
-                <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer" onClick={handleEditPageLayout}>
-                  <Plus size={15} />
-                  Edit Page Layout
-                </button>
-              </div>
+              )}
               <div className="lead-create-action-right">
                 <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer" onClick={handleClose}>Cancel</button>
                 <div className="relative inline-block">
@@ -635,17 +646,19 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
           ) : (
             <div className="lead-create-action-right ml-auto">
               <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer" onClick={handleClose}>Cancel</button>
-              <button
-                type="button"
-                className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                onClick={() => {
-                  handleClose();
-                  navigate('/crm/leads/forms');
-                }}
-              >
-                <Plus size={15} />
-                Create Lead Form
-              </button>
+              {canManageLeadForms && (
+                <button
+                  type="button"
+                  className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+                  onClick={() => {
+                    handleClose();
+                    navigate('/crm/leads/forms');
+                  }}
+                >
+                  <Plus size={15} />
+                  Create Lead Form
+                </button>
+              )}
             </div>
           )}
         </div>

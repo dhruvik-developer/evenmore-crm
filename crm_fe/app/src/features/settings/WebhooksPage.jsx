@@ -18,6 +18,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
+import { hasPlanFeature } from '../../utils/navAccess';
 import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { Button } from '../../components/ui/Button';
 import { validateEmail, validatePhone } from '../../utils/validators';
@@ -42,6 +43,8 @@ const AVAILABLE_EVENTS = [
 
 export default function WebhooksPage() {
   const showToast = useAppStore((s) => s.showToast);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasOmnichannel = hasPlanFeature('omnichannel', planFeatures);
   const { confirm: ask, dialog: confirmDialog } = useAsyncConfirm();
   const [activeTab, setActiveTab] = useState('endpoints'); // 'endpoints' | 'omnichannel'
   const [webhooks, setWebhooks] = useState([]);
@@ -227,16 +230,18 @@ export default function WebhooksPage() {
             >
               <span className="hidden sm:inline">Webhook </span>Endpoints ({webhooks.length})
             </button>
-            <button
-              onClick={() => setActiveTab('omnichannel')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
-                activeTab === 'omnichannel'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span className="hidden sm:inline">Omnichannel </span>Dispatcher
-            </button>
+            {hasOmnichannel && (
+              <button
+                onClick={() => setActiveTab('omnichannel')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
+                  activeTab === 'omnichannel'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span className="hidden sm:inline">Omnichannel </span>Dispatcher
+              </button>
+            )}
           </div>
           {activeTab === 'endpoints' && (
             <Button icon={Plus} onClick={() => setIsModalOpen(true)}>
@@ -246,7 +251,7 @@ export default function WebhooksPage() {
         </div>
       </div>
 
-      {activeTab === 'endpoints' ? (
+      {activeTab === 'endpoints' || !hasOmnichannel ? (
         <div className="space-y-6">
           {/* Webhook Endpoints List */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

@@ -10,6 +10,7 @@ import Modal from '../../../components/ui/Modal';
 import './ContractDetailPage.css';
 import { printContract, downloadContractAsPdf } from '../../../utils/contractPrint';
 import { useAppStore } from '../../../stores/appStore';
+import { hasPlanFeature } from '../../../utils/navAccess';
 import { loadProjects } from '../../../services/dealProjectService';
 import { describeError, pullDealActivities } from '../../../services/crmSync';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
@@ -936,18 +937,20 @@ export default function ContractDetailPage() {
                   <button type="button" className="btn-outline btn-sm w-full mt-4" disabled>View Deal</button>
                 )}
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5 text-center">
-                <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-purple-50 text-purple-600"><FolderOpen size={20} /></span>
-                <p className="mt-3 text-[11px] text-slate-400">Project</p>
-                <p className="mt-1 text-sm font-bold text-slate-800">{project?.projectNumber || 'Not created'}</p>
-                <p className="mt-1 text-[11px] text-slate-400">{project?.name || ''}</p>
-                <p className="mt-1 text-[11px] text-slate-400">Status: {project?.status || '—'}</p>
-                {project ? (
-                  <Link className="btn-outline btn-sm w-full mt-4" to={`/crm/projects/${encodeURIComponent(project.id)}`}>View Project</Link>
-                ) : (
-                  <button type="button" className="btn-outline btn-sm w-full mt-4" disabled>View Project</button>
-                )}
-              </div>
+              {hasPlanFeature('projects', useAppStore.getState().planFeatures) && (
+                <div className="rounded-xl border border-slate-200 bg-white p-5 text-center">
+                  <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-purple-50 text-purple-600"><FolderOpen size={20} /></span>
+                  <p className="mt-3 text-[11px] text-slate-400">Project</p>
+                  <p className="mt-1 text-sm font-bold text-slate-800">{project?.projectNumber || 'Not created'}</p>
+                  <p className="mt-1 text-[11px] text-slate-400">{project?.name || ''}</p>
+                  <p className="mt-1 text-[11px] text-slate-400">Status: {project?.status || '—'}</p>
+                  {project ? (
+                    <Link className="btn-outline btn-sm w-full mt-4" to={`/crm/projects/${encodeURIComponent(project.id)}`}>View Project</Link>
+                  ) : (
+                    <button type="button" className="btn-outline btn-sm w-full mt-4" disabled>View Project</button>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>

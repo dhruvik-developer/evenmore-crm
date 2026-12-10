@@ -1,4 +1,5 @@
 import DealDetailView from './DealDetailView';
+import { hasPlanFeature } from '../../../utils/navAccess';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 import CrmKpiCard from '../common/CrmKpiCard';
 import Modal from '../../../components/ui/Modal';
@@ -192,6 +193,10 @@ export default function DealsPage() {
   const teamMembers = useCrmStore((s) => s.teamMembers);
   const storeSources = useCrmStore((s) => s.sources);
   const currentUserName = useAppStore((s) => s.currentUser?.name);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
+  const hasStageTasks = hasPlanFeature('stage_tasks', planFeatures);
+  const hasPublicForms = hasPlanFeature('public_forms', planFeatures);
   const [deals, setDeals] = useState([]);
 
   const STAGES = useMemo(() => {
@@ -212,9 +217,9 @@ export default function DealsPage() {
     const store = useCrmStore.getState();
     store.refresh('deals').catch(() => {});
     store.refresh('stages').catch(() => {});
-    store.refresh('stageTasks').catch(() => {});
-    store.refresh('forms').catch(() => {});
-  }, []);
+    if (hasStageTasks) store.refresh('stageTasks').catch(() => {});
+    if (hasPublicForms) store.refresh('forms').catch(() => {});
+  }, [hasStageTasks, hasPublicForms]);
 
   // Each handler below writes its own change to `/crm/deals/`. There is no
   // "save whatever changed" effect: one on [deals, storeDeals] compared a local
@@ -1295,25 +1300,29 @@ export default function DealsPage() {
                                   </>
                                   )}
 
-                                  <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
-                                    ERP Documents
-                                  </div>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCreateErpQuotation(deal)}
-                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                                  >
-                                    <FileText size={12} className="text-blue-600" />
-                                    <span>Create Quotation</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCreateErpSalesOrder(deal)}
-                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
-                                  >
-                                    <ShoppingCart size={12} className="text-emerald-600" />
-                                    <span>Create Sales Order</span>
-                                  </button>
+                                  {hasPartiesProducts && (
+                                    <>
+                                      <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
+                                        ERP Documents
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCreateErpQuotation(deal)}
+                                        className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                      >
+                                        <FileText size={12} className="text-blue-600" />
+                                        <span>Create Quotation</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCreateErpSalesOrder(deal)}
+                                        className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
+                                      >
+                                        <ShoppingCart size={12} className="text-emerald-600" />
+                                        <span>Create Sales Order</span>
+                                      </button>
+                                    </>
+                                  )}
 
                                   <div className="my-1 border-t border-slate-100" />
 
@@ -1480,24 +1489,28 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-slate-500">{deal.date}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleCreateErpQuotation(deal)}
-                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
-                          title="Create Quotation in ERP"
-                          aria-label={`Create quotation for ${deal.name}`}
-                        >
-                          <FileText size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCreateErpSalesOrder(deal)}
-                          className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
-                          title="Create Sales Order in ERP"
-                          aria-label={`Create sales order for ${deal.name}`}
-                        >
-                          <ShoppingCart size={13} />
-                        </button>
+                        {hasPartiesProducts && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateErpQuotation(deal)}
+                              className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                              title="Create Quotation in ERP"
+                              aria-label={`Create quotation for ${deal.name}`}
+                            >
+                              <FileText size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateErpSalesOrder(deal)}
+                              className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
+                              title="Create Sales Order in ERP"
+                              aria-label={`Create sales order for ${deal.name}`}
+                            >
+                              <ShoppingCart size={13} />
+                            </button>
+                          </>
+                        )}
                         <button
                           onClick={() => handleOpenDealDetail(deal)}
                           className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 cursor-pointer"

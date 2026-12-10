@@ -106,6 +106,26 @@ def money_sum(field, **kwargs):
     return Coalesce(Sum(field, **kwargs), Value(Decimal("0.00")), output_field=MONEY)
 
 
+def _require_plan_feature(request, feature_key):
+    """Enforce a SaaS plan feature inside a sub-action (mirrors HasModulePermission)."""
+    if getattr(request.user, "is_superuser", False):
+        return
+    if not getattr(request, "client_id", None):
+        return
+    features = getattr(request, "_plan_features", None)
+    if features is None:
+        from apps.accounts.plans import resolve_client_features_by_id
+
+        features = resolve_client_features_by_id(request.client_id)
+        request._plan_features = features
+    if not features.get(feature_key, False):
+        raise PermissionDenied(
+            "This module is not included in your current subscription plan.",
+            code="PLAN_FEATURE_DISABLED",
+            detail=f"Requires plan module: {feature_key}.",
+        )
+
+
 class ApprovalActionsMixin:
     """Shared request-approval / approve / reject actions for Lead, Task, and Deal."""
 
@@ -684,6 +704,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="products")
     def products(self, request, pk=None):
+        if request.method == "POST" and (request.data.get("itemId") or request.data.get("item")):
+            _require_plan_feature(request, "parties_products")
         return self._sub_resource(request, "products", LeadProductSerializer)
 
     @action(detail=True, methods=["get", "post"], url_path="sources")
@@ -741,6 +763,15 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="quotations")
     def quotations(self, request, pk=None):
+        if request.method == "POST":
+            source_type = request.data.get("sourceType") or request.data.get("source_type")
+            raw_items = request.data.get("items") or []
+            has_inventory_item = isinstance(raw_items, list) and any(
+                isinstance(it, dict) and (it.get("itemId") or it.get("item_id"))
+                for it in raw_items
+            )
+            if source_type == "generated" or has_inventory_item:
+                _require_plan_feature(request, "parties_products")
         lead = self.get_object()
         if request.method == "GET":
             rows = lead.quotations.filter(deleted_at__isnull=True).select_related("file", "uploaded_by")
@@ -2330,6 +2361,7 @@ class CrmProjectViewSet(TenantModelViewSet):
 # Configuration, allocation, tracking, forms (api.md §9.5 - §9.7)
 # ---------------------------------------------------------------------------
 class SourceViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = Source.objects.all()
     serializer_class = SourceSerializer
     audit_entity_type = "CrmSource"
@@ -2341,6 +2373,7 @@ class SourceViewSet(TenantModelViewSet):
 
 
 class IndustryViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = Industry.objects.all()
     serializer_class = IndustrySerializer
     audit_entity_type = "CrmIndustry"
@@ -2352,6 +2385,7 @@ class IndustryViewSet(TenantModelViewSet):
 
 
 class LostReasonViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = LostReason.objects.all()
     serializer_class = LostReasonSerializer
     audit_entity_type = "CrmLostReason"
@@ -2927,6 +2961,7 @@ class CalendarFeedView(APIView):
 class GreetingTemplateViewSet(TenantModelViewSet):
     """Dynamic greeting templates for customers and employees."""
 
+    required_feature = "crm_setup"
     queryset = GreetingTemplate.objects.all()
     serializer_class = GreetingTemplateSerializer
     audit_entity_type = "GreetingTemplate"
@@ -3119,6 +3154,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
 class GreetingLogViewSet(ReadOnlyTenantViewSet):
     """Read-only delivery history for greetings."""
 
+    required_feature = "crm_setup"
     queryset = GreetingLog.objects.select_related("template").all()
     serializer_class = GreetingLogSerializer
     permission_map = {
@@ -3130,6 +3166,7 @@ class GreetingLogViewSet(ReadOnlyTenantViewSet):
 class UpcomingCelebrationsView(APIView):
     """``GET /crm/greetings/upcoming/`` -- upcoming employee & customer birthdays/anniversaries."""
 
+    required_feature = "crm_setup"
     permission_classes = [HasModulePermission]
     required_permissions = [("view_greetings", "manage_greetings", "manage_pipeline")]
 

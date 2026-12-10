@@ -6,6 +6,7 @@ import AssignTaskModal from './AssignTaskModal';
 import InfoBanner from '../../common/InfoBanner';
 import KpiCard from '../../../../components/ui/KpiCard';
 import { useAppStore } from '../../../../stores/appStore';
+import { canOpenPath } from '../../../../utils/navAccess';
 import { describeError } from '../../../../services/crmSync';
 import { useCrmStore } from '../../../../stores/crmStore';
 import { parseDateTime, toISODate } from '../../../../utils/dateUtils';
@@ -114,6 +115,11 @@ export default function TaskAllocationPage() {
   const canManage = useCanManageAllocations();
   const canViewAll = useCanViewAllCrmTasks();
   const showToast = useAppStore((s) => s.showToast);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canOpenCallingPools = canOpenPath('/crm/tasks/calling-pools', permissions, currentUser, planFeatures);
+  const canOpenCallingReport = canOpenPath('/crm/tasks/calling-report', permissions, currentUser, planFeatures);
   const [saved] = useState(readListState);
   const [statusFilter, setStatusFilter] = useState(saved.statusFilter || 'Any');
   const [assigneeFilter, setAssigneeFilter] = useState(saved.assigneeFilter || 'Anyone');
@@ -247,12 +253,16 @@ export default function TaskAllocationPage() {
         )}
         actions={canManage ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Link to="/crm/tasks/calling-pools" className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
-              <Users size={14} /> Calling Pools
-            </Link>
-            <Link to="/crm/tasks/calling-report" className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
-              <BarChart3 size={14} /> Calling Report
-            </Link>
+            {canOpenCallingPools && (
+              <Link to="/crm/tasks/calling-pools" className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
+                <Users size={14} /> Calling Pools
+              </Link>
+            )}
+            {canOpenCallingReport && (
+              <Link to="/crm/tasks/calling-report" className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
+                <BarChart3 size={14} /> Calling Report
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setIsModalOpen(true)}

@@ -34,7 +34,8 @@ export const SettingsPage = () => {
     const hasPermissionFn = useAppStore((st) => st.hasPermission);
     const currentUser = useAppStore((st) => st.currentUser);
     const permissions = useAppStore((st) => st.permissions) || [];
-    const canOpenSupportTickets = canOpenPath('/administration/support-tickets', permissions, currentUser);
+    const planFeatures = useAppStore((st) => st.planFeatures);
+    const canOpenSupportTickets = canOpenPath('/administration/support-tickets', permissions, currentUser, planFeatures);
     const canSeeTds = ['view_tds', 'manage_tds_settings', 'manage_financial_year'].some((code) => hasPermissionFn?.(code));
     const [settingsTab, setSettingsTab] = useState('general');
     const {
