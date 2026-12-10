@@ -1,6 +1,8 @@
+import { useEffect } from 'react';
 import { ERPProvider } from './context/ERPContext';
 import SessionGate from './routes/SessionGate';
 import AppRouter from './routes/index';
+import { initGlobalScrollLockObserver } from './utils/scrollLock';
 
 /**
  * Evenmore Unified Application
@@ -20,6 +22,8 @@ import AppRouter from './routes/index';
  * seeded locally — with no session there is no data, by design.
  */
 export default function App() {
+  useEffect(() => initGlobalScrollLockObserver(), []);
+
   return (
     <SessionGate>
       <ERPProvider>

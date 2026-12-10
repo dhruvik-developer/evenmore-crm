@@ -1192,8 +1192,8 @@ html.modal-open,
 body.modal-open,
 html:has(body.modal-open),
 html:has(.modal-open),
-html:has(.app-shell:has(.modal-backdrop, .modal-overlay, .drawer-backdrop, [role="dialog"], .fixed.inset-0:not(.sidebar-backdrop))),
-body:has(.modal-backdrop, .modal-overlay, .drawer-backdrop, [role="dialog"], .fixed.inset-0:not(.sidebar-backdrop)) {
+html:has(.modal-backdrop, .modal-overlay, .drawer-backdrop, .lead-task-form-modal-overlay, .builder-properties-overlay, [role="dialog"], [role="alertdialog"], dialog[open], .fixed.inset-0:not(.sidebar-backdrop):not(dialog)),
+body:has(.modal-backdrop, .modal-overlay, .drawer-backdrop, .lead-task-form-modal-overlay, .builder-properties-overlay, [role="dialog"], [role="alertdialog"], dialog[open], .fixed.inset-0:not(.sidebar-backdrop):not(dialog)) {
   overflow: hidden !important;
   overscroll-behavior: none !important;
 }

@@ -12,7 +12,7 @@ import { useAppStore } from '../../stores/appStore';
 import { useModuleHydration } from '../../hooks/useModuleHydration';
 import { useRealtimeBridge } from '../../hooks/useRealtimeBridge';
 import { useCompanyBrand } from '../common/CompanyBrand';
-import { lockBodyScroll, unlockBodyScroll } from '../../utils/scrollLock';
+import { syncGlobalScrollLock } from '../../utils/scrollLock';
 import { NotificationsProvider } from '../../features/notifications/useNotifications';
 
 // ERP-only UI scope: graph.json global-shell guidance applied purely as a
@@ -54,72 +54,9 @@ export default function MainLayout() {
   // Socket.IO: live bell, live PMS projects (see services/realtime.js).
   useRealtimeBridge();
 
-  // Global modal scroll lock observer:
-  // Detects any modal, drawer, or popup backdrop across all modules (including custom ones)
-  // and locks background page scrolling while preserving constant layout and scrollbar gutter.
+  // Sync scroll lock state on route transition
   useEffect(() => {
-    let isCurrentlyLocked = false;
-
-    const checkActiveModals = () => {
-      if (typeof document === 'undefined') return;
-
-      const candidateNodes = document.querySelectorAll(
-        '.modal-backdrop, .modal-overlay, .drawer-backdrop, [role="dialog"], .fixed.inset-0, [class*="fixed"][class*="inset-0"]'
-      );
-
-      let foundActive = false;
-      for (const el of candidateNodes) {
-        if (el.classList.contains('sidebar-backdrop')) continue;
-        if (el.getAttribute('aria-hidden') === 'true' && !el.classList.contains('modal-backdrop')) continue;
-
-        // Skip non-visible/unrendered elements
-        if (el.offsetParent === null && window.getComputedStyle(el).position !== 'fixed') continue;
-
-        const style = window.getComputedStyle(el);
-        if (
-          style.position === 'fixed' &&
-          style.display !== 'none' &&
-          style.visibility !== 'hidden' &&
-          style.opacity !== '0'
-        ) {
-          foundActive = true;
-          break;
-        }
-      }
-
-      // Transition guard: only execute lock/unlock if lock status actually changes
-      if (foundActive && !isCurrentlyLocked) {
-        isCurrentlyLocked = true;
-        lockBodyScroll('global-modal-watcher');
-      } else if (!foundActive && isCurrentlyLocked) {
-        isCurrentlyLocked = false;
-        unlockBodyScroll('global-modal-watcher');
-      }
-    };
-
-    // Observe child additions/removals only — NEVER attributes on document.body to prevent re-entrant loops
-    const observer = new MutationObserver(() => {
-      checkActiveModals();
-    });
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
-
-    checkActiveModals();
-
-    return () => {
-      observer.disconnect();
-      if (isCurrentlyLocked) {
-        unlockBodyScroll('global-modal-watcher');
-      }
-    };
-  }, []);
-
-  // Unlock on route transition
-  useEffect(() => {
-    unlockBodyScroll('global-modal-watcher');
+    syncGlobalScrollLock();
   }, [pathname]);
 
   // Global keydown for Ctrl+K / Cmd+K
