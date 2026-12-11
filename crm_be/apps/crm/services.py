@@ -1288,17 +1288,12 @@ def mark_lead_won(lead, *, user=None):
 # ---------------------------------------------------------------------------
 # Seed data
 # ---------------------------------------------------------------------------
-#: api.md §9.3 -- the shipped stage defaults, including the inactive `Future`.
+#: Shipped default lead stages for a new tenant; admins can edit or delete any of them.
 DEFAULT_STAGES = [
     ("New Lead", 1, "#2563eb", "UserPlus", "#eff6ff", "#1d4ed8", False, False, True),
-    ("Details Collected", 2, "#7c3aed", "ClipboardList", "#f5f3ff", "#6d28d9", False, False, True),
-    ("Quotation Shared", 3, "#0891b2", "FileText", "#ecfeff", "#0e7490", False, False, True),
-    ("Demo Pending", 4, "#c2410c", "Clock", "#fff7ed", "#9a3412", False, False, True),
-    ("Demo Done", 5, "#4338ca", "CheckSquare", "#eef2ff", "#3730a3", False, False, True),
-    ("Negotiation", 6, "#a16207", "Handshake", "#fefce8", "#854d0e", False, False, True),
-    ("Won", 7, "#15803d", "Trophy", "#f0fdf4", "#166534", True, False, True),
-    ("Lost", 8, "#b91c1c", "XCircle", "#fef2f2", "#991b1b", False, True, True),
-    ("Future", 9, "#64748b", "CalendarClock", "#f8fafc", "#475569", False, False, False),
+    ("Processing", 2, "#7c3aed", "Clock", "#f5f3ff", "#6d28d9", False, False, True),
+    ("Won", 3, "#15803d", "Trophy", "#f0fdf4", "#166534", True, False, True),
+    ("Lost", 4, "#b91c1c", "XCircle", "#fef2f2", "#991b1b", False, True, True),
 ]
 
 #: api.md §9.3 -- the deal catalogue is separate and independent.
