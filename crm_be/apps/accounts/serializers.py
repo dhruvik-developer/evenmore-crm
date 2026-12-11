@@ -9,6 +9,7 @@ from apps.core.serializers import (
     BaseSerializer,
     TenantPrimaryKeyRelatedField,
 )
+from apps.core.tenancy import bypass_rls_context
 from apps.core.validators import validate_email_format, validate_phone_number
 
 from .invites import send_invite_on_commit
@@ -550,3 +551,48 @@ class ClientSerializer(BaseModelSerializer):
 
     def get_userCount(self, client):
         return client.users.filter(deleted_at__isnull=True).count()
+
+    def _unwrap_validator(self, fn, value, field_name):
+        try:
+            return fn(value, field_name, required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+
+    def validate_name(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Company / Tenant Name is required.")
+        with bypass_rls_context():
+            qs = Client.objects.filter(name__iexact=cleaned, deleted_at__isnull=True)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError("A tenant with this name already exists.")
+        return cleaned
+
+    def validate_contact_email(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        cleaned = self._unwrap_validator(validate_email_format, value, "contact_email")
+        with bypass_rls_context():
+            qs = Client.objects.filter(contact_email__iexact=cleaned, deleted_at__isnull=True)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError("This contact email is already used by another tenant.")
+        return cleaned
+
+    def validate_contact_phone(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        cleaned = self._unwrap_validator(validate_phone_number, value, "contact_phone")
+        if cleaned:
+            with bypass_rls_context():
+                qs = Client.objects.filter(contact_phone=cleaned, deleted_at__isnull=True)
+                if self.instance is not None:
+                    qs = qs.exclude(pk=self.instance.pk)
+                if qs.exists():
+                    raise serializers.ValidationError("This contact phone number is already used by another tenant.")
+        return cleaned

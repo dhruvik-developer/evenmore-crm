@@ -16,6 +16,7 @@ from apps.core.exceptions import NotAuthenticated, NotFound, PermissionDenied, V
 from apps.core.pagination import envelope
 from apps.core.tenancy import bypass_rls_context, tenant_context
 from apps.core.tenant_setup import bootstrap_configuration
+from apps.core.validators import validate_email_format, validate_phone_number
 from apps.crm.models import Lead
 
 from .authentication import build_tokens
@@ -215,14 +216,60 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
         child=serializers.CharField(), required=False, default=list
     )
 
+    def validate_name(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Company / Tenant Name is required.")
+        with bypass_rls_context():
+            if Client.objects.filter(name__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError("A tenant with this name already exists.")
+        return cleaned
+
     def validate_slug(self, value):
         cleaned = slugify(value or "")
-        if cleaned and Client.objects.filter(slug=cleaned).exists():
-            raise serializers.ValidationError("A company with this slug already exists.")
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(slug=cleaned).exists():
+                    raise serializers.ValidationError("A company with this slug already exists.")
+        return cleaned
+
+    def validate_contact_email(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        try:
+            cleaned = validate_email_format(value, "contact_email", required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+        with bypass_rls_context():
+            if Client.objects.filter(contact_email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError("This contact email is already used by another tenant.")
+        return cleaned
+
+    def validate_contact_phone(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        try:
+            cleaned = validate_phone_number(value, "contact_phone", required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(contact_phone=cleaned, deleted_at__isnull=True).exists():
+                    raise serializers.ValidationError("This contact phone number is already used by another tenant.")
         return cleaned
 
     def validate_admin_email(self, value):
-        return value.strip().lower()
+        cleaned = value.strip().lower()
+        with bypass_rls_context():
+            if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError(
+                    "This email is already registered to another user or tenant. Please use a different email."
+                )
+        return cleaned
 
 
 class AssignPlanSerializer(serializers.Serializer):

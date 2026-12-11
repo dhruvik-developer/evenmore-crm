@@ -339,6 +339,7 @@ export default function SuperAdminTenantsPage() {
     name: 'Company / Tenant Name',
     slug: 'Workspace Slug',
     contact_email: 'Contact Email',
+    contact_phone: 'Contact Phone',
     plan_id: 'Subscription Plan',
     admin_name: 'Admin Name',
     admin_email: 'Admin Email',
@@ -377,6 +378,13 @@ export default function SuperAdminTenantsPage() {
     }
     if (createForm.contact_email.trim() && !emailRe.test(createForm.contact_email.trim())) {
       errors.contact_email = 'Please enter a valid contact email address.';
+    }
+    if (createForm.contact_phone.trim()) {
+      const rawPhone = createForm.contact_phone.trim();
+      const digits = rawPhone.replace(/\D/g, '');
+      if (!/^\+?[0-9\s\-()]+$/.test(rawPhone) || digits.length < 10 || digits.length > 15) {
+        errors.contact_phone = 'Please enter a valid phone number (10–15 digits).';
+      }
     }
     if (!createForm.plan_id) {
       errors.plan_id = 'Please select a subscription plan.';
@@ -1289,18 +1297,25 @@ export default function SuperAdminTenantsPage() {
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
                   />
                 </div>
-                <div>
+                <div data-create-field="contact_phone">
                   <label className="block text-xs font-bold text-text-secondary mb-1">
                     Contact Phone
                   </label>
                   <input
                     value={createForm.contact_phone}
-                    onChange={(e) =>
-                      setCreateForm({ ...createForm, contact_phone: e.target.value })
-                    }
+                    onChange={(e) => updateCreateField('contact_phone', e.target.value)}
                     placeholder="+91 ..."
-                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    className={`w-full px-3.5 py-2 rounded-xl border bg-card text-text text-sm ${
+                      createFieldErrors.contact_phone
+                        ? 'border-rose-500 focus:outline-none focus:border-rose-500'
+                        : 'border-border'
+                    }`}
                   />
+                  {createFieldErrors.contact_phone && (
+                    <p className="text-[11px] font-medium text-rose-600 mt-1">
+                      {createFieldErrors.contact_phone}
+                    </p>
+                  )}
                 </div>
                 <div data-create-field="contact_email">
                   <label className="block text-xs font-bold text-text-secondary mb-1">

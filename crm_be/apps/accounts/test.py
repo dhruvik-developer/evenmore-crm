@@ -425,6 +425,67 @@ class SuperAdminTenantTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual({c["slug"] for c in r.data["results"]}, {"beta"})
 
+    def test_superadmin_rejects_duplicate_or_invalid_tenant_fields_on_create_and_edit(self):
+        self._auth_as(self.superadmin)
+        # First create a valid tenant with contact_email and contact_phone
+        r_ok = self.api.post("/api/v1/superadmin/clients/", {
+            "name": "Delta Corp",
+            "contact_email": "contact@delta.io",
+            "contact_phone": "+91 9876543210",
+            "admin_name": "Delta Admin",
+            "admin_email": "admin@delta.io",
+            "admin_password": "StrongPassword123!",
+        }, format="json")
+        self.assertEqual(r_ok.status_code, 201, r_ok.data)
+        delta_id = r_ok.data["id"]
+
+        # Creating another tenant with duplicate admin_email, name, contact_email, contact_phone fails
+        r_dup = self.api.post("/api/v1/superadmin/clients/", {
+            "name": "delta corp",
+            "contact_email": "CONTACT@DELTA.IO",
+            "contact_phone": "+91 9876543210",
+            "admin_name": "Another Admin",
+            "admin_email": "ADMIN@DELTA.IO",
+            "admin_password": "StrongPassword123!",
+        }, format="json")
+        self.assertEqual(r_dup.status_code, 400, r_dup.data)
+        field_errors = r_dup.data.get("field_errors", {})
+        self.assertIn("name", field_errors)
+        self.assertIn("contact_email", field_errors)
+        self.assertIn("contact_phone", field_errors)
+        self.assertIn("admin_email", field_errors)
+
+        # Invalid phone format on create fails
+        r_bad_phone = self.api.post("/api/v1/superadmin/clients/", {
+            "name": "Epsilon Corp",
+            "contact_phone": "123",
+            "admin_name": "Epsilon Admin",
+            "admin_email": "admin@epsilon.io",
+            "admin_password": "StrongPassword123!",
+        }, format="json")
+        self.assertEqual(r_bad_phone.status_code, 400, r_bad_phone.data)
+        self.assertIn("contact_phone", r_bad_phone.data.get("field_errors", {}))
+
+        # Editing Beta Co to reuse Delta Corp's name/contact_email/contact_phone fails
+        r_edit_dup = self.api.patch(f"/api/v1/superadmin/clients/{self.t2.id}/", {
+            "name": "Delta Corp",
+            "contact_email": "contact@delta.io",
+            "contact_phone": "+91 9876543210",
+        }, format="json")
+        self.assertEqual(r_edit_dup.status_code, 400, r_edit_dup.data)
+        edit_errors = r_edit_dup.data.get("field_errors", {})
+        self.assertIn("name", edit_errors)
+        self.assertIn("contact_email", edit_errors)
+        self.assertIn("contact_phone", edit_errors)
+
+        # Editing Delta Corp with its own values succeeds
+        r_edit_self = self.api.patch(f"/api/v1/superadmin/clients/{delta_id}/", {
+            "name": "Delta Corp",
+            "contact_email": "contact@delta.io",
+            "contact_phone": "+91 9876543210",
+        }, format="json")
+        self.assertEqual(r_edit_self.status_code, 200, r_edit_self.data)
+
 
 # =====================================================================
 # Tenant isolation (accounts)
