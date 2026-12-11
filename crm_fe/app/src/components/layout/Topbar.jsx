@@ -29,6 +29,8 @@ import {
   Users,
   Landmark,
   MessagesSquare,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath, canUse } from '../../utils/navAccess';
@@ -75,6 +77,8 @@ export default function Topbar() {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const toggleMobileSidebar = useAppStore((s) => s.toggleMobileSidebar);
+  const theme = useAppStore((s) => s.theme) || 'light';
+  const toggleTheme = useAppStore((s) => s.toggleTheme);
 
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
@@ -278,6 +282,17 @@ export default function Topbar() {
 
         {/* Harmonized Icon Buttons Cluster */}
         <div className="flex items-center gap-1.5 pl-1">
+          {/* Dark / Light Theme Toggle */}
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text flex items-center justify-center transition cursor-pointer shadow-2xs"
+            aria-label={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+            title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+          >
+            {theme === 'light' ? <Moon size={16} /> : <Sun size={16} className="text-amber-400" />}
+          </button>
+
           {/* Unified Notifications Button & Dropdown */}
           <div className="relative" ref={notifRef}>
             <button

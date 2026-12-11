@@ -63,6 +63,8 @@ import {
   Tag,
   Gift,
   RefreshCw,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useERP } from '../../context/ERPContext';
@@ -391,6 +393,7 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
   const currentUser = useAppStore((s) => s.currentUser);
+  const theme = useAppStore((s) => s.theme) || 'light';
   const setTheme = useAppStore((s) => s.setTheme);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -702,6 +705,39 @@ export default function Sidebar() {
               </div>
             </div>
 
+
+            {/* Theme Mode Switcher (Light / Dark) */}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-2 mb-2 rounded-xl bg-white/5 border border-white/10">
+              <span className="text-[11px] font-medium text-slate-300">Appearance</span>
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black/30 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    theme === 'light'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                  aria-pressed={theme === 'light'}
+                >
+                  <Sun size={11} />
+                  <span>Light</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    theme !== 'light'
+                      ? 'bg-blue-500 text-white shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                  aria-pressed={theme !== 'light'}
+                >
+                  <Moon size={11} />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </div>
 
             {/* Quick Navigation Links */}
             <div className="space-y-0.5 text-xs">

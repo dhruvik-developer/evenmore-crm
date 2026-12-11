@@ -8,22 +8,34 @@ function tempId(prefix) {
   return `${prefix}-local-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
 }
 const THEME_KEY = "evenmore_theme";
+const VALID_THEMES = new Set(["light", "dark", "midnight", "emerald"]);
 
 function applyThemeAttributes(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  if (theme !== "light") {
+  const safeTheme = VALID_THEMES.has(theme) ? theme : "light";
+  document.documentElement.setAttribute("data-theme", safeTheme);
+  if (safeTheme !== "light") {
     document.documentElement.classList.add("dark");
   } else {
     document.documentElement.classList.remove("dark");
   }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute("content", safeTheme === "light" ? "#10284d" : "#0f172a");
+  }
 }
 
 function loadTheme() {
+  let theme = "light";
   try {
-    localStorage.setItem(THEME_KEY, "light");
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved && VALID_THEMES.has(saved)) {
+      theme = saved;
+    } else {
+      localStorage.setItem(THEME_KEY, "light");
+    }
   } catch {}
-  applyThemeAttributes("light");
-  return "light";
+  applyThemeAttributes(theme);
+  return theme;
 }
 
 /**
@@ -40,11 +52,22 @@ const useAppStoreBase = create((set) => ({
   // Theme state
   theme: loadTheme(),
   setTheme: (theme) => {
+    const safeTheme = VALID_THEMES.has(theme) ? theme : "light";
     try {
-      localStorage.setItem(THEME_KEY, theme);
-      applyThemeAttributes(theme);
+      localStorage.setItem(THEME_KEY, safeTheme);
+      applyThemeAttributes(safeTheme);
     } catch {}
-    set({ theme });
+    set({ theme: safeTheme });
+  },
+  toggleTheme: () => {
+    set((s) => {
+      const next = s.theme === "light" ? "dark" : "light";
+      try {
+        localStorage.setItem(THEME_KEY, next);
+        applyThemeAttributes(next);
+      } catch {}
+      return { theme: next };
+    });
   },
 
   // Layout & Global App State

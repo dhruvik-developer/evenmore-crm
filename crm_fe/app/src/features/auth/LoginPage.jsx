@@ -9,6 +9,7 @@ import {
   ArrowRight,
   ShieldCheck,
   Sun,
+  Moon,
   CheckCircle2,
   AlertCircle,
   KeyRound,
@@ -285,6 +286,11 @@ export default function LoginPage() {
             alt="Evenmore Infotech"
             className="h-7 sm:h-8 w-auto object-contain dark:hidden"
           />
+          <img
+            src="/evenmore-logo-white.png"
+            alt="Evenmore Infotech"
+            className="h-7 sm:h-8 w-auto object-contain hidden dark:block"
+          />
           <div className="flex flex-col">
             <span className="text-xs font-black tracking-wider uppercase text-[var(--text)]">
               Evenmore Infotech
@@ -295,8 +301,17 @@ export default function LoginPage() {
           </div>
         </div>
 
-        {/* Top Right Controls: Status */}
+        {/* Top Right Controls: Theme Toggle & Status */}
         <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            className="w-8 h-8 rounded-xl border border-[var(--border)] bg-[var(--soft)] hover:bg-[var(--card-hover)] text-[var(--text)] flex items-center justify-center transition cursor-pointer"
+            aria-label={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+            title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+          >
+            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} className="text-amber-400" />}
+          </button>
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--soft)] border border-[var(--border)] text-[11px] sm:text-[11px] font-medium text-[var(--muted)]">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <span className="hidden xs:inline sm:inline">Systems Normal</span>
