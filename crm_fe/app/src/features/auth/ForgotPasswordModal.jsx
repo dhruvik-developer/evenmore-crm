@@ -16,6 +16,7 @@ import {
 import { forgotPassword, resetPassword, verifyOtp } from '../../services/authService';
 import { describeError } from '../../services/resourceSync';
 import { validateEmail } from '../../utils/validators';
+import { useRateLimitCountdown } from '../../hooks/useRateLimitCountdown';
 
 export default function ForgotPasswordModal({
   isOpen,
@@ -35,6 +36,13 @@ export default function ForgotPasswordModal({
   const [isResending, setIsResending] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
+  const {
+    remainingSeconds: retryRemaining,
+    rateLimitMessage,
+    startCountdown,
+    clearCountdown,
+  } = useRateLimitCountdown();
+  const displayedError = rateLimitMessage || error;
 
   // Resend cooldown timer
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -50,8 +58,9 @@ export default function ForgotPasswordModal({
       setError('');
       setInfoMessage('');
       setResendCooldown(0);
+      clearCountdown();
     }
-  }, [isOpen, initialEmail]);
+  }, [isOpen, initialEmail, clearCountdown]);
 
   // Countdown timer for resending OTP
   useEffect(() => {
@@ -90,6 +99,7 @@ export default function ForgotPasswordModal({
     setIsLoading(true);
     setError('');
     setInfoMessage('');
+    clearCountdown();
 
     try {
       const response = await forgotPassword(cleanEmail);
@@ -99,7 +109,12 @@ export default function ForgotPasswordModal({
       setStep('VERIFY_AND_RESET');
       setResendCooldown(60);
     } catch (err) {
-      setError(describeError(err) || 'Failed to send verification code. Please try again.');
+      if (err?.status === 429 && err?.retryAfter > 0) {
+        startCountdown(err.retryAfter);
+        setError('');
+      } else {
+        setError(describeError(err) || 'Failed to send verification code. Please try again.');
+      }
     } finally {
       setIsLoading(false);
     }
@@ -110,6 +125,7 @@ export default function ForgotPasswordModal({
     if (resendCooldown > 0 || isResending) return;
     setIsResending(true);
     setError('');
+    clearCountdown();
     try {
       const response = await forgotPassword(email.trim());
       setInfoMessage(response?.message || 'New verification code sent to your email.');
@@ -117,7 +133,12 @@ export default function ForgotPasswordModal({
       setOtpDigits(['', '', '', '', '', '']);
       otpInputsRef.current[0]?.focus();
     } catch (err) {
-      setError(describeError(err) || 'Failed to resend verification code.');
+      if (err?.status === 429 && err?.retryAfter > 0) {
+        startCountdown(err.retryAfter);
+        setError('');
+      } else {
+        setError(describeError(err) || 'Failed to resend verification code.');
+      }
     } finally {
       setIsResending(false);
     }
@@ -193,6 +214,7 @@ export default function ForgotPasswordModal({
 
     setIsLoading(true);
     setError('');
+    clearCountdown();
 
     try {
       await resetPassword({
@@ -203,9 +225,14 @@ export default function ForgotPasswordModal({
 
       setStep('SUCCESS');
     } catch (err) {
-      setError(
-        describeError(err) || 'Failed to reset password. Please check the code and try again.'
-      );
+      if (err?.status === 429 && err?.retryAfter > 0) {
+        startCountdown(err.retryAfter);
+        setError('');
+      } else {
+        setError(
+          describeError(err) || 'Failed to reset password. Please check the code and try again.'
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -248,10 +275,10 @@ export default function ForgotPasswordModal({
               Enter your corporate email address to receive a 6-digit one-time verification code (OTP).
             </p>
 
-            {error && (
+            {displayedError && (
               <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-start gap-2.5">
                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                <div className="flex-1 text-[12px] leading-relaxed">{error}</div>
+                <div className="flex-1 text-[12px] leading-relaxed tabular-nums">{displayedError}</div>
               </div>
             )}
 
@@ -284,7 +311,7 @@ export default function ForgotPasswordModal({
                 </button>
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || retryRemaining > 0}
                   className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {isLoading ? (
@@ -340,10 +367,10 @@ export default function ForgotPasswordModal({
               </div>
             )}
 
-            {error && (
+            {displayedError && (
               <div className="mb-3.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-start gap-2.5">
                 <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                <div className="flex-1 text-[12px] leading-relaxed">{error}</div>
+                <div className="flex-1 text-[12px] leading-relaxed tabular-nums">{displayedError}</div>
               </div>
             )}
 

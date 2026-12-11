@@ -25,6 +25,7 @@ import { useAppStore } from '../../stores/appStore';
 import { login as loginRequest } from '../../services/authService';
 import { canUseDashboard, canOpenPath } from '../../utils/navAccess';
 import { describeError } from '../../services/resourceSync';
+import { useRateLimitCountdown } from '../../hooks/useRateLimitCountdown';
 import { getStoredToken } from '../../utils/authUtils';
 import { api } from '../../services/api';
 import ForgotPasswordModal from './ForgotPasswordModal';
@@ -84,6 +85,13 @@ export default function LoginPage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const {
+    remainingSeconds: retryRemaining,
+    rateLimitMessage,
+    startCountdown,
+    clearCountdown,
+  } = useRateLimitCountdown();
+  const displayedError = rateLimitMessage || error;
 
   // Modals
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
@@ -221,6 +229,7 @@ export default function LoginPage() {
 
     setIsLoading(true);
     setError('');
+    clearCountdown();
 
     try {
       // The server owns the session. There is no local persona to fall back on:
@@ -255,7 +264,12 @@ export default function LoginPage() {
           : defaultDest;
       navigate(destination, { replace: true });
     } catch (err) {
-      setError(describeError(err));
+      if (err?.status === 429 && err?.retryAfter > 0) {
+        startCountdown(err.retryAfter);
+        setError('');
+      } else {
+        setError(describeError(err));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -409,10 +423,10 @@ export default function LoginPage() {
               </div>
 
               {/* Error Alert */}
-              {error && (
+              {displayedError && (
                 <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-start gap-2.5 animate-in fade-in duration-200">
                   <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                  <div className="flex-1 text-[12px] leading-relaxed">{error}</div>
+                  <div className="flex-1 text-[12px] leading-relaxed tabular-nums">{displayedError}</div>
                 </div>
               )}
 
@@ -487,7 +501,7 @@ export default function LoginPage() {
                 {/* Submit Sign In Button */}
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || retryRemaining > 0}
                   className="w-full min-h-[42px] py-2.5 sm:py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-2"
                 >
                   {isLoading ? (

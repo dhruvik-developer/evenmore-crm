@@ -13,6 +13,7 @@
  */
 import { api, ApiError } from './api';
 import { getStoredToken } from '../utils/authUtils';
+import { formatRetryDuration } from '../hooks/useRateLimitCountdown';
 
 export { ApiError };
 
@@ -69,7 +70,7 @@ export function describeError(err) {
   if (err instanceof ApiError) {
     if (err.status === 429) {
       if (err.retryAfter) {
-        return `Too many requests. Please try again in ${err.retryAfter} second${err.retryAfter === 1 ? '' : 's'}.`;
+        return `Too many requests. Please try again in ${formatRetryDuration(err.retryAfter)}.`;
       }
       return err.message || 'Too many requests. Please try again later.';
     }
