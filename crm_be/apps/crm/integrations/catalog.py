@@ -30,11 +30,11 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "key": "meta_conversions_api",
         "label": "Meta Conversions API",
         "category": "leads_ads",
-        "description": "Connect Meta Conversions API (CAPI) to capture server-side lead events from Facebook & Instagram ad campaigns.",
+        "description": "Connect Meta Conversions API (CAPI) to send server-side lead stage events back to Facebook & Instagram ad campaigns.",
         "icon": "share2",
-        "requires": ["access_token", "pixel_id", "app_secret"],
+        "requires": ["access_token", "pixel_id"],
         "external_account_field": "pixel_id",
-        "external_account_label": "Meta Pixel ID",
+        "external_account_label": "Meta Pixel / Dataset ID",
         "feature_key": "webhooks",
     },
     {
@@ -44,6 +44,8 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "description": "Use Third-party Facebook Lead Integrations to capture, track, and manage leads.",
         "icon": "facebook",
         "requires": ["access_token", "page_id", "app_secret"],
+        "external_account_field": "page_id",
+        "external_account_label": "Facebook Page ID",
         "feature_key": "webhooks",
     },
     {
@@ -171,7 +173,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "category": "real_estate_builders",
         "description": "Pabbly Integration for better lead automation and workflow connectivity.",
         "icon": "link",
-        "requires": ["webhook_url"],
+        "requires": ["webhook_secret"],
         "feature_key": "webhooks",
     },
     # ── Existing (already implemented) ───────────────────────────

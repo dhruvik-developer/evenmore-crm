@@ -235,4 +235,8 @@ export const integrationService = {
   updateIntegration: (id, data) => api.patch(`/crm/integrations/${id}/`, data),
   syncIntegration: (id, data = {}) => api.post(`/crm/integrations/${id}/sync/`, data),
   deleteIntegration: (id) => api.delete(`/crm/integrations/${id}/`),
+  // Meta Conversions API (CAPI) event log, test & retry
+  getCapiEvents: () => api.get('/crm/integrations/capi/events/'),
+  sendCapiTestEvent: (data = {}) => api.post('/crm/integrations/capi/events/', { action: 'test', ...data }),
+  retryCapiEvents: () => api.post('/crm/integrations/capi/events/', { action: 'retry' }),
 };

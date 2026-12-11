@@ -114,6 +114,109 @@ class LeadSourceProvider(ABC):
         return []
 
 
+def _is_safe_public_url(url: str) -> bool:
+    """Reject non-HTTP(S) schemes and private/loopback/link-local IPs to prevent SSRF."""
+    import ipaddress
+    import socket
+    import urllib.parse
+
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+
+    hostname = parsed.hostname.strip().lower()
+    if hostname in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+        return False
+
+    try:
+        infos = socket.getaddrinfo(hostname, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror:
+        return False
+
+    for info in infos:
+        ip_str = info[4][0]
+        try:
+            ip_obj = ipaddress.ip_address(ip_str)
+        except ValueError:
+            return False
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+        ):
+            return False
+    return True
+
+
+def verify_shared_secret_or_token(
+    request: HttpRequest,
+    provider_key: str,
+    header_names: tuple = ("X-Webhook-Secret", "X-Webhook-Token", "X-Api-Key"),
+    global_setting_name: Optional[str] = None,
+) -> bool:
+    """Validate inbound webhook against a global secret or a per-integration token/secret.
+
+    Never fails open: if no matching secret/token is supplied, returns False.
+    When matched against an active LeadSourceIntegration, attaches it to
+    ``request._resolved_integration`` so routing is locked to that tenant.
+    """
+    import hmac
+    from django.conf import settings
+    from apps.crm.models import LeadSourceIntegration
+    from .crypto import decrypt_credentials
+
+    candidates: List[str] = []
+    q_token = (request.GET.get("token") or request.GET.get("api_key") or "").strip()
+    if q_token:
+        candidates.append(q_token)
+    for h in header_names:
+        val = (request.headers.get(h) or "").strip()
+        if val:
+            candidates.append(val)
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        bearer_val = auth_hdr[7:].strip()
+        if bearer_val:
+            candidates.append(bearer_val)
+
+    if not candidates:
+        return False
+
+    if global_setting_name:
+        global_secret = (getattr(settings, global_setting_name, "") or "").strip()
+        if global_secret and any(hmac.compare_digest(c, global_secret) for c in candidates):
+            return True
+
+    active_rows = LeadSourceIntegration.objects.filter(
+        provider=provider_key,
+        is_active=True,
+        deleted_at__isnull=True,
+    ).select_related("client")
+
+    for row in active_rows:
+        settings_dict = row.settings if isinstance(row.settings, dict) else {}
+        row_secrets: List[str] = []
+        if settings_dict.get("webhook_token"):
+            row_secrets.append(str(settings_dict["webhook_token"]).strip())
+        creds = decrypt_credentials(row.encrypted_credentials)
+        for key_name in ("webhook_secret", "api_key", "access_token"):
+            if creds.get(key_name):
+                row_secrets.append(str(creds[key_name]).strip())
+
+        for sec in row_secrets:
+            if sec and any(hmac.compare_digest(c, sec) for c in candidates):
+                request._resolved_integration = row
+                return True
+
+    return False
+
+
 def fetch_json_records(
     url: str,
     headers: Optional[Dict[str, str]] = None,
@@ -127,6 +230,8 @@ def fetch_json_records(
 
     if not url:
         return []
+    if not _is_safe_public_url(url):
+        raise ValueError(f"Blocked unsafe or private polling URL: {url}")
 
     req_headers = {"Accept": "application/json", "User-Agent": "SwevenCRM/1.0"}
     if headers:

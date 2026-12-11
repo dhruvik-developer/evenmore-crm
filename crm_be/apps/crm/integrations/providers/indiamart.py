@@ -14,6 +14,7 @@ from ..base import (
     NormalizedLead,
     fetch_json_records,
     poll_via_configured_url,
+    verify_shared_secret_or_token,
 )
 from ..crypto import decrypt_credentials
 
@@ -31,12 +32,11 @@ class IndiaMartLeadSourceProvider(LeadSourceProvider):
         return None
 
     def verify_authenticity(self, request: HttpRequest) -> bool:
-        # IndiaMart webhook can be validated via API key header.
-        expected_key = getattr(self, "_api_key", None) or ""
-        if not expected_key:
-            return True
-        provided = request.headers.get("X-Indiamart-Api-Key", "")
-        return bool(provided and __import__("hmac").compare_digest(provided, expected_key))
+        return verify_shared_secret_or_token(
+            request,
+            self.key,
+            header_names=("X-Indiamart-Api-Key", "X-Webhook-Secret", "X-Webhook-Token", "X-Api-Key"),
+        )
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         events: List[InboundLeadEvent] = []
@@ -45,20 +45,27 @@ class IndiaMartLeadSourceProvider(LeadSourceProvider):
         except Exception:
             return []
 
-        leads = payload.get("leads", []) if isinstance(payload, dict) else []
-        if not isinstance(leads, list):
-            leads = [payload] if isinstance(payload, dict) else []
+        if isinstance(payload, dict):
+            leads = payload.get("RESPONSE") or payload.get("leads")
+            if not isinstance(leads, list):
+                leads = [payload]
+        elif isinstance(payload, list):
+            leads = payload
+        else:
+            leads = []
 
         for item in leads:
             if not isinstance(item, dict):
                 continue
-            lead_id = str(item.get("lead_id") or item.get("id") or "")
+            lead_id = str(
+                item.get("UNIQUE_QUERY_ID") or item.get("lead_id") or item.get("id") or ""
+            ).strip()
             if not lead_id:
                 continue
             events.append(
                 InboundLeadEvent(
                     external_lead_id=lead_id,
-                    external_account_id=str(item.get("account_id") or ""),
+                    external_account_id=str(item.get("account_id") or item.get("RECEIVER_MOBILE") or ""),
                     raw_payload=item,
                 )
             )

@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, verify_shared_secret_or_token
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -25,8 +25,7 @@ class WordPressWebsiteLeadSourceProvider(LeadSourceProvider):
         return None
 
     def verify_authenticity(self, request: HttpRequest) -> bool:
-        # WordPress webhook can be validated via a shared secret.
-        return True
+        return verify_shared_secret_or_token(request, self.key)
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         events: List[InboundLeadEvent] = []

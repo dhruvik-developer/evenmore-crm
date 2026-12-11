@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional
 from django.conf import settings
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, poll_via_configured_url
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, poll_via_configured_url, verify_shared_secret_or_token
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class GoogleAdsLeadSourceProvider(LeadSourceProvider):
         # Google Ads sends a JWT signed with the configured secret.
         secret = getattr(settings, "GOOGLE_ADS_WEBHOOK_SECRET", "") or ""
         if not secret:
-            return True
+            return verify_shared_secret_or_token(request, self.key)
         provided = request.headers.get("Authorization", "").replace("Bearer ", "", 1)
         if not provided:
             return False

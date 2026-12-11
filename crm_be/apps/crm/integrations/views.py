@@ -25,12 +25,10 @@ from apps.core.permissions import HasModulePermission
 from apps.core.pagination import envelope
 from apps.core.tenancy import tenant_context
 from apps.crm.models import Lead, LeadSourceIntegration, LeadWebhookEvent
+from .base import _is_safe_public_url
 from .catalog import INTEGRATION_CATALOGUE
 from .registry import get_provider
-from .crypto import encrypt_credentials
-
-from .crypto import encrypt_credentials
-from .registry import get_provider
+from .crypto import decrypt_credentials, encrypt_credentials
 from .services import (
     dispatch_lead_events,
     record_inbound_event,
@@ -93,9 +91,17 @@ class LeadWebhookView(View):
             # Acknowledgement for empty / non-leadgen change event
             return JsonResponse({"received": True, "count": 0}, status=200)
 
+        resolved_by_token = getattr(request, "_resolved_integration", None)
         event_ids = []
         for event in events:
-            integration = resolve_integration(provider, event.external_account_id)
+            integration = resolved_by_token or resolve_integration(provider, event.external_account_id)
+            if not integration:
+                logger.warning(
+                    "Ignoring inbound webhook for provider=%s external_account_id=%s: no active integration",
+                    provider,
+                    event.external_account_id,
+                )
+                continue
             event_row = record_inbound_event(provider, event, integration=integration)
             event_ids.append(str(event_row.id))
 
@@ -204,7 +210,6 @@ class AiGenPostConnectView(APIView):
                 "tenant_name": client.name,
                 "external_account_id": company_id,
                 "webhook_url": webhook_url,
-                "webhook_secret": webhook_secret,
             },
             status=status.HTTP_200_OK,
         )
@@ -355,6 +360,13 @@ class LeadSourceIntegrationViewSet(ViewSet):
                     "is_active": item.is_active,
                     "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
                     "settings": item.settings if isinstance(item.settings, dict) else {},
+                    "webhook_url": (
+                        request.build_absolute_uri(
+                            f"/webhooks/leads/{item.provider}/?token={item.settings.get('webhook_token')}"
+                        )
+                        if isinstance(item.settings, dict) and item.settings.get("webhook_token")
+                        else request.build_absolute_uri(f"/webhooks/leads/{item.provider}/")
+                    ),
                     "created_at": item.created_at.isoformat() if item.created_at else None,
                     "leads_count": provider_counts.get(item.provider, 0),
                 }
@@ -378,7 +390,6 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 "is_active": item.is_active,
                 "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
                 "settings": item.settings if isinstance(item.settings, dict) else {},
-                "encrypted_credentials": item.encrypted_credentials,
             }
         return Response(data)
 
@@ -388,7 +399,13 @@ class LeadSourceIntegrationViewSet(ViewSet):
         name = str(request.data.get("name") or "").strip()
         external_account_id = str(request.data.get("external_account_id") or "").strip()
         credentials = request.data.get("credentials") or {}
-        settings = request.data.get("settings") or {}
+        raw_settings = request.data.get("settings") or {}
+        settings_dict = dict(raw_settings) if isinstance(raw_settings, dict) else {}
+        poll_url = (settings_dict.get("poll_url") or "").strip()
+        if poll_url and not _is_safe_public_url(poll_url):
+            raise ValidationFailed("poll_url must be a public HTTP/HTTPS URL.")
+        if not settings_dict.get("webhook_token"):
+            settings_dict["webhook_token"] = secrets.token_urlsafe(24)
         is_active = bool(request.data.get("is_active", True))
 
         if not provider:
@@ -404,7 +421,18 @@ class LeadSourceIntegrationViewSet(ViewSet):
         if not allowed:
             raise PermissionDenied(reason, code="INTEGRATION_NOT_SUBSCRIBED")
 
-        encrypted = encrypt_credentials(credentials) if credentials else ""
+        client_obj = getattr(request.user, "client", None)
+        if client_obj and client_obj.status != "Active":
+            raise PermissionDenied(
+                "Cannot connect integrations while the tenant is not active.",
+                code="TENANT_NOT_ACTIVE",
+            )
+
+        cleaned_creds = {
+            k: v for k, v in (credentials.items() if isinstance(credentials, dict) else [])
+            if v is not None and str(v).strip() != ""
+        }
+        encrypted = encrypt_credentials(cleaned_creds) if cleaned_creds else ""
 
         with tenant_context(client_id):
             existing = LeadSourceIntegration.objects.filter(
@@ -414,10 +442,15 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 deleted_at__isnull=True,
             ).first()
             if existing:
+                existing_creds = decrypt_credentials(existing.encrypted_credentials)
+                merged_creds = {**existing_creds, **cleaned_creds}
+                existing_settings = existing.settings if isinstance(existing.settings, dict) else {}
+                if existing_settings.get("webhook_token") and not raw_settings.get("webhook_token"):
+                    settings_dict["webhook_token"] = existing_settings["webhook_token"]
                 existing.name = name
                 existing.external_account_id = external_account_id
-                existing.encrypted_credentials = encrypted
-                existing.settings = settings
+                existing.encrypted_credentials = encrypt_credentials(merged_creds) if merged_creds else ""
+                existing.settings = settings_dict
                 existing.is_active = is_active
                 existing.save(
                     update_fields=["name", "external_account_id", "encrypted_credentials", "settings", "is_active", "updated_at"]
@@ -430,7 +463,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
                     name=name,
                     external_account_id=external_account_id,
                     encrypted_credentials=encrypted,
-                    settings=settings,
+                    settings=settings_dict,
                     is_active=is_active,
                 )
         return Response({
@@ -439,6 +472,10 @@ class LeadSourceIntegrationViewSet(ViewSet):
             "name": item.name,
             "external_account_id": item.external_account_id,
             "is_active": item.is_active,
+            "settings": item.settings if isinstance(item.settings, dict) else {},
+            "webhook_url": request.build_absolute_uri(
+                f"/webhooks/leads/{item.provider}/?token={item.settings.get('webhook_token')}"
+            ),
         }, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, pk=None):
@@ -457,11 +494,25 @@ class LeadSourceIntegrationViewSet(ViewSet):
             if "external_account_id" in request.data:
                 item.external_account_id = str(request.data["external_account_id"]).strip()
                 fields.append("external_account_id")
-            if "credentials" in request.data:
-                item.encrypted_credentials = encrypt_credentials(request.data["credentials"])
-                fields.append("encrypted_credentials")
-            if "settings" in request.data:
-                item.settings = request.data["settings"]
+            if "credentials" in request.data and isinstance(request.data["credentials"], dict):
+                incoming_creds = {
+                    k: v for k, v in request.data["credentials"].items()
+                    if v is not None and str(v).strip() != ""
+                }
+                if incoming_creds:
+                    existing_creds = decrypt_credentials(item.encrypted_credentials)
+                    merged_creds = {**existing_creds, **incoming_creds}
+                    item.encrypted_credentials = encrypt_credentials(merged_creds)
+                    fields.append("encrypted_credentials")
+            if "settings" in request.data and isinstance(request.data["settings"], dict):
+                next_settings = dict(request.data["settings"])
+                poll_url = (next_settings.get("poll_url") or "").strip()
+                if poll_url and not _is_safe_public_url(poll_url):
+                    raise ValidationFailed("poll_url must be a public HTTP/HTTPS URL.")
+                existing_settings = item.settings if isinstance(item.settings, dict) else {}
+                if existing_settings.get("webhook_token") and not next_settings.get("webhook_token"):
+                    next_settings["webhook_token"] = existing_settings["webhook_token"]
+                item.settings = next_settings
                 fields.append("settings")
             if "is_active" in request.data:
                 new_active = bool(request.data["is_active"])
@@ -540,3 +591,89 @@ class LeadSourceIntegrationViewSet(ViewSet):
             "provider": item.provider,
             **stats,
         })
+
+
+class MetaCapiEventsView(APIView):
+    """Outbound Meta Conversions API (CAPI) Event Log, test event & retry endpoints."""
+
+    permission_classes = [HasModulePermission]
+    permission_map = {
+        "read": [("view_lead", "manage_integrations", "manage_pipeline")],
+        "write": [("manage_integrations", "manage_pipeline")],
+    }
+
+    def get(self, request):
+        client_id = request.client_id
+        with tenant_context(client_id):
+            events_qs = (
+                LeadWebhookEvent.objects.filter(
+                    client_id=client_id,
+                    provider="meta_conversions_api",
+                )
+                .select_related("lead", "integration")
+                .order_by("-created_at")[:50]
+            )
+            data = [
+                {
+                    "id": str(ev.id),
+                    "external_lead_id": ev.external_lead_id,
+                    "status": ev.status,
+                    "attempts": ev.attempts,
+                    "error_message": ev.error_message,
+                    "lead_id": str(ev.lead_id) if ev.lead_id else None,
+                    "lead_name": ev.lead.name if ev.lead else None,
+                    "event_name": (
+                        ev.payload.get("data", [{}])[0].get("event_name")
+                        if isinstance(ev.payload, dict) and isinstance(ev.payload.get("data"), list) and ev.payload["data"]
+                        else None
+                    ),
+                    "created_at": ev.created_at.isoformat() if ev.created_at else None,
+                    "processed_at": ev.processed_at.isoformat() if ev.processed_at else None,
+                }
+                for ev in events_qs
+            ]
+        return Response({"events": data})
+
+    def post(self, request):
+        from .providers.meta_conversions_api import send_capi_event
+
+        action_type = str(request.data.get("action") or "retry").strip().lower()
+        client_id = request.client_id
+        with tenant_context(client_id):
+            if action_type == "test":
+                integ = LeadSourceIntegration.objects.filter(
+                    client_id=client_id,
+                    provider="meta_conversions_api",
+                    is_active=True,
+                    deleted_at__isnull=True,
+                ).first()
+                if not integ:
+                    raise ValidationFailed("No active Meta Conversions API integration configured.")
+                lead_id = request.data.get("lead_id")
+                lead = (
+                    Lead.objects.filter(client_id=client_id, id=lead_id, deleted_at__isnull=True).first()
+                    if lead_id
+                    else Lead.objects.filter(client_id=client_id, deleted_at__isnull=True).order_by("-created_at").first()
+                )
+                if not lead:
+                    raise ValidationFailed("No lead available to simulate test event.")
+                event_name = str(request.data.get("event_name") or "QualifiedLead").strip()
+                test_code = str(request.data.get("test_event_code") or "").strip() or None
+                ev = send_capi_event(integ, lead, event_name=event_name, test_event_code=test_code)
+                return Response({"id": str(ev.id), "status": ev.status, "error_message": ev.error_message})
+
+            # Default: retry failed CAPI events
+            failed_qs = LeadWebhookEvent.objects.filter(
+                client_id=client_id,
+                provider="meta_conversions_api",
+                status="failed",
+            ).select_related("integration", "lead")[:20]
+            retried = 0
+            for ev in failed_qs:
+                if ev.integration and ev.lead:
+                    event_name = "QualifiedLead"
+                    if isinstance(ev.payload, dict) and isinstance(ev.payload.get("data"), list) and ev.payload["data"]:
+                        event_name = ev.payload["data"][0].get("event_name") or event_name
+                    send_capi_event(ev.integration, ev.lead, event_name=event_name, existing_event=ev)
+                    retried += 1
+            return Response({"retried": retried})

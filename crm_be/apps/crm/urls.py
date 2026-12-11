@@ -9,6 +9,7 @@ from .integrations.views import (
     IntegrationCatalogView,
     LeadSourceIntegrationViewSet,
     LeadWebhookView,
+    MetaCapiEventsView,
     MetaLeadIntegrationStatusView,
 )
 
@@ -45,6 +46,7 @@ urlpatterns = [
     path("integrations/<uuid:pk>/", LeadSourceIntegrationViewSet.as_view({"get": "retrieve", "patch": "partial_update", "delete": "destroy"}), name="crm-integration-detail"),
     path("integrations/<uuid:pk>/sync/", LeadSourceIntegrationViewSet.as_view({"post": "sync"}), name="crm-integration-sync"),
     path("integrations/meta/", MetaLeadIntegrationStatusView.as_view(), name="crm-meta-status"),
+    path("integrations/capi/events/", MetaCapiEventsView.as_view(), name="crm-capi-events"),
     path("integrations/ai-gen-post/", AiGenPostConnectView.as_view(), name="crm-ai-gen-post-status"),
     path("integrations/ai-gen-post/connect/", AiGenPostConnectView.as_view(), name="crm-ai-gen-post-connect"),
     path("integrations/ai-gen-post/disconnect/", AiGenPostDisconnectView.as_view(), name="crm-ai-gen-post-disconnect"),

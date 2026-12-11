@@ -14,6 +14,7 @@ from ..base import (
     NormalizedLead,
     fetch_json_records,
     poll_via_configured_url,
+    verify_shared_secret_or_token,
 )
 from ..crypto import decrypt_credentials
 
@@ -31,32 +32,38 @@ class GoogleFormLeadSourceProvider(LeadSourceProvider):
         return None
 
     def verify_authenticity(self, request: HttpRequest) -> bool:
-        # Google Forms webhook can be validated via a shared secret header.
-        return True
+        return verify_shared_secret_or_token(request, self.key)
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
+        import hashlib
+
         events: List[InboundLeadEvent] = []
         try:
             payload = json.loads(request.body.decode("utf-8") or "{}")
         except Exception:
             return []
 
-        # Google form responses may come as a single submission or a batch.
-        submissions = payload.get("responses", []) if isinstance(payload, dict) else []
-        if not isinstance(submissions, list):
-            submissions = [payload] if isinstance(payload, dict) else []
+        if isinstance(payload, dict):
+            submissions = payload.get("responses")
+            if not isinstance(submissions, list):
+                submissions = [payload]
+        elif isinstance(payload, list):
+            submissions = payload
+        else:
+            submissions = []
 
         for item in submissions:
             if not isinstance(item, dict):
                 continue
-            response_id = str(item.get("responseId") or item.get("id") or "")
+            response_id = str(item.get("responseId") or item.get("id") or "").strip()
             if not response_id:
-                continue
+                canonical = json.dumps(item, sort_keys=True, default=str)
+                response_id = "gform_" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
             events.append(
                 InboundLeadEvent(
                     external_lead_id=response_id,
                     external_account_id=str(item.get("formId") or item.get("form_id") or ""),
-                    external_form_id=str(item.get("formId") or item.get("form_id") or "") if item.get("formId") or item.get("form_id") else None,
+                    external_form_id=str(item.get("formId") or item.get("form_id") or "") if (item.get("formId") or item.get("form_id")) else None,
                     raw_payload=item,
                 )
             )

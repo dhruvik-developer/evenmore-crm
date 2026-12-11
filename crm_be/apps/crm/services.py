@@ -386,6 +386,13 @@ def run_stage_automation(lead, stage, *, user=None, due_at=None):
                 entity_id=task.id,
                 actor=user,
             )
+    try:
+        from apps.crm.integrations.providers.meta_conversions_api import (
+            dispatch_capi_on_stage_change,
+        )
+        dispatch_capi_on_stage_change(lead, stage)
+    except Exception:
+        logger.exception("Meta CAPI stage dispatch failed for lead %s", lead.id)
     return created
 
 

@@ -484,6 +484,232 @@ class LeadIntegrationServiceTests(CrmBase):
         self.assertEqual(lead.external_lead_id, "lead-1")
         self.assertEqual(lead.client_id, self.tenant.id)
 
+    def test_unauthenticated_webhooks_are_rejected_403(self):
+        client = APIClient()
+        for provider in ("website_lead", "indiamart", "google_form", "just_dial", "shopify_lead"):
+            resp = client.post(
+                f"/webhooks/leads/{provider}/",
+                {"name": "Spoofed Lead", "email": "spoof@example.com"},
+                format="json",
+            )
+            self.assertEqual(resp.status_code, 403, f"{provider} should reject unauthenticated POST")
+
+    def test_token_scoped_website_lead_and_indiamart_push_ingest(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+        from apps.crm.integrations.crypto import decrypt_credentials, encrypt_credentials
+
+        web_integ = LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="website_lead",
+            name="Main Site",
+            external_account_id="example.com",
+            encrypted_credentials=encrypt_credentials({"webhook_secret": "sec-web-123"}),
+            settings={"webhook_token": "tok-web-123"},
+            is_active=True,
+        )
+        im_integ = LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="indiamart",
+            name="IndiaMart",
+            external_account_id="im-1",
+            encrypted_credentials=encrypt_credentials({"api_key": "im-key-1"}),
+            settings={"webhook_token": "tok-im-123"},
+            is_active=True,
+        )
+
+        with override_settings(LEAD_WEBHOOK_ASYNC=False), patch(
+            "apps.crm.integrations.services.is_integration_allowed_for_client",
+            return_value=(True, ""),
+        ):
+            # Website lead without lead_id still ingests via deterministic hash
+            r_web = APIClient().post(
+                "/webhooks/leads/website_lead/?token=tok-web-123",
+                {"name": "Priya Patel", "email": "priya@example.com", "phone": "9876543210"},
+                format="json",
+            )
+            self.assertEqual(r_web.status_code, 200, r_web.content)
+            self.assertEqual(r_web.json()["events"], 1)
+            self.assertTrue(Lead.objects.filter(client=self.tenant, email="priya@example.com").exists())
+
+            # IndiaMart Push RESPONSE / UNIQUE_QUERY_ID payload
+            r_im = APIClient().post(
+                "/webhooks/leads/indiamart/?token=tok-im-123",
+                {
+                    "RESPONSE": [
+                        {
+                            "UNIQUE_QUERY_ID": "IM-998877",
+                            "SENDER_NAME": "Ravi Kumar",
+                            "SENDER_EMAIL": "ravi@example.com",
+                            "SENDER_MOBILE": "+919988776655",
+                        }
+                    ]
+                },
+                format="json",
+            )
+            self.assertEqual(r_im.status_code, 200, r_im.content)
+            self.assertEqual(r_im.json()["events"], 1)
+            self.assertTrue(Lead.objects.filter(client=self.tenant, external_lead_id="IM-998877").exists())
+
+        # Credentials remain intact when decrypted
+        self.assertEqual(decrypt_credentials(web_integ.encrypted_credentials)["webhook_secret"], "sec-web-123")
+        self.assertEqual(decrypt_credentials(im_integ.encrypted_credentials)["api_key"], "im-key-1")
+
+    def test_patch_integration_preserves_credentials_and_blocks_ssrf(self):
+        from apps.crm.integrations.crypto import decrypt_credentials, encrypt_credentials
+
+        integ = LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="indiamart",
+            name="IndiaMart",
+            external_account_id="im-2",
+            encrypted_credentials=encrypt_credentials({"api_key": "keep-this-secret"}),
+            settings={"webhook_token": "tok-im-2"},
+            is_active=True,
+        )
+        # PATCH with empty credentials must NOT wipe existing api_key
+        resp = self.patch(
+            f"/integrations/{integ.id}/",
+            {"name": "IndiaMart Renamed", "credentials": {"api_key": ""}},
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        integ.refresh_from_db()
+        self.assertEqual(integ.name, "IndiaMart Renamed")
+        self.assertEqual(decrypt_credentials(integ.encrypted_credentials)["api_key"], "keep-this-secret")
+
+        # SSRF poll_url must be rejected
+        ssrf_resp = self.patch(
+            f"/integrations/{integ.id}/",
+            {"settings": {"poll_url": "http://127.0.0.1:8000/internal"}},
+        )
+        self.assertEqual(ssrf_resp.status_code, 400, ssrf_resp.content)
+
+    def test_shopify_base64_hmac_and_capi_payload_hashing(self):
+        import base64
+        import hashlib
+        import hmac
+        import json
+        from unittest.mock import patch
+        from django.test import override_settings
+        from apps.crm.integrations.providers.meta_conversions_api import build_capi_event_payload
+
+        LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="shopify_lead",
+            name="My Shop",
+            external_account_id="myshop.myshopify.com",
+            is_active=True,
+        )
+        body_dict = {"id": 55501, "shop_domain": "myshop.myshopify.com", "email": "buyer@shop.com", "customerName": "Asha"}
+        raw_body = json.dumps(body_dict).encode("utf-8")
+        secret = "shopify-secret-xyz"
+        sig_b64 = base64.b64encode(hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()).decode("utf-8")
+
+        with override_settings(SHOPIFY_WEBHOOK_SECRET=secret, LEAD_WEBHOOK_ASYNC=False), patch(
+            "apps.crm.integrations.services.is_integration_allowed_for_client",
+            return_value=(True, ""),
+        ):
+            resp = APIClient().post(
+                "/webhooks/leads/shopify_lead/",
+                data=raw_body,
+                content_type="application/json",
+                HTTP_X_SHOPIFY_HMAC_SHA256=sig_b64,
+            )
+            self.assertEqual(resp.status_code, 200, resp.content)
+            self.assertTrue(Lead.objects.filter(client=self.tenant, email="buyer@shop.com").exists())
+
+        lead = Lead.objects.get(client=self.tenant, email="buyer@shop.com")
+        lead.source_provider = "meta"
+        lead.external_lead_id = "123456789012345"
+        capi = build_capi_event_payload(lead, "QualifiedLead", stage_id="st1")
+        ev = capi["data"][0]
+        self.assertEqual(ev["action_source"], "system_generated")
+        self.assertEqual(ev["user_data"]["lead_id"], "123456789012345")
+        self.assertEqual(
+            ev["user_data"]["em"][0],
+            hashlib.sha256(b"buyer@shop.com").hexdigest(),
+        )
+
+    def test_pabbly_deterministic_dedup_and_full_name_mobile(self):
+        from unittest.mock import patch
+        from django.test import override_settings
+
+        LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="pabbly",
+            name="Pabbly Funnel",
+            external_account_id="wf-1",
+            settings={"webhook_token": "tok-pabbly-1"},
+            is_active=True,
+        )
+        payload = {"full_name": "Rohan Sharma", "mobile": "9876543210", "city": "Surat"}
+        with override_settings(LEAD_WEBHOOK_ASYNC=False), patch(
+            "apps.crm.integrations.services.is_integration_allowed_for_client",
+            return_value=(True, ""),
+        ):
+            r1 = APIClient().post("/webhooks/leads/pabbly/?token=tok-pabbly-1", payload, format="json")
+            self.assertEqual(r1.status_code, 200, r1.content)
+            r2 = APIClient().post("/webhooks/leads/pabbly/?token=tok-pabbly-1", payload, format="json")
+            self.assertEqual(r2.status_code, 200, r2.content)
+        self.assertEqual(
+            Lead.objects.filter(client=self.tenant, source_provider="pabbly").count(),
+            1,
+        )
+
+    def test_meta_and_facebook_lead_verification_handshake(self):
+        from django.test import override_settings
+        from apps.crm.integrations.providers.facebook_lead import FacebookLeadSourceProvider
+        from apps.crm.integrations.providers.meta import MetaLeadSourceProvider
+
+        self.assertTrue(issubclass(FacebookLeadSourceProvider, MetaLeadSourceProvider))
+        with override_settings(META_WEBHOOK_VERIFY_TOKEN="verify-xyz"):
+            for provider in ("meta", "facebook_lead"):
+                resp = APIClient().get(
+                    f"/webhooks/leads/{provider}/?hub.mode=subscribe&hub.verify_token=verify-xyz&hub.challenge=ch_99"
+                )
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.content.decode("utf-8"), "ch_99")
+
+    def test_meta_capi_events_view_and_test_dispatch(self):
+        from unittest.mock import MagicMock, patch
+        from apps.crm.integrations.crypto import encrypt_credentials
+
+        stage = Stage.objects.filter(client=self.tenant).first() or Stage.objects.create(
+            client=self.tenant, name="Qualified", sequence=1
+        )
+        LeadSourceIntegration.objects.create(
+            client=self.tenant,
+            provider="meta_conversions_api",
+            name="CAPI Pixel",
+            external_account_id="pixel-123",
+            encrypted_credentials=encrypt_credentials({"access_token": "tok-capi", "pixel_id": "pixel-123"}),
+            settings={"stage_mappings": {str(stage.id): "QualifiedLead"}},
+            is_active=True,
+        )
+        Lead.objects.create(
+            client=self.tenant,
+            lead_number="L-CAPI-1",
+            name="Capi Lead",
+            email="capi@example.com",
+            stage=stage,
+        )
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"events_received": 1}'
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = lambda s, *a: None
+
+        with patch("urllib.request.urlopen", return_value=mock_resp):
+            post_resp = self.post(
+                "/integrations/capi/events/",
+                {"action": "test", "event_name": "QualifiedLead"},
+            )
+            self.assertEqual(post_resp.status_code, 200, post_resp.content)
+            self.assertEqual(post_resp.json()["status"], "processed")
+
+            get_resp = as_user(self.manager).get("/api/v1/crm/integrations/capi/events/")
+            self.assertEqual(get_resp.status_code, 200, get_resp.content)
+            self.assertEqual(len(get_resp.json()["events"]), 1)
+
 
 # =====================================================================
 # Approval workflow (merged from tests_approval.py)

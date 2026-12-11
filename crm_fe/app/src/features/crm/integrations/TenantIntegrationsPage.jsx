@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { integrationService } from '../../../services/domainServices';
+import { getApiBaseUrl } from '../../../services/api';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useCrmStore } from '../../../stores/crmStore';
 
@@ -79,12 +80,19 @@ export default function TenantIntegrationsPage() {
     externalAccountId: '',
     defaultStageId: '',
     defaultOwnerId: '',
+    formIdsText: '',
+    testEventCode: '',
+    autoSendAllStages: false,
+    stageMappings: {},
     credentials: {},
   });
   const [saving, setSaving] = useState(false);
   const [syncingId, setSyncingId] = useState('');
   const [notice, setNotice] = useState('');
   const [copiedWebhook, setCopiedWebhook] = useState(false);
+  const [capiEvents, setCapiEvents] = useState([]);
+  const [capiLoading, setCapiLoading] = useState(false);
+  const [capiActionBusy, setCapiActionBusy] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -97,11 +105,63 @@ export default function TenantIntegrationsPage() {
       const catList = catRes.categories || catRes.data?.categories || [];
       setCategories(Array.isArray(catList) ? catList : []);
       const list = listRes.results || listRes.data || listRes || [];
-      setIntegrations(Array.isArray(list) ? list : []);
+      const integList = Array.isArray(list) ? list : [];
+      setIntegrations(integList);
+      if (integList.some((i) => i.provider === 'meta_conversions_api' && i.is_active)) {
+        loadCapiEvents();
+      } else {
+        setCapiEvents([]);
+      }
     } catch (err) {
       setError(err?.message || 'Failed to load integrations.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadCapiEvents = async () => {
+    setCapiLoading(true);
+    try {
+      const res = await integrationService.getCapiEvents();
+      setCapiEvents(Array.isArray(res?.events) ? res.events : []);
+    } catch {
+      setCapiEvents([]);
+    } finally {
+      setCapiLoading(false);
+    }
+  };
+
+  const handleSendCapiTest = async () => {
+    setCapiActionBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await integrationService.sendCapiTestEvent({ event_name: 'QualifiedLead' });
+      if (res?.status === 'processed') {
+        setNotice('Meta CAPI test event sent successfully.');
+      } else {
+        setError(res?.error_message || 'Meta CAPI test event failed.');
+      }
+      loadCapiEvents();
+    } catch (err) {
+      setError(err?.message || 'Failed to send Meta CAPI test event.');
+    } finally {
+      setCapiActionBusy(false);
+    }
+  };
+
+  const handleRetryCapi = async () => {
+    setCapiActionBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await integrationService.retryCapiEvents();
+      setNotice(`Retried ${res?.retried || 0} failed Meta CAPI event(s).`);
+      loadCapiEvents();
+    } catch (err) {
+      setError(err?.message || 'Failed to retry Meta CAPI events.');
+    } finally {
+      setCapiActionBusy(false);
     }
   };
 
@@ -111,15 +171,22 @@ export default function TenantIntegrationsPage() {
 
   const openConnectModal = (catalogItem, existing = null) => {
     setCopiedWebhook(false);
+    const existingSettings = existing?.settings || {};
     setConnectModal({
       open: true,
       catalogItem,
       existing,
       name: existing?.name || catalogItem.label,
       externalAccountId: existing?.external_account_id || '',
-      defaultStageId: existing?.settings?.default_stage_id || '',
-      defaultOwnerId: existing?.settings?.default_owner_id || '',
-      credentials: existing?.settings?.poll_url ? { poll_url: existing.settings.poll_url } : {},
+      defaultStageId: existingSettings.default_stage_id || '',
+      defaultOwnerId: existingSettings.default_owner_id || '',
+      formIdsText: Array.isArray(existingSettings.form_ids) ? existingSettings.form_ids.join(', ') : '',
+      testEventCode: existingSettings.test_event_code || '',
+      autoSendAllStages: Boolean(existingSettings.auto_send_all_stages),
+      stageMappings: existingSettings.stage_mappings && typeof existingSettings.stage_mappings === 'object'
+        ? { ...existingSettings.stage_mappings }
+        : {},
+      credentials: existingSettings.poll_url ? { poll_url: existingSettings.poll_url } : {},
     });
   };
 
@@ -130,7 +197,10 @@ export default function TenantIntegrationsPage() {
     setError('');
     setNotice('');
     try {
-      const { poll_url, ...credFields } = connectModal.credentials || {};
+      const { poll_url, ...rawCredFields } = connectModal.credentials || {};
+      const credFields = Object.fromEntries(
+        Object.entries(rawCredFields).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== '')
+      );
       const extField = connectModal.catalogItem.external_account_field;
       if (extField && connectModal.externalAccountId && !credFields[extField]) {
         credFields[extField] = connectModal.externalAccountId.trim();
@@ -153,6 +223,33 @@ export default function TenantIntegrationsPage() {
       } else {
         delete nextSettings.default_owner_id;
       }
+      if (connectModal.catalogItem.key === 'meta' || connectModal.catalogItem.key === 'facebook_lead') {
+        const parsedForms = String(connectModal.formIdsText || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (parsedForms.length > 0) {
+          nextSettings.form_ids = parsedForms;
+        } else {
+          delete nextSettings.form_ids;
+        }
+      }
+      if (connectModal.catalogItem.key === 'meta_conversions_api') {
+        if (String(connectModal.testEventCode || '').trim()) {
+          nextSettings.test_event_code = String(connectModal.testEventCode).trim();
+        } else {
+          delete nextSettings.test_event_code;
+        }
+        nextSettings.auto_send_all_stages = Boolean(connectModal.autoSendAllStages);
+        const cleanedMappings = Object.fromEntries(
+          Object.entries(connectModal.stageMappings || {}).filter(([, v]) => String(v || '').trim() !== '')
+        );
+        if (Object.keys(cleanedMappings).length > 0) {
+          nextSettings.stage_mappings = cleanedMappings;
+        } else {
+          delete nextSettings.stage_mappings;
+        }
+      }
       const payload = {
         provider: connectModal.catalogItem.key,
         name: connectModal.name || connectModal.catalogItem.label,
@@ -174,6 +271,10 @@ export default function TenantIntegrationsPage() {
         externalAccountId: '',
         defaultStageId: '',
         defaultOwnerId: '',
+        formIdsText: '',
+        testEventCode: '',
+        autoSendAllStages: false,
+        stageMappings: {},
         credentials: {},
       });
       setNotice(`${connectModal.catalogItem.label} saved successfully.`);
@@ -430,10 +531,92 @@ export default function TenantIntegrationsPage() {
         </div>
       )}
 
+      {/* Meta Conversions API (CAPI) Outbound Event Log */}
+      {integrations.some((i) => i.provider === 'meta_conversions_api' && i.is_active) && (
+        <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
+          <div className="px-6 py-4 border-b border-border-subtle flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-extrabold text-text">Meta Conversions API (CAPI) Event Log</h2>
+              <p className="text-xs text-muted">
+                Outbound server-side lead stage events sent to Meta Events Manager.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={capiActionBusy}
+                onClick={handleSendCapiTest}
+                className="px-3 py-1.5 rounded-lg border border-border bg-soft hover:bg-card-hover text-xs font-semibold text-text disabled:opacity-50 cursor-pointer"
+              >
+                Send Test Event
+              </button>
+              <button
+                type="button"
+                disabled={capiActionBusy}
+                onClick={handleRetryCapi}
+                className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                Retry Failed
+              </button>
+            </div>
+          </div>
+          {capiLoading ? (
+            <div className="p-6 text-xs text-muted text-center">Loading CAPI events...</div>
+          ) : capiEvents.length === 0 ? (
+            <div className="p-6 text-xs text-muted text-center">
+              No outbound CAPI events recorded yet. Map lead stages in Meta Conversions API settings or click Send Test Event.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-table-head text-muted uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-4 py-2.5">Lead</th>
+                    <th className="px-4 py-2.5">Meta Event</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5">Attempts</th>
+                    <th className="px-4 py-2.5">Error / Details</th>
+                    <th className="px-4 py-2.5">Time</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle">
+                  {capiEvents.map((ev) => (
+                    <tr key={ev.id}>
+                      <td className="px-4 py-2.5 font-semibold text-text">{ev.lead_name || ev.lead_id || '-'}</td>
+                      <td className="px-4 py-2.5 text-text">{ev.event_name || '-'}</td>
+                      <td className="px-4 py-2.5">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            ev.status === 'processed'
+                              ? 'bg-emerald-500/10 text-success-text'
+                              : ev.status === 'failed'
+                              ? 'bg-rose-500/10 text-danger-text'
+                              : 'bg-amber-500/10 text-amber-600'
+                          }`}
+                        >
+                          {ev.status}
+                        </span>
+                      </td>
+                      <td className="px-4 py-2.5 text-muted">{ev.attempts}</td>
+                      <td className="px-4 py-2.5 text-muted max-w-xs truncate" title={ev.error_message || ''}>
+                        {ev.error_message || 'Delivered'}
+                      </td>
+                      <td className="px-4 py-2.5 text-muted whitespace-nowrap">
+                        {ev.created_at ? new Date(ev.created_at).toLocaleString() : '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Connect / Configure Modal */}
       {connectModal.open && connectModal.catalogItem && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
+          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <div className="flex items-center gap-2">
                 <ProviderIcon providerKey={connectModal.catalogItem.key} />
@@ -502,7 +685,11 @@ export default function TenantIntegrationsPage() {
                         credentials: { ...(prev.credentials || {}), [field]: val },
                       }));
                     }}
-                    placeholder={`Enter ${field.replace(/_/g, ' ')}`}
+                    placeholder={
+                      connectModal.existing && (field.includes('secret') || field.includes('key') || field.includes('token'))
+                        ? 'Leave blank to keep existing secret'
+                        : `Enter ${field.replace(/_/g, ' ')}`
+                    }
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                   />
                 </div>
@@ -525,6 +712,75 @@ export default function TenantIntegrationsPage() {
                     placeholder="https://... (custom JSON pull endpoint if applicable)"
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                   />
+                </div>
+              )}
+              {(connectModal.catalogItem.key === 'meta' || connectModal.catalogItem.key === 'facebook_lead') && (
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-text-secondary block">
+                    Lead Form IDs for Sync/Backfill (Optional, comma-separated)
+                  </label>
+                  <input
+                    value={connectModal.formIdsText}
+                    onChange={(e) =>
+                      setConnectModal((prev) => ({ ...prev, formIdsText: e.target.value }))
+                    }
+                    placeholder="e.g. 123456789012345, 987654321098765"
+                    className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+                  />
+                </div>
+              )}
+              {connectModal.catalogItem.key === 'meta_conversions_api' && (
+                <div className="space-y-3 p-3 rounded-xl bg-soft border border-border-subtle">
+                  <div className="text-xs font-bold text-text-secondary">
+                    Stage-to-Meta Event Mapping
+                  </div>
+                  <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                    {stages
+                      .filter((s) => s.isActive !== false)
+                      .map((s) => (
+                        <div key={s.id} className="grid grid-cols-2 gap-2 items-center">
+                          <span className="text-xs text-text truncate" title={s.name}>
+                            {s.name}
+                          </span>
+                          <input
+                            value={connectModal.stageMappings?.[s.id] || ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setConnectModal((prev) => ({
+                                ...prev,
+                                stageMappings: { ...(prev.stageMappings || {}), [s.id]: val },
+                              }));
+                            }}
+                            placeholder="e.g. QualifiedLead"
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
+                          />
+                        </div>
+                      ))}
+                  </div>
+                  <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(connectModal.autoSendAllStages)}
+                      onChange={(e) =>
+                        setConnectModal((prev) => ({ ...prev, autoSendAllStages: e.target.checked }))
+                      }
+                      className="rounded border-border"
+                    />
+                    Auto-send unmapped stages using stage name
+                  </label>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-text-secondary block">
+                      Test Event Code (Optional)
+                    </label>
+                    <input
+                      value={connectModal.testEventCode}
+                      onChange={(e) =>
+                        setConnectModal((prev) => ({ ...prev, testEventCode: e.target.value }))
+                      }
+                      placeholder="e.g. TEST12345"
+                      className="w-full px-3 py-1.5 rounded-lg border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
+                    />
+                  </div>
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -577,7 +833,9 @@ export default function TenantIntegrationsPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const url = `${window.location.origin}/api/v1/crm/webhooks/${connectModal.catalogItem.key}/`;
+                      const url =
+                        connectModal.existing?.webhook_url ||
+                        `${getApiBaseUrl()}/webhooks/leads/${connectModal.catalogItem.key}/`;
                       navigator.clipboard?.writeText(url);
                       setCopiedWebhook(true);
                       setTimeout(() => setCopiedWebhook(false), 2000);
@@ -588,7 +846,8 @@ export default function TenantIntegrationsPage() {
                   </button>
                 </div>
                 <div className="text-[11px] font-mono text-muted break-all">
-                  {`${window.location.origin}/api/v1/crm/webhooks/${connectModal.catalogItem.key}/`}
+                  {connectModal.existing?.webhook_url ||
+                    `${getApiBaseUrl()}/webhooks/leads/${connectModal.catalogItem.key}/`}
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">

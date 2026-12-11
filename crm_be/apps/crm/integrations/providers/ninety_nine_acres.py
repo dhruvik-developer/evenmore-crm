@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from django.http import HttpRequest, HttpResponse
 
-from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, poll_via_configured_url
+from ..base import InboundLeadEvent, LeadSourceProvider, NormalizedLead, poll_via_configured_url, verify_shared_secret_or_token
 from ..crypto import decrypt_credentials
 
 logger = logging.getLogger(__name__)
@@ -25,7 +25,7 @@ class NinetyNineAcresLeadSourceProvider(LeadSourceProvider):
         return None
 
     def verify_authenticity(self, request: HttpRequest) -> bool:
-        return True
+        return verify_shared_secret_or_token(request, self.key)
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         events: List[InboundLeadEvent] = []

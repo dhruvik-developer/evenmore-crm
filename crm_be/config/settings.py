@@ -434,3 +434,16 @@ LOGGING = {
         },
     },
 }
+
+# --------------------------------------------------------------------------
+# Lead-source integrations (Meta Lead Ads, Meta CAPI, Shopify, Google Ads)
+# --------------------------------------------------------------------------
+META_WEBHOOK_VERIFY_TOKEN = env("META_WEBHOOK_VERIFY_TOKEN", "")
+META_APP_SECRET = env("META_APP_SECRET", "")
+META_GRAPH_API_VERSION = env("META_GRAPH_API_VERSION", "v21.0")
+META_CAPI_WEBHOOK_SECRET = env("META_CAPI_WEBHOOK_SECRET", "")
+SHOPIFY_WEBHOOK_SECRET = env("SHOPIFY_WEBHOOK_SECRET", "")
+GOOGLE_ADS_WEBHOOK_SECRET = env("GOOGLE_ADS_WEBHOOK_SECRET", "")
+LEAD_WEBHOOK_ASYNC = env_bool("LEAD_WEBHOOK_ASYNC", True)
+LEAD_AUTO_SYNC_ENABLED = env_bool("LEAD_AUTO_SYNC_ENABLED", True)
+LEAD_SYNC_INTERVAL_SECONDS = int(env("LEAD_SYNC_INTERVAL_SECONDS", "300") or 300)
