@@ -193,8 +193,12 @@ export default function LiveChatPage() {
       }
     });
 
-    const offRoomChanged = onRealtime('chat:room_changed', () => {
+    const offRoomChanged = onRealtime('chat:room_changed', (payload) => {
       loadRooms({ silent: true });
+      const roomId = payload?.roomId ? String(payload.roomId) : '';
+      if (roomId && roomId === String(activeRoomIdRef.current)) {
+        loadMessages(roomId, { silent: true });
+      }
     });
 
     const offRead = onRealtime('chat:read', (payload) => {
@@ -248,6 +252,22 @@ export default function LiveChatPage() {
     }, 1500);
     return () => clearInterval(timer);
   }, []);
+
+  // Refresh employee list whenever a chat/group modal opens or the tab regains focus
+  useEffect(() => {
+    if (isDirectModalOpen || isGroupModalOpen || isGroupInfoOpen) {
+      loadEmployees();
+    }
+  }, [isDirectModalOpen, isGroupModalOpen, isGroupInfoOpen, loadEmployees]);
+
+  useEffect(() => {
+    const handleFocus = () => {
+      loadEmployees();
+      loadRooms({ silent: true });
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [loadEmployees, loadRooms]);
 
   // Fallback polling when Socket.IO is offline
   useEffect(() => {
@@ -347,6 +367,14 @@ export default function LiveChatPage() {
       const exists = prev.some((r) => String(r.id) === String(room.id));
       return exists ? prev.map((r) => (String(r.id) === String(room.id) ? room : r)) : [room, ...prev];
     });
+    if (
+      (filterTab === 'direct' && room.type !== 'direct') ||
+      (filterTab === 'group' && room.type !== 'group')
+    ) {
+      setFilterTab('all');
+    }
+    if (deptFilter) setDeptFilter('');
+    if (searchQuery) setSearchQuery('');
     setActiveRoomId(String(room.id));
   };
 
@@ -932,6 +960,9 @@ export default function LiveChatPage() {
           setRooms((prev) =>
             prev.map((r) => (String(r.id) === String(updated.id) ? updated : r))
           );
+          if (String(updated.id) === String(activeRoomIdRef.current)) {
+            loadMessages(updated.id, { silent: true });
+          }
         }}
         onLeft={(leftId) => {
           setRooms((prev) => prev.filter((r) => String(r.id) !== String(leftId)));
