@@ -1,3 +1,6 @@
+import { motion } from 'motion/react';
+import { EASE_OUT_EXPO } from './motionPresets';
+
 /**
  * ProgressBar — CRM-styled linear progress bar.
  */
@@ -31,13 +34,14 @@ export function ProgressBar({ value = 0, max = 100, color = 'blue', height = 6, 
           overflow: 'hidden',
         }}
       >
-        <div
+        <motion.div
+          initial={{ width: 0 }}
+          animate={{ width: `${percentage}%` }}
+          transition={{ duration: 0.45, ease: EASE_OUT_EXPO }}
           style={{
-            width: `${percentage}%`,
             height: '100%',
             background: barColor,
             borderRadius: height / 2,
-            transition: 'width 0.3s ease',
           }}
         />
       </div>

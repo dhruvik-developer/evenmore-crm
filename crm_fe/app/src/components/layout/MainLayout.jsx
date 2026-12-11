@@ -1,5 +1,7 @@
 import { Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { backdropVariants, pageVariants } from '../ui/motionPresets';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import RouteAccessGuard from './RouteAccessGuard';
@@ -111,13 +113,20 @@ export default function MainLayout() {
       className={`app-shell${mobileSidebarOpen ? ' mobile-nav-open' : ''}`}
     >
       {/* Mobile navigation backdrop (below lg only) */}
-      {mobileSidebarOpen && (
-        <div
-          className="sidebar-backdrop"
-          onClick={() => setMobileSidebarOpen(false)}
-          aria-hidden="true"
-        />
-      )}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <motion.div
+            key="sidebar-backdrop"
+            className="sidebar-backdrop"
+            variants={backdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
 
       <Sidebar />
 
@@ -139,7 +148,14 @@ export default function MainLayout() {
                       </div>
                     }
                   >
-                    <Outlet />
+                    <motion.div
+                      key={pathname}
+                      variants={pageVariants}
+                      initial="hidden"
+                      animate="visible"
+                    >
+                      <Outlet />
+                    </motion.div>
                   </Suspense>
                 </RouteAccessGuard>
               </>
@@ -161,7 +177,9 @@ export default function MainLayout() {
       <FloatingSupportModal />
 
       {/* Global Toast */}
-      {toast && <ToastBanner key={toast.id} message={toast.msg} type={toast.type} />}
+      <AnimatePresence mode="wait">
+        {toast && <ToastBanner key={toast.id} message={toast.msg} type={toast.type} />}
+      </AnimatePresence>
     </div>
   );
 }

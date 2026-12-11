@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { appAlert, appConfirm } from '../components/ui/useAsyncConfirm';
 import { useAppStore } from '../stores/appStore';
 import { canOpenPath, canUse } from '../utils/navAccess';
@@ -8508,7 +8509,9 @@ export const ERPProvider = ({ children, }) => {
         {children}
       </ERPHydrationContext.Provider>
       {/* Global Toast Banner */}
-      {toastMessage && <ToastBanner message={toastMessage} type={toastType} />}
+      <AnimatePresence mode="wait">
+        {toastMessage && <ToastBanner key={toastMessage} message={toastMessage} type={toastType} />}
+      </AnimatePresence>
     </ERPContext.Provider>);
 };
 /** True while a collection read on this screen has not arrived yet. */

@@ -1,4 +1,6 @@
 import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
+import { toastVariants } from './motionPresets';
 
 /*
  * Most toasts are raised as a bare message (`showToast('X not saved — …')`),
@@ -58,18 +60,22 @@ export function ToastBanner({ message, type }) {
   if (!text) return null;
   const tone = toastTone(text, type);
   const node = (
-    <div
+    <motion.div
       className={`toast toast-${tone}`}
       role={tone === 'error' ? 'alert' : 'status'}
       aria-live={tone === 'error' ? 'assertive' : 'polite'}
-      style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+      variants={toastVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      style={{ display: 'flex', alignItems: 'center', gap: 10, animation: 'none' }}
     >
       <span
         aria-hidden="true"
         style={{ width: 8, height: 8, borderRadius: '50%', background: DOT_COLOR[tone], display: 'inline-block', flexShrink: 0 }}
       />
       <span>{text}</span>
-    </div>
+    </motion.div>
   );
   return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }

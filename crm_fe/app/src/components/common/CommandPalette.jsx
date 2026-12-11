@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { backdropVariants, modalVariants } from '../ui/motionPresets';
 import { useERP } from '../../context/ERPContext';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath, canUseDashboard } from '../../utils/navAccess';
@@ -18,7 +20,13 @@ const SERVER_RESULT_STYLE = {
     lead: { icon: UserPlus, category: 'Leads' },
     task: { icon: CheckSquare, category: 'Tasks' },
 };
-export const CommandPalette = ({ isOpen, onClose }) => {
+export const CommandPalette = ({ isOpen, onClose }) => (
+    <AnimatePresence>
+      {isOpen && <CommandPaletteInner isOpen={isOpen} onClose={onClose} />}
+    </AnimatePresence>
+);
+
+const CommandPaletteInner = ({ isOpen, onClose }) => {
     const navigate = useNavigate();
     const currentUser = useAppStore((s) => s.currentUser);
     const grantedPermissions = useAppStore((s) => s.permissions);
@@ -65,25 +73,16 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             setSelectedIndex(0);
         }
     }, [isOpen]);
-    // Global keydown for Ctrl+K
+    // Global keydown for Escape
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if ((e.ctrlKey || e.metaKey) && String(e.key ?? '').toLowerCase() === 'k') {
-                e.preventDefault();
-                if (isOpen)
-                    onClose();
-                else
-                    onClose(); // parent handles toggle if bound
-            }
-            if (e.key === 'Escape' && isOpen) {
+            if (e.key === 'Escape') {
                 onClose();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
-    if (!isOpen)
-        return null;
+    }, [onClose]);
     const cleanQuery = query.trim().toLowerCase();
     // Search results grouping
     const navigationItems = [
@@ -140,8 +139,21 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             }
         }
     };
-    return (<div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-2 pt-12 sm:p-4 sm:pt-20 animate-in fade-in duration-150">
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[75vh]">
+    return (<motion.div
+      key="command-palette-backdrop"
+      variants={backdropVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-2 pt-12 sm:p-4 sm:pt-20"
+    >
+      <motion.div
+        variants={modalVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[75vh]"
+      >
         {/* Search Bar Input */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 bg-slate-50/50">
           <Search className="w-5 h-5 text-blue-600 shrink-0"/>
@@ -209,6 +221,6 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             Global Search
           </span>
         </div>
-      </div>
-    </div>);
+      </motion.div>
+    </motion.div>);
 };

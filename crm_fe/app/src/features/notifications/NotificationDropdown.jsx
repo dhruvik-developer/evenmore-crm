@@ -16,6 +16,8 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { motion } from 'motion/react';
+import { dropdownVariants } from '../../components/ui/motionPresets';
 import { NotificationCard } from './NotificationCard';
 
 export function NotificationDropdown({
@@ -64,8 +66,12 @@ export function NotificationDropdown({
   };
 
   return (
-    <div
-      className="top-dropdown-menu w-[385px] sm:w-[420px] p-4 bg-white dark:bg-card border border-blue-100 dark:border-border rounded-3xl shadow-2xl animate-in fade-in zoom-in-95 duration-150 text-slate-800 dark:text-slate-100 select-none z-50 flex flex-col max-h-[calc(100vh-80px)] sm:max-h-[640px]"
+    <motion.div
+      variants={dropdownVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      className="top-dropdown-menu w-[385px] sm:w-[420px] p-4 bg-white dark:bg-card border border-blue-100 dark:border-border rounded-3xl shadow-2xl text-slate-800 dark:text-slate-100 select-none z-50 flex flex-col max-h-[calc(100vh-80px)] sm:max-h-[640px]"
       role="dialog"
       aria-label="Notification Center"
     >
@@ -215,6 +221,6 @@ export function NotificationDropdown({
           <ArrowRight size={12} />
         </button>
       </div>
-    </div>
+    </motion.div>
   );
 }

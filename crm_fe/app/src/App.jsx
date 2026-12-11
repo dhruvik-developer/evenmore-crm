@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { MotionConfig } from 'motion/react';
 import { ERPProvider } from './context/ERPContext';
 import SessionGate from './routes/SessionGate';
 import AppRouter from './routes/index';
@@ -25,10 +26,12 @@ export default function App() {
   useEffect(() => initGlobalScrollLockObserver(), []);
 
   return (
-    <SessionGate>
-      <ERPProvider>
-        <AppRouter />
-      </ERPProvider>
-    </SessionGate>
+    <MotionConfig reducedMotion="user">
+      <SessionGate>
+        <ERPProvider>
+          <AppRouter />
+        </ERPProvider>
+      </SessionGate>
+    </MotionConfig>
   );
 }

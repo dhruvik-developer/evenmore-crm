@@ -1,4 +1,6 @@
+import { motion } from 'motion/react';
 import { useCollectionsHydrating } from '../../context/ERPContext';
+import { cardVariants } from './motionPresets';
 import { TrendingUp, TrendingDown, Users, Filter, Clock, BarChart3, IndianRupee, Package, ShoppingCart, FileText, ReceiptIndianRupee } from 'lucide-react';
 
 const ICONS = {
@@ -88,7 +90,13 @@ export function StatCard(props) {
   }
 
   return (
-    <article className="stat-card stat-card-cq">
+    <motion.article
+      className="stat-card stat-card-cq"
+      variants={cardVariants}
+      initial="hidden"
+      animate="visible"
+      whileHover={{ y: -2, transition: { duration: 0.16 } }}
+    >
       <div className="stat-card-inner">
       <span className="stat-badge" style={{ background: bg, color: fg }}>
         <Icon size={20} strokeWidth={2} />
@@ -111,7 +119,7 @@ export function StatCard(props) {
         )}
       </div>
       </div>
-    </article>
+    </motion.article>
   );
 }
 
