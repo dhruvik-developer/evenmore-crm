@@ -2,6 +2,7 @@ import InfoBanner from '../../components/ui/InfoBanner';
 import AdministrationGuideButton from './AdministrationGuideButton';
 import KpiCard from '../../components/ui/KpiCard';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { adminSync, describeError } from '../../services/adminSync';
 import { validateEmail, validatePhone } from '../../utils/validators';
@@ -367,11 +368,12 @@ export function ClientsPage() {
 
   return (
     <div className="space-y-4" style={{ color: 'var(--text)' }}>
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200">
+      {toastMessage && createPortal(
+        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">

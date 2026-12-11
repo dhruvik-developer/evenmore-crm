@@ -2,6 +2,7 @@ import Pagination from '../../../components/ui/Pagination';
 import CrmKpiCard from '../common/CrmKpiCard';
 import EmployeeLocationMap from './EmployeeLocationMap';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { avatarColorFor } from '../../../services/crmSync';
@@ -382,11 +383,12 @@ export default function UserLocationTracking() {
 
   return (
     <div className="space-y-4">
-      {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200">
+      {toastMessage && createPortal(
+        <div className="fixed top-6 right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400 flex-shrink-0" />
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">

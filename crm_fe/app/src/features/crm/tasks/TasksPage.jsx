@@ -1,6 +1,7 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { Link } from 'react-router-dom';
 import { useState, useMemo, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
 import DataTable from '../../../components/ui/DataTable';
@@ -413,11 +414,12 @@ export default function TasksPage() {
       />
 
       {/* Success Toast */}
-      {successToast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-4 duration-200">
+      {successToast && createPortal(
+        <div className="fixed bottom-6 right-6 z-[2147483000] flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={16} />
           {successToast}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

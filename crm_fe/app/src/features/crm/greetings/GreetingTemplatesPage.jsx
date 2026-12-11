@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Gift,
   Plus,
@@ -288,16 +289,17 @@ export default function GreetingTemplatesPage() {
 
   return (
     <div className="space-y-6">
-      {toast && (
+      {toast && createPortal(
         <div
-          className={`fixed top-5 right-5 z-50 px-4 py-3 rounded-lg shadow-lg text-sm font-medium border ${
+          className={`fixed top-5 right-5 z-[2147483000] px-4 py-3 rounded-lg shadow-lg text-sm font-medium border pointer-events-auto ${
             toast.type === 'error'
               ? 'bg-red-50 text-red-800 border-red-200'
               : 'bg-emerald-50 text-emerald-800 border-emerald-200'
           }`}
         >
           {toast.message}
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Header */}

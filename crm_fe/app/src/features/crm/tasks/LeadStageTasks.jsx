@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
@@ -1010,16 +1011,18 @@ export default function LeadStageTasks({ leadForms = [] }) {
         </>
       )}
 
-      {saveSuccess && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl shadow-lg text-xs font-semibold">
+      {saveSuccess && createPortal(
+        <div className="fixed bottom-6 right-6 z-[2147483000] flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl shadow-lg text-xs font-semibold pointer-events-auto">
           <CheckCircle2 size={16} />
           <span>Stage tasks updated successfully!</span>
-        </div>
+        </div>,
+        document.body
       )}
-      {warning && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 bg-rose-600 text-white rounded-xl shadow-lg text-xs font-semibold" role="alert">
+      {warning && createPortal(
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[2147483000] px-4 py-2.5 bg-rose-600 text-white rounded-xl shadow-lg text-xs font-semibold pointer-events-auto" role="alert">
           {warning}
-        </div>
+        </div>,
+        document.body
       )}
       <AddStageTaskModal
         isOpen={addTaskStageId != null}

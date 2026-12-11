@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   AtSign,
@@ -1066,11 +1067,12 @@ export default function LeadFormBuilder({
         </div>
       )}
 
-      {saveSuccess && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 bg-emerald-600 text-white rounded-xl shadow-xl text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200">
+      {saveSuccess && createPortal(
+        <div className="fixed bottom-6 right-6 z-[2147483000] flex items-center gap-2.5 px-4 py-3 bg-emerald-600 text-white rounded-xl shadow-xl text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200 pointer-events-auto">
           <CheckCircle2 size={16} />
           <span>Form layout saved successfully!</span>
-        </div>
+        </div>,
+        document.body
       )}
     </section>
   );
