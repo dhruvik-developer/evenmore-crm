@@ -4,6 +4,7 @@ Generic webhook view for provider-agnostic lead ingestion.
 """
 import logging
 import secrets
+from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -336,6 +337,15 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 LeadSourceIntegration.objects.filter(client_id=client_id, deleted_at__isnull=True)
                 .order_by("provider", "name")
             )
+            provider_counts = dict(
+                Lead.objects.filter(
+                    client_id=client_id,
+                    deleted_at__isnull=True,
+                    source_provider__isnull=False,
+                )
+                .values_list("source_provider")
+                .annotate(c=Count("id"))
+            )
             data = [
                 {
                     "id": str(item.id),
@@ -346,6 +356,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
                     "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
                     "settings": item.settings if isinstance(item.settings, dict) else {},
                     "created_at": item.created_at.isoformat() if item.created_at else None,
+                    "leads_count": provider_counts.get(item.provider, 0),
                 }
                 for item in qs
             ]

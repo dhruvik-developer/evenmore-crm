@@ -22,9 +22,12 @@ import {
   Handshake,
   CheckCircle2,
   Trash2,
+  ExternalLink,
 } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { integrationService } from '../../../services/domainServices';
 import { PageHeader } from '../../../components/ui/PageHeader';
+import { useCrmStore } from '../../../stores/crmStore';
 
 const CATEGORY_LABELS = {
   leads_ads: 'LEADS & ADS',
@@ -59,6 +62,9 @@ function ProviderIcon({ providerKey, size = 16 }) {
 }
 
 export default function TenantIntegrationsPage() {
+  const navigate = useNavigate();
+  const stages = useCrmStore((s) => s.stages) || [];
+  const teamMembers = useCrmStore((s) => s.teamMembers) || [];
   const [categories, setCategories] = useState([]);
   const [integrations, setIntegrations] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -71,6 +77,8 @@ export default function TenantIntegrationsPage() {
     existing: null,
     name: '',
     externalAccountId: '',
+    defaultStageId: '',
+    defaultOwnerId: '',
     credentials: {},
   });
   const [saving, setSaving] = useState(false);
@@ -109,6 +117,8 @@ export default function TenantIntegrationsPage() {
       existing,
       name: existing?.name || catalogItem.label,
       externalAccountId: existing?.external_account_id || '',
+      defaultStageId: existing?.settings?.default_stage_id || '',
+      defaultOwnerId: existing?.settings?.default_owner_id || '',
       credentials: existing?.settings?.poll_url ? { poll_url: existing.settings.poll_url } : {},
     });
   };
@@ -121,6 +131,10 @@ export default function TenantIntegrationsPage() {
     setNotice('');
     try {
       const { poll_url, ...credFields } = connectModal.credentials || {};
+      const extField = connectModal.catalogItem.external_account_field;
+      if (extField && connectModal.externalAccountId && !credFields[extField]) {
+        credFields[extField] = connectModal.externalAccountId.trim();
+      }
       const nextSettings = { ...(connectModal.existing?.settings || {}) };
       if (poll_url !== undefined) {
         if (String(poll_url).trim()) {
@@ -128,6 +142,16 @@ export default function TenantIntegrationsPage() {
         } else {
           delete nextSettings.poll_url;
         }
+      }
+      if (connectModal.defaultStageId) {
+        nextSettings.default_stage_id = connectModal.defaultStageId;
+      } else {
+        delete nextSettings.default_stage_id;
+      }
+      if (connectModal.defaultOwnerId) {
+        nextSettings.default_owner_id = connectModal.defaultOwnerId;
+      } else {
+        delete nextSettings.default_owner_id;
       }
       const payload = {
         provider: connectModal.catalogItem.key,
@@ -148,6 +172,8 @@ export default function TenantIntegrationsPage() {
         existing: null,
         name: '',
         externalAccountId: '',
+        defaultStageId: '',
+        defaultOwnerId: '',
         credentials: {},
       });
       setNotice(`${connectModal.catalogItem.label} saved successfully.`);
@@ -355,7 +381,16 @@ export default function TenantIntegrationsPage() {
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap justify-end">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/crm/leads?provider=${encodeURIComponent(item.provider)}`)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-soft hover:bg-card-hover text-xs font-semibold text-primary-text cursor-pointer"
+                    title="View leads from this integration"
+                  >
+                    <span>{item.leads_count ?? 0} leads</span>
+                    <ExternalLink size={12} />
+                  </button>
                   {catalogByKey[item.provider]?.supports_polling && (
                     <button
                       type="button"
@@ -446,7 +481,9 @@ export default function TenantIntegrationsPage() {
                   className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                 />
               </div>
-              {(connectModal.catalogItem.requires || []).map((field) => (
+              {(connectModal.catalogItem.requires || [])
+                .filter((field) => field !== connectModal.catalogItem.external_account_field)
+                .map((field) => (
                 <div key={field} className="space-y-1">
                   <label className="text-xs font-bold text-text-secondary block capitalize">
                     {field.replace(/_/g, ' ')}
@@ -490,6 +527,48 @@ export default function TenantIntegrationsPage() {
                   />
                 </div>
               )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-text-secondary block">
+                    Default Lead Stage
+                  </label>
+                  <select
+                    value={connectModal.defaultStageId}
+                    onChange={(e) =>
+                      setConnectModal((prev) => ({ ...prev, defaultStageId: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Default (First Stage)</option>
+                    {stages
+                      .filter((s) => s.isActive !== false)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-text-secondary block">
+                    Default Lead Owner
+                  </label>
+                  <select
+                    value={connectModal.defaultOwnerId}
+                    onChange={(e) =>
+                      setConnectModal((prev) => ({ ...prev, defaultOwnerId: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+                  >
+                    <option value="">Unassigned / Auto</option>
+                    {teamMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
               <div className="space-y-1 bg-soft p-3 rounded-xl border border-border-subtle">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] font-bold text-text-secondary uppercase tracking-wider">
