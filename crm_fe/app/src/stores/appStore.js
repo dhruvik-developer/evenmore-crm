@@ -63,6 +63,10 @@ const useAppStoreBase = create((set) => ({
   // Active tenant subscription status, remaining days, extra time, and pending renewal.
   tenantSubscription: null,
   setTenantSubscription: (tenantSubscription) => set({ tenantSubscription: tenantSubscription || null }),
+  // Integration provider keys subscribed for the active tenant (["*"] for all, or []).
+  allowedIntegrations: null,
+  setAllowedIntegrations: (allowedIntegrations) =>
+    set({ allowedIntegrations: allowedIntegrations ?? null }),
   hasPermission: (code) => {
     if (!code) return true;
     const user = useAppStore.getState().currentUser;

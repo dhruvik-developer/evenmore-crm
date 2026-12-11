@@ -20,7 +20,6 @@ import {
   Phone,
   Cpu,
   Handshake,
-  Lock,
   CheckCircle2,
   Trash2,
 } from 'lucide-react';
@@ -210,6 +209,20 @@ export default function TenantIntegrationsPage() {
 
   const q = search.trim().toLowerCase();
 
+  const visibleCategories = categories
+    .map((cat) => {
+      const items = (cat.integrations || []).filter(
+        (i) =>
+          Boolean(i.is_subscribed) &&
+          (!q ||
+            i.label.toLowerCase().includes(q) ||
+            i.description.toLowerCase().includes(q) ||
+            i.key.toLowerCase().includes(q))
+      );
+      return { ...cat, items };
+    })
+    .filter((cat) => cat.items.length > 0);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -260,72 +273,59 @@ export default function TenantIntegrationsPage() {
         />
       </div>
 
-      {/* 3-Column Integration Marketplace */}
+      {/* Subscribed Integrations Marketplace */}
       <div className="bg-card rounded-2xl border border-border shadow-card p-5">
         {loading ? (
           <div className="text-sm text-muted text-center py-10">Loading integrations...</div>
+        ) : visibleCategories.length === 0 ? (
+          <div className="text-sm text-muted text-center py-10">
+            {q
+              ? 'No subscribed integrations match your search.'
+              : 'No integrations are currently included in your subscription. Please contact your administrator to enable lead source integrations.'}
+          </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {categories.map((cat) => {
-              const items = (cat.integrations || []).filter(
-                (i) =>
-                  !q ||
-                  i.label.toLowerCase().includes(q) ||
-                  i.description.toLowerCase().includes(q) ||
-                  i.key.toLowerCase().includes(q)
-              );
-              return (
-                <div key={cat.key} className="space-y-3">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-muted pb-2 border-b border-border-subtle">
-                    {CATEGORY_LABELS[cat.key] || cat.label || cat.key}
-                  </div>
-                  <div className="space-y-2">
-                    {items.map((integ) => {
-                      const existing = connectedByProvider[integ.key];
-                      const subscribed = Boolean(integ.is_subscribed);
-                      return (
-                        <div
-                          key={integ.key}
-                          onClick={() => subscribed && openConnectModal(integ, existing)}
-                          className={`p-3 rounded-xl border transition-colors ${
-                            subscribed
-                              ? 'border-border bg-card hover:bg-soft cursor-pointer'
-                              : 'border-border-subtle bg-soft/40 opacity-65 cursor-not-allowed'
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                              <ProviderIcon providerKey={integ.key} />
+            {visibleCategories.map((cat) => (
+              <div key={cat.key} className="space-y-3">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-muted pb-2 border-b border-border-subtle">
+                  {CATEGORY_LABELS[cat.key] || cat.label || cat.key}
+                </div>
+                <div className="space-y-2">
+                  {cat.items.map((integ) => {
+                    const existing = connectedByProvider[integ.key];
+                    return (
+                      <div
+                        key={integ.key}
+                        onClick={() => openConnectModal(integ, existing)}
+                        className="p-3 rounded-xl border border-border bg-card hover:bg-soft cursor-pointer transition-colors"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
+                            <ProviderIcon providerKey={integ.key} />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-sm text-text truncate">{integ.label}</span>
+                              {existing?.is_active ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-success-text border border-emerald-500/20 shrink-0">
+                                  <CheckCircle2 size={10} />
+                                  Active
+                                </span>
+                              ) : (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary shrink-0">
+                                  Available
+                                </span>
+                              )}
                             </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="font-bold text-sm text-text truncate">{integ.label}</span>
-                                {!subscribed ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-soft text-muted border border-border shrink-0">
-                                    <Lock size={10} />
-                                    Locked
-                                  </span>
-                                ) : existing?.is_active ? (
-                                  <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-success-text border border-emerald-500/20 shrink-0">
-                                    <CheckCircle2 size={10} />
-                                    Active
-                                  </span>
-                                ) : (
-                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-primary/10 text-primary shrink-0">
-                                    Available
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted line-clamp-2 mt-1">{integ.description}</p>
-                            </div>
+                            <p className="text-xs text-muted line-clamp-2 mt-1">{integ.description}</p>
                           </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              );
-            })}
+              </div>
+            ))}
           </div>
         )}
       </div>

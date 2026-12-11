@@ -84,10 +84,11 @@ class MeUserSerializer(BaseModelSerializer):
 class TenantSerializer(BaseModelSerializer):
     features = serializers.SerializerMethodField()
     subscription = serializers.SerializerMethodField()
+    allowedIntegrations = serializers.SerializerMethodField()
 
     class Meta:
         model = Client
-        fields = ["id", "name", "plan", "features", "subscription"]
+        fields = ["id", "name", "plan", "features", "subscription", "allowedIntegrations"]
 
     def get_features(self, client):
         from .plans import resolve_client_features
@@ -96,6 +97,10 @@ class TenantSerializer(BaseModelSerializer):
     def get_subscription(self, client):
         from .plans import get_subscription_state
         return get_subscription_state(client)
+
+    def get_allowedIntegrations(self, client):
+        from .plans import get_allowed_integrations_for_client
+        return get_allowed_integrations_for_client(client)
 
 
 class LoginSerializer(BaseSerializer):

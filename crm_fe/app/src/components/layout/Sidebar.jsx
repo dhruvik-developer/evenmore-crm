@@ -107,6 +107,7 @@ const NAV = [
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
   { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
   { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
+  { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
   {
     label: 'Parties',
@@ -395,6 +396,7 @@ export default function Sidebar() {
   const permissions = useAppStore((s) => s.permissions);
   const planFeatures = useAppStore((s) => s.planFeatures);
   const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const allowedIntegrations = useAppStore((s) => s.allowedIntegrations);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -402,7 +404,7 @@ export default function Sidebar() {
   );
 
   const permittedNav = useMemo(() => {
-    let list = filterNavByPermission(NAV, permissions || [], currentUser, planFeatures);
+    let list = filterNavByPermission(NAV, permissions || [], currentUser, planFeatures, allowedIntegrations);
     const userCanUseDashboard = canUseDashboard(currentUser, permissions || []);
     if (!userCanUseDashboard) {
       list = list.filter((item) => item.to !== '/dashboard');
@@ -416,7 +418,7 @@ export default function Sidebar() {
       list = list.filter((item) => item.to !== '/customer/projects' && item.to !== '/customer/estimates');
     }
     return list;
-  }, [permissions, isCustomer, currentUser, planFeatures]);
+  }, [permissions, isCustomer, currentUser, planFeatures, allowedIntegrations]);
   const filteredNav = useMemo(
     () => filterNavTree(permittedNav, searchQuery),
     [permittedNav, searchQuery],

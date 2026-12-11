@@ -218,7 +218,7 @@ const router = createBrowserRouter([
       { path: 'crm/user-allocation', element: <Page component={UserAllocationPage} /> },
       { path: 'crm/system-setup', element: <Page component={CRMSystemSetupPage} /> },
       { path: 'crm/reports', element: <Page component={CRMReportsPage} /> },
-      { path: 'crm/integrations', element: <Navigate to="/crm/dashboard" replace /> },
+      { path: 'crm/integrations', element: <Page component={TenantIntegrationsPage} /> },
       { path: 'crm/chat', element: <Page component={LiveChatPage} /> },
       { path: 'crm/greetings', element: <Page component={GreetingTemplatesPage} /> },
 

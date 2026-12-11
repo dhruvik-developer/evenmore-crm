@@ -395,7 +395,7 @@ export function canUseDashboard(currentUser, granted = []) {
  * the page's own permission, plus its module's `menu_*` unless it is a
  * self-service page.
  */
-export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null) {
+export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null, allowedIntegrations = null) {
   const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
@@ -405,7 +405,12 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
   if (clean === '/crm/chat' && isCustomer) {
     return false;
   }
-  if (clean === '/crm/integrations' || clean.startsWith('/crm/integrations/')) {
+  if (
+    (clean === '/crm/integrations' || clean.startsWith('/crm/integrations/')) &&
+    Array.isArray(allowedIntegrations) &&
+    allowedIntegrations.length === 0 &&
+    !currentUser?.isSuperuser
+  ) {
     return false;
   }
   if (clean === '/staff') {
@@ -428,7 +433,7 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
 }
 
 /** NAV filtered to what `granted` (the /auth/me permission ids) and `planFeatures` allow. */
-export function filterNavByPermission(items, granted, currentUser, planFeatures = null) {
+export function filterNavByPermission(items, granted, currentUser, planFeatures = null, allowedIntegrations = null) {
   const isAdmin = isTenantAdmin(currentUser);
   const isPrivileged = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin);
   function visit(item, inMenu) {
@@ -438,7 +443,14 @@ export function filterNavByPermission(items, granted, currentUser, planFeatures 
       if (!children.length) return null;
       return { ...item, children };
     }
-    if (item.to === '/crm/integrations') return null;
+    if (
+      item.to === '/crm/integrations' &&
+      Array.isArray(allowedIntegrations) &&
+      allowedIntegrations.length === 0 &&
+      !currentUser?.isSuperuser
+    ) {
+      return null;
+    }
     if (item.to === '/staff') {
       // Admins already have Administration -> Users; non-admin staff see Staff Details only.
       return isAdmin ? null : item;
