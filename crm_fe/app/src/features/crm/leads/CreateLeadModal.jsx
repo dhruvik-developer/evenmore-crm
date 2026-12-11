@@ -561,7 +561,7 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
           </button>
         </div>
 
-        {showTour && activeForm && (
+        {showTour && (
         <div className="pointer-events-none absolute left-[22%] top-[58px] z-30 flex flex-col items-center">
           <div className="inline-flex w-max max-w-[280px] items-center gap-2.5 rounded-[16px] bg-[#1d6bff] px-4 py-2.5 text-left text-[14px] font-medium leading-snug text-white shadow-[0_4px_14px_rgba(29,107,255,0.35)]">
             <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[15px] font-bold text-[#1d6bff]">3</span>
@@ -575,36 +575,23 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
         )}
 
         <div className="lead-create-modal-body">
-          {!activeForm ? (
-            <div className="col-span-full flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center">
-              <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
-                <FileText size={22} />
-              </span>
-              <h3 className="mt-3 text-sm font-bold text-slate-900">No Lead Create Form Configured</h3>
-              <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-                There is currently no active Lead Create Form. Please create and activate a form in Lead Create Form before adding a new lead.
-              </p>
-            </div>
-          ) : (
-            layout.map((section) => section.fields.length > 0 && (
-              <Fragment key={section.id}>
-                <h3 className="lead-create-section-title">{section.title}</h3>
-                {section.fields.map(renderField)}
-              </Fragment>
-            ))
-          )}
+          {layout.map((section) => section.fields.length > 0 && (
+            <Fragment key={section.id}>
+              <h3 className="lead-create-section-title">{section.title}</h3>
+              {section.fields.map(renderField)}
+            </Fragment>
+          ))}
         </div>
 
-        {activeForm && errorMsg && (
+        {errorMsg && (
           <div className="mx-6 mt-2 mb-1 p-2.5 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium">
             {errorMsg}
           </div>
         )}
 
         <div className="lead-create-modal-actions">
-          {activeForm ? (
-            <>
-              {canEditLeadLayout && (
+          <>
+            {canEditLeadLayout && (
                 <div className="relative inline-block">
                   {showTour && isFormComplete && (
                   <div className="pointer-events-none absolute bottom-[calc(100%+6px)] left-0 z-30 flex flex-col items-start">
@@ -643,24 +630,6 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
                 </div>
               </div>
             </>
-          ) : (
-            <div className="lead-create-action-right ml-auto">
-              <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer" onClick={handleClose}>Cancel</button>
-              {canManageLeadForms && (
-                <button
-                  type="button"
-                  className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-                  onClick={() => {
-                    handleClose();
-                    navigate('/crm/leads/forms');
-                  }}
-                >
-                  <Plus size={15} />
-                  Create Lead Form
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </section>
     </div>

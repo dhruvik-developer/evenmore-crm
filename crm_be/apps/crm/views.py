@@ -1266,12 +1266,22 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
             completed=Count("id", filter=Q(status="Completed")),
             overdue=Count(
                 "id",
-                filter=Q(due_date__lt=timezone.localdate()) & ~Q(status="Completed"),
+                filter=Q(due_date__lt=timezone.localdate())
+                & ~Q(status__in=["Completed", "Cancelled"]),
             ),
         )
 
     @transaction.atomic
     def perform_create(self, serializer):
+        lead = serializer.validated_data.get("lead")
+        if (
+            lead is not None
+            and not access.sees_all(self.request.user)
+            and not Lead.objects.filter(pk=lead.pk)
+            .filter(pk__in=access.lead_ids(self.request.user))
+            .exists()
+        ):
+            raise PermissionDenied("You don't have access to that lead.")
         serializer.validated_data["task_number"] = allocate_number(
             self.request.user.client, "TSK"
         )

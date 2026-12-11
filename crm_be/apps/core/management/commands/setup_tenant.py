@@ -84,7 +84,7 @@ class Command(BaseCommand):
                     or Role.objects.filter(client=client).first()
                 ),
                 "is_staff": True,
-                "is_superuser": True,
+                "is_superuser": False,
                 "status": "Active",
                 "joined_date": timezone.localdate(),
                 "department": "Administration",
