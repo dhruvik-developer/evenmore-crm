@@ -65,23 +65,36 @@ export function loadCrmTasks() {
 /**
  * Persist tasks a screen just built. Rows the server already knows about are
  * left alone; the rest are created through the API.
+ *
+ * Every API request is now awaited, so the returned value only reports success
+ * after the server has confirmed the saves — the UI no longer shows success
+ * while tasks are still failing to save.
  */
-export function saveCrmTasks(tasks) {
+export async function saveCrmTasks(tasks) {
   const { tasks: current, createTask, updateTask } = useCrmStore.getState();
   const known = new Map(current.map((task) => [String(task.id), task]));
 
-  (tasks || []).forEach((task) => {
-    if (!task) return;
-    const existing = known.get(String(task.id));
-    if (!existing) {
-      createTask(task).catch((err) => console.warn('[CRM] task not created:', err?.message || err));
-      return;
-    }
-    // Only send a PATCH when something actually differs.
-    if (JSON.stringify(existing) !== JSON.stringify(task)) {
-      updateTask(task.id, task).catch((err) => console.warn('[CRM] task not saved:', err?.message || err));
-    }
-  });
+  const results = await Promise.allSettled(
+    (tasks || [])
+      .filter(Boolean)
+      .map(async (task) => {
+        const existing = known.get(String(task.id));
+        if (!existing) {
+          await createTask(task);
+          return;
+        }
+        // Only send a PATCH when something actually differs.
+        if (JSON.stringify(existing) !== JSON.stringify(task)) {
+          await updateTask(task.id, task);
+        }
+      }),
+  );
+
+  const failures = results.filter((r) => r.status === 'rejected');
+  if (failures.length) {
+    failures.forEach((r) => console.warn('[CRM] task not saved:', r.reason?.message || r.reason));
+    return false;
+  }
 
   notifyCrmDataChanged();
   return true;
@@ -94,14 +107,17 @@ export function findEligibleEmployee(taskRole, department) {
   const wantedDept = department && department !== 'Any' ? normalizeStageName(department) : null;
   const members = useCrmStore.getState().teamMembers;
 
+  // Exact role match only. Partial matching assigned tasks to employees whose
+  // role merely contains (or is contained in) the requested role.
   const matches = members.filter((member) => {
     const role = normalizeStageName(member.role).replace(/\s+/g, '');
-    return role === target || role.includes(target) || target.includes(role);
+    return role === target;
   });
 
   if (wantedDept) {
     const inDept = matches.find((m) => normalizeStageName(m.department) === wantedDept);
-    if (inDept) return inDept;
+    // Never fall back to employees outside the requested department.
+    return inDept || null;
   }
   return matches[0] || null;
 }
@@ -167,29 +183,15 @@ export async function runLeadStageAutomationAsync(lead, targetStage, options = {
   }
 }
 
-export function runLeadStageAutomation(lead, targetStage, options = {}) {
+export async function runLeadStageAutomation(lead, targetStage, options = {}) {
   if (!lead?.id) {
     console.warn('[CRM Automation] Ignored: lead id is missing.');
     return [];
   }
 
-  const before = new Set(loadCrmTasks().map((task) => String(task.id)));
-
-  Promise.all([
-    crmSync.pull('tasks'),
-    crmSync.pull('deals'),
-  ]).then(([tasks, deals]) => {
-    const store = useCrmStore.setState;
-    if (tasks) store({ tasks });
-    if (deals) store({ deals });
-    notifyCrmDataChanged();
-  }).catch((err) => {
-    console.warn('[CRM Automation] could not refresh after stage change:', err?.message || err);
-  });
-
-  return loadCrmTasks().filter((task) => (
-    String(task.leadId) === String(lead.id) && !before.has(String(task.id))
-  ));
+  // Await the asynchronous refresh so the returned tasks reflect the server's
+  // state after the stage change, not the pre-refresh snapshot.
+  return runLeadStageAutomationAsync(lead, targetStage, options);
 }
 
 export default runLeadStageAutomation;

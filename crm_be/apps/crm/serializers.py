@@ -93,6 +93,15 @@ class StageSerializer(BaseModelSerializer):
     def get_count(self, stage):
         return getattr(stage, "lead_count", None)
 
+    def validate(self, attrs):
+        is_won = attrs.get("is_won", getattr(self.instance, "is_won", False))
+        is_lost = attrs.get("is_lost", getattr(self.instance, "is_lost", False))
+        if is_won and is_lost:
+            raise serializers.ValidationError(
+                {"is_lost": "A stage cannot be marked both won and lost."}
+            )
+        return attrs
+
 
 class DealStageSerializer(BaseModelSerializer):
     order = serializers.IntegerField(source="sequence", required=False)
@@ -115,6 +124,15 @@ class DealStageSerializer(BaseModelSerializer):
         return Deal.objects.filter(
             client_id=stage.client_id, stage__iexact=stage.name, deleted_at__isnull=True
         ).count()
+
+    def validate(self, attrs):
+        is_won = attrs.get("is_won", getattr(self.instance, "is_won", False))
+        is_lost = attrs.get("is_lost", getattr(self.instance, "is_lost", False))
+        if is_won and is_lost:
+            raise serializers.ValidationError(
+                {"is_lost": "A deal stage cannot be marked both won and lost."}
+            )
+        return attrs
 
 
 class SourceSerializer(BaseModelSerializer):

@@ -170,35 +170,53 @@ const useCrmStoreBase = create((set, get) => ({
   },
 
   updateRecord: async (key, id, updates) => {
-    const previous = (get()[key] || []).find((r) => r.id === id);
+    const stringId = String(id);
+    const previous = (get()[key] || []).find((r) => String(r.id) === stringId);
     set((s) => ({
-      [key]: (s[key] || []).map((r) => (r.id === id ? { ...r, ...updates, _pending: true } : r)),
+      [key]: (s[key] || []).map((r) => (String(r.id) === stringId ? { ...r, ...updates, _pending: true } : r)),
     }));
     try {
       const saved = await crmSync.update(key, id, updates);
       set((s) => ({
         [key]: (s[key] || []).map((r) => {
-          if (r.id !== id) return r;
+          if (String(r.id) !== stringId) return r;
           return saved || { ...r, ...updates, _pending: false };
         }),
       }));
       return saved;
     } catch (err) {
-      if (previous) {
-        set((s) => ({ [key]: (s[key] || []).map((r) => (r.id === id ? previous : r)) }));
-      }
+      // Roll back only the fields touched by this failed update so concurrent
+      // edits to other fields on the same record are preserved.
+      set((s) => ({
+        [key]: (s[key] || []).map((r) => {
+          if (String(r.id) !== stringId) return r;
+          if (!previous) return r;
+          const reverted = { ...r, _pending: false };
+          for (const field of Object.keys(updates)) {
+            if (field in previous) reverted[field] = previous[field];
+            else delete reverted[field];
+          }
+          return reverted;
+        }),
+      }));
       throw err;
     }
   },
 
   deleteRecord: async (key, id) => {
-    const previous = get()[key] || [];
-    set({ [key]: previous.filter((r) => r.id !== id) });
+    const stringId = String(id);
+    const collection = get()[key] || [];
+    const removed = collection.find((r) => String(r.id) === stringId);
+    set((s) => ({
+      [key]: (s[key] || []).filter((r) => String(r.id) !== stringId),
+    }));
     try {
       await crmSync.remove(key, id);
       return true;
     } catch (err) {
-      set({ [key]: previous });
+      // Restore only the deleted row, not the entire previous collection, so
+      // concurrent changes made in the meantime are not overwritten.
+      if (removed) set((s) => ({ [key]: [...(s[key] || []), removed] }));
       throw err;
     }
   },
@@ -242,15 +260,19 @@ const useCrmStoreBase = create((set, get) => ({
   },
 
   toggleLeadPin: async (id) => {
-    const lead = get().leads.find((l) => l.id === id);
+    const stringId = String(id);
+    const lead = get().leads.find((l) => String(l.id) === stringId);
     if (!lead) return null;
-    const pinned = !lead.isPinned;
-    set((s) => ({ leads: s.leads.map((l) => (l.id === id ? { ...l, isPinned: pinned } : l)) }));
+    const previousPinned = lead.isPinned;
+    const pinned = !previousPinned;
+    set((s) => ({ leads: s.leads.map((l) => (String(l.id) === stringId ? { ...l, isPinned: pinned } : l)) }));
     try {
       await setLeadPinned(id, pinned);
       return pinned;
     } catch (err) {
-      set((s) => ({ leads: s.leads.map((l) => (l.id === id ? { ...l, isPinned: !pinned } : l)) }));
+      // Restore the exact previous pinned value rather than toggling the
+      // current one, so concurrent pin changes cannot produce incorrect state.
+      set((s) => ({ leads: s.leads.map((l) => (String(l.id) === stringId ? { ...l, isPinned: previousPinned } : l)) }));
       throw err;
     }
   },

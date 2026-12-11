@@ -135,6 +135,7 @@ function getSortValue(lead, field) {
 export default function LeadsPage() {
   const navigate = useNavigate();
   const leadRows = useCrmStore((s) => s.leads);
+  const stages = useCrmStore((s) => s.stages);
   const crmTasks = useCrmStore((s) => s.tasks);
   const crmDeals = useCrmStore((s) => s.deals);
   const leadKpis = useMemo(() => {
@@ -228,9 +229,14 @@ export default function LeadsPage() {
   );
   const selectedLead = selectedLeads[0] ?? null;
 
+  const activeStageId = useMemo(
+    () => (activeTab === 'All Leads' ? null : stages.find((st) => st.name === activeTab)?.id ?? null),
+    [activeTab, stages],
+  );
+
   const rows = useMemo(() => {
     const filtered = leadRows.filter((l) => {
-      if (activeTab !== 'All Leads' && l.status !== activeTab) return false;
+      if (activeTab !== 'All Leads' && l.status !== activeTab && (!activeStageId || l.stageId !== activeStageId)) return false;
       if (appliedFilters.statuses.length > 0 && !appliedFilters.statuses.includes(l.status)) return false;
       if (appliedFilters.sources.length > 0 && !appliedFilters.sources.includes(l.source)) return false;
       if (appliedFilters.origins.length > 0 && !appliedFilters.origins.includes(getLeadOrigin(l).key)) return false;
@@ -251,7 +257,7 @@ export default function LeadsPage() {
       if (av > bv) return 1 * dir;
       return String(a.id).localeCompare(String(b.id));
     });
-  }, [activeTab, appliedFilters, appliedSort, leadRows]);
+  }, [activeStageId, activeTab, appliedFilters, appliedSort, leadRows]);
 
   useEffect(() => {
     // Other CRM views listen for this to re-read what the server now holds.
@@ -285,7 +291,7 @@ export default function LeadsPage() {
       const updatedLead = { ...(oldLead || {}), ...updates, ...(saved || {}) };
       if (oldLead && updates?.status && updates.status !== oldLead.status) {
         try {
-          runLeadStageAutomation(updatedLead, updates.status, { previousStage: oldLead.status });
+          await runLeadStageAutomation(updatedLead, updates.status, { previousStage: oldLead.status });
         } catch (e) {
           console.error('[CRM Automation] Error in updateLead automation:', e);
         }
@@ -524,18 +530,6 @@ export default function LeadsPage() {
     setSelected((current) => current.filter((id) => !ids.includes(id)));
     closeDeleteLead();
     showToast?.(`${ids.length} ${ids.length === 1 ? 'lead' : 'leads'} marked as lost.`);
-  }
-
-  async function pinLead(lead) {
-    if (!lead || lead.isPinned) return;
-    try {
-      await toggleLeadPin(lead.id);
-    } catch (err) {
-      showToast?.(`Pin not saved — ${describeError(err)}`);
-      return;
-    }
-    setSelected((current) => current.filter((id) => id !== lead.id));
-    closeDeleteLead();
   }
 
   const pinnedLeadIds = useMemo(
@@ -804,7 +798,7 @@ export default function LeadsPage() {
         selectedLeads={selectedLeads}
         onSuccess={async () => {
           clearSelected();
-          await refresh?.('leads');
+          await Promise.all([refresh?.('leads'), refresh?.('tasks')]);
         }}
       />
     </>

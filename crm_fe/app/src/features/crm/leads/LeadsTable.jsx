@@ -17,6 +17,10 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
 
   function save() {
     const nextValue = value.trim();
+    if (field === "name" && !nextValue) {
+      setEditing(false);
+      return;
+    }
     if (nextValue !== String(row[field] ?? "")) {
       onUpdate?.(row.id, { [field]: nextValue });
     }
@@ -109,9 +113,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                 />
               </th>
               <th>Lead ID</th>
-              <th>
-                <span className="th-inner">Lead Name <ArrowUpDown size={13} className="sort-ico" /></span>
-              </th>
+              <th>Lead Name</th>
               <th>Company</th>
               <th>Email</th>
               <th>Phone</th>
@@ -120,9 +122,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
               <th>Title</th>
               <th>Industry</th>
               <th>Lead Owner</th>
-              <th>
-                <span className="th-inner">Created On <ArrowUpDown size={13} className="sort-ico" /></span>
-              </th>
+              <th>Created On</th>
               <th className="col-more"><MoreVertical size={15} /></th>
             </tr>
           </thead>

@@ -74,16 +74,20 @@ def record_inbound_event(
     """
     client_id = integration.client_id if integration else None
 
-    # Check if duplicate already exists
-    existing = LeadWebhookEvent.objects.filter(
-        provider=provider_key,
-        external_lead_id=event.external_lead_id,
-    ).first()
+    # Check if duplicate already exists (scoped by tenant when resolved)
+    lookup = {"provider": provider_key, "external_lead_id": event.external_lead_id}
+    if client_id is not None:
+        lookup["client_id"] = client_id
+    else:
+        lookup["client_id__isnull"] = True
+
+    existing = LeadWebhookEvent.objects.filter(**lookup).first()
     if existing:
         logger.info(
-            "Webhook event already exists for provider=%s external_lead_id=%s (status=%s)",
+            "Webhook event already exists for provider=%s external_lead_id=%s client_id=%s (status=%s)",
             provider_key,
             event.external_lead_id,
+            client_id,
             existing.status,
         )
         return existing
@@ -100,10 +104,7 @@ def record_inbound_event(
             )
     except IntegrityError:
         # Concurrent insert won the race
-        return LeadWebhookEvent.objects.get(
-            provider=provider_key,
-            external_lead_id=event.external_lead_id,
-        )
+        return LeadWebhookEvent.objects.get(**lookup)
 
 
 def apply_field_mapping(

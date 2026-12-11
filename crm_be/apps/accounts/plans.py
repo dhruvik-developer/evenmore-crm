@@ -550,3 +550,52 @@ def get_subscription_state(client_or_id, *, include_requests=True):
         "pendingRenewalRequest": serialize_renewal_request(pending_req),
         "lastRenewalRequest": serialize_renewal_request(last_req),
     }
+
+
+def check_user_seat_limit(client):
+    """Check whether the tenant can add one more user under its plan's max_users.
+
+    Returns (allowed, reason). When allowed is False, the caller should refuse
+    the user creation/invitation with a structured error.
+    """
+    from django.db.models import Q
+    from apps.core.tenancy import bypass_rls_context
+    from .models import Client, Plan, Subscription, User
+
+    if client is None:
+        return True, ""
+
+    with bypass_rls_context():
+        client = (
+            client if isinstance(client, Client) else Client.objects.filter(pk=client).first()
+        )
+        if client is None:
+            return True, ""
+
+        plan = None
+        sub = Subscription.objects.filter(client_id=client.id).select_related("plan").first()
+        if sub and sub.plan:
+            plan = sub.plan
+        elif getattr(client, "plan", None):
+            plan = Plan.objects.filter(
+                Q(code__iexact=str(client.plan).strip()) | Q(name__iexact=str(client.plan).strip())
+            ).first()
+
+    if plan is None:
+        return True, ""
+
+    max_users = int(getattr(plan, "max_users", 0) or 0)
+    if max_users <= 0:
+        return True, ""  # Unlimited
+
+    with bypass_rls_context():
+        active_users = User.objects.filter(
+            client_id=client.id, deleted_at__isnull=True, status="Active"
+        ).count()
+
+    if active_users >= max_users:
+        return False, (
+            f"User seat limit reached ({active_users}/{max_users}). "
+            "Upgrade your plan to add more users."
+        )
+    return True, ""

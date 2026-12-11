@@ -259,12 +259,13 @@ function getMasterTaskOptions() {
 /** `DD/MM/YYYY, hh:mm` — what the task rows render — and back again. */
 function parseLeadTaskDueAt(value) {
   if (!value) return null;
-  const direct = Date.parse(value);
-  if (!Number.isNaN(direct)) return new Date(direct);
   const match = String(value).match(/^(\d{2})\/(\d{2})\/(\d{4})(?:,?\s+(\d{1,2}):(\d{2}))?/);
-  if (!match) return null;
-  const [, dd, mm, yyyy, hh = '0', min = '0'] = match;
-  return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(min));
+  if (match) {
+    const [, dd, mm, yyyy, hh = '0', min = '0'] = match;
+    return new Date(Number(yyyy), Number(mm) - 1, Number(dd), Number(hh), Number(min));
+  }
+  const direct = Date.parse(value);
+  return Number.isNaN(direct) ? null : new Date(direct);
 }
 
 /** The Tasks tab's editor, blank. */
@@ -304,6 +305,7 @@ function leadTaskFromCrmTask(task) {
     priority: task.priority || 'Medium',
     status: done ? 'Completed' : 'Open',
     process: done ? 'Done' : (extra.process || 'Not Started'),
+    assigneeId: task.assigneeId ?? extra.assigneeId ?? null,
     assignee: task.assigneeName || task.owner || 'Unassigned',
     dueAt: extra.dueAt || task.dueDate || '',
     source: task.source,
@@ -607,14 +609,6 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
     setRecipients((current) => (current.includes(email) ? current.filter((r) => r !== email) : [...current, email]));
   }
 
-  function addSource(event) {
-    handleAddSource(event);
-  }
-
-  function sendEmail(event) {
-    handleSendEmail(event);
-  }
-
   function syncEditor() {
     const el = editorRef.current;
     if (!el) return;
@@ -752,9 +746,6 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
       if (done) onActivity?.(`Email "${target?.subject ?? 'entry'}" deleted`, '#f59e0b');
     });
   };
-
-  // Graph compatibility alias: old codebase exposed SourcesEmailsTab; current UI uses SourcesAndEmailsTab.
-  // Both names resolve to the same implementation so graph queries keep working.
 
   // Graph compatibility alias: old codebase exposed SourcesEmailsTab; current UI uses SourcesAndEmailsTab.
   // Both names resolve to the same implementation so graph queries keep working.

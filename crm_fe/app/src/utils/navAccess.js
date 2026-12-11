@@ -420,7 +420,8 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
     (clean === '/crm/integrations' || clean.startsWith('/crm/integrations/')) &&
     Array.isArray(allowedIntegrations) &&
     allowedIntegrations.length === 0 &&
-    !currentUser?.isSuperuser
+    !currentUser?.isSuperuser &&
+    !canUse(['manage_integrations', 'manage_pipeline'], list)
   ) {
     return false;
   }
@@ -458,7 +459,8 @@ export function filterNavByPermission(items, granted, currentUser, planFeatures 
       item.to === '/crm/integrations' &&
       Array.isArray(allowedIntegrations) &&
       allowedIntegrations.length === 0 &&
-      !currentUser?.isSuperuser
+      !currentUser?.isSuperuser &&
+      !canUse(['manage_integrations', 'manage_pipeline'], granted)
     ) {
       return null;
     }

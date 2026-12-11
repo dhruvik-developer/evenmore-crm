@@ -11,7 +11,7 @@ from django.contrib.auth import authenticate
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -118,6 +118,97 @@ def _me_payload(user, request=None):
 # ---------------------------------------------------------------------------
 # api.md §2 -- Authentication
 # ---------------------------------------------------------------------------
+class TenantSignupSerializer(serializers.Serializer):
+    """Public self-serve tenant signup payload."""
+    company_name = serializers.CharField(max_length=200)
+    slug = serializers.SlugField(max_length=120, required=False, allow_blank=True)
+    full_name = serializers.CharField(max_length=150, default="Administrator")
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, min_length=8)
+    timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
+    currency = serializers.CharField(max_length=3, required=False, default="INR")
+    plan = serializers.CharField(max_length=80, required=False, default="Starter")
+
+    def validate_email(self, value):
+        cleaned = value.strip().lower()
+        with bypass_rls_context():
+            if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError("This email is already registered.")
+        return cleaned
+
+    def validate_slug(self, value):
+        from django.utils.text import slugify
+        cleaned = slugify(value or "")
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(slug=cleaned, deleted_at__isnull=True).exists():
+                    raise serializers.ValidationError("A company with this slug already exists.")
+        return cleaned
+
+
+class TenantSignupView(APIView):
+    """Public self-serve tenant signup: POST /api/v1/auth/signup/.
+
+    Creates a Client, Subscription (trialing), seeds default roles, creates the
+    owner admin user, and returns JWT tokens so the new tenant can sign in at once.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowPublic]
+    throttle_classes = [LoginThrottle, FailedLoginThrottle]
+
+    def post(self, request):
+        serializer = TenantSignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        from apps.accounts.superadmin import provision_tenant
+
+        with bypass_rls_context():
+            client, admin_user = provision_tenant({
+                "name": data["company_name"].strip(),
+                "slug": data.get("slug") or "",
+                "plan": data.get("plan") or "Starter",
+                "admin_email": data["email"],
+                "admin_password": data["password"],
+                "admin_name": data.get("full_name") or "Administrator",
+                "timezone": data.get("timezone") or "Asia/Kolkata",
+                "currency": data.get("currency") or "INR",
+                "subscription_status": "trialing",
+                "duration_days": 14,
+            })
+
+        # Mark the subscription as trialing so the tenant gets a 14-day trial.
+        sub = client.subscription
+        sub.status = "trialing"
+        from django.utils import timezone as _tz
+        from datetime import timedelta as _td
+        now = _tz.now()
+        sub.trial_ends_at = now + _td(days=14)
+        sub.current_period_start = now
+        sub.current_period_end = now + _td(days=14)
+        sub.save(update_fields=["status", "trial_ends_at", "current_period_start", "current_period_end", "updated_at"])
+
+        tokens = build_tokens(admin_user, client_id=client.id)
+        return Response({
+            "access": tokens["access"],
+            "refresh": tokens["refresh"],
+            "client": {
+                "id": str(client.id),
+                "name": client.name,
+                "slug": client.slug,
+                "plan": client.plan,
+                "status": client.status,
+            },
+            "user": {
+                "id": str(admin_user.id),
+                "email": admin_user.email,
+                "name": admin_user.name,
+                "role": admin_user.role.name if admin_user.role else None,
+            },
+        }, status=status.HTTP_201_CREATED)
+
+
 class LoginView(APIView):
     authentication_classes = []
     permission_classes = [AllowPublic]
@@ -923,6 +1014,12 @@ class UserViewSet(TenantModelViewSet):
                 "Only Super Admin can add new employees via the Admin Portal.",
                 code="SUPERUSER_ONLY",
             )
+        # Enforce plan user-seat limit before creating a new user.
+        from .plans import check_user_seat_limit
+
+        allowed, reason = check_user_seat_limit(request.user.client)
+        if not allowed:
+            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
         return super().create(request, *args, **kwargs)
 
     @transaction.atomic

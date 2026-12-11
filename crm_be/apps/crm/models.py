@@ -69,7 +69,11 @@ class Stage(TenantModel, LegacyIdMixin):
                 fields=["client", "name"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_stage_name",
-            )
+            ),
+            models.CheckConstraint(
+                condition=~(models.Q(is_won=True) & models.Q(is_lost=True)),
+                name="ck_crm_stage_won_lost_excl",
+            ),
         ]
 
     def __str__(self):
@@ -97,7 +101,11 @@ class DealStage(TenantModel):
                 fields=["client", "name"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_deal_stage_name",
-            )
+            ),
+            models.CheckConstraint(
+                condition=~(models.Q(is_won=True) & models.Q(is_lost=True)),
+                name="ck_crm_deal_stage_won_lost_excl",
+            ),
         ]
 
 
@@ -229,7 +237,12 @@ class Lead(ApprovalMixin, TenantModel, LegacyIdMixin):
                 fields=["client", "lead_number"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_lead_number",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["client", "source_provider", "external_lead_id"],
+                condition=models.Q(external_lead_id__isnull=False, deleted_at__isnull=True),
+                name="uq_crm_lead_client_source_ext",
+            ),
         ]
         indexes = [
             models.Index(
@@ -1068,9 +1081,10 @@ class LeadWebhookEvent(AuditedModel):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(
-                fields=["provider", "external_lead_id"],
-                name="uq_crm_webhook_event_ext_id",
-            )
+                fields=["client", "provider", "external_lead_id"],
+                condition=models.Q(client__isnull=False),
+                name="uq_crm_webhook_event_client_ext_id",
+            ),
         ]
 
     def __str__(self):

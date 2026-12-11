@@ -32,6 +32,7 @@ superadmin_router.register("clients", SuperAdminClientViewSet, basename="superad
 superadmin_router.register("plans", SuperAdminPlanViewSet, basename="superadmin-plans")
 
 auth_urlpatterns = [
+    path("signup/", views.TenantSignupView.as_view(), name="auth-signup"),
     path("login/", views.LoginView.as_view(), name="auth-login"),
     # Development-only test-account picker (settings.TEST_LOGIN_PICKER).
     path("test-accounts/", views.TestAccountsView.as_view(), name="auth-test-accounts"),

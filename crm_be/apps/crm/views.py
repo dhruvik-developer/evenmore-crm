@@ -343,6 +343,9 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
         partial = kwargs.pop("partial", False)
         lead = self.get_object()
+        # Lock the row inside @transaction.atomic so concurrent updates cannot
+        # read stale previous_owner/previous_stage or overwrite each other.
+        lead = Lead.objects.select_for_update().get(pk=lead.pk)
         previous_stage_id = lead.stage_id
         previous_stage = lead.stage
         previous_owner = lead.owner
@@ -1538,6 +1541,7 @@ class TaskAllocationViewSet(TenantModelViewSet):
         )
         return allocation
 
+    @transaction.atomic
     def perform_update(self, serializer):
         if not self._can_manage():
             changed = set(self.request.data.keys()) - self.ASSIGNEE_WRITABLE
@@ -1547,9 +1551,10 @@ class TaskAllocationViewSet(TenantModelViewSet):
                     code=self.MANAGE_PERMISSIONS[0],
                 )
         note = (serializer.validated_data.pop("note", None) or "").strip()
-        previous_status = serializer.instance.status
-        previous_assignee = serializer.instance.assignee_id
-        previous_user = serializer.instance.assignee
+        locked = TaskAllocation.objects.select_for_update().get(pk=serializer.instance.pk)
+        previous_status = locked.status
+        previous_assignee = locked.assignee_id
+        previous_user = locked.assignee
         allocation = super().perform_update(serializer)
 
         if allocation.status != previous_status:
@@ -1794,7 +1799,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         )
         if not self.request.data.get("stage"):
             first_stage = (
-                Stage.objects.filter(
+                DealStage.objects.filter(
                     client_id=self.request.user.client_id,
                     is_active=True,
                     deleted_at__isnull=True,
@@ -1825,7 +1830,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
             )
         deal = super().perform_update(serializer)
         if deal.stage != previous:
-            is_closed_stage = deal.stage in ("Won", "Lost") or Stage.objects.filter(
+            is_closed_stage = deal.stage in ("Won", "Lost", "Declined") or DealStage.objects.filter(
                 client_id=deal.client_id,
                 name__iexact=deal.stage,
                 deleted_at__isnull=True,

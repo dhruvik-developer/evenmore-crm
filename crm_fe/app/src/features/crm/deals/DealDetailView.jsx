@@ -303,7 +303,7 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
           delete task.completedAt;
           delete task.completedBy;
         }
-        if (!saveCrmTasks(editor.id ? existing.map((item) => item.id === editor.id ? task : item) : [task, ...existing])) throw new Error('Task could not be saved.');
+        if (!(await saveCrmTasks(editor.id ? existing.map((item) => item.id === editor.id ? task : item) : [task, ...existing]))) throw new Error('Task could not be saved.');
         setTab('Tasks');
         onNotify(editor.id ? 'Task updated.' : 'Task created and linked to this deal.');
       } else if (editor.type === 'Product') {

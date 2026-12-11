@@ -74,6 +74,25 @@ class IsAuthenticatedInTenant(BasePermission):
             raise PermissionDenied(
                 "This account is not active.", code="ACCOUNT_INACTIVE"
             )
+        # Enforce tenant workspace status (Suspended / Cancelled) unless the
+        # view opts out (e.g., auth endpoints, billing endpoints).
+        if not getattr(user, "is_superuser", False) and not getattr(
+            view, "allow_expired_subscription", False
+        ):
+            client_id = getattr(request, "client_id", None)
+            if client_id:
+                from apps.accounts.models import Client
+
+                client = (
+                    Client.objects.filter(pk=client_id, deleted_at__isnull=True)
+                    .only("id", "status")
+                    .first()
+                )
+                if client is None or client.status != "Active":
+                    raise PermissionDenied(
+                        "This workspace is not active. Please contact your SuperAdmin.",
+                        code="TENANT_INACTIVE",
+                    )
         # Owner decision 6: a customer-portal login reaches only the views
         # that opt in with ``customer_portal`` -- never a staff endpoint, even
         # one whose permission map is empty.

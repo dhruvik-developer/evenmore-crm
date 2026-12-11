@@ -97,9 +97,11 @@ export function getLeadStageOrder() {
  * stage is never "next" -- losing a lead is Mark as Lost, not moving on.
  */
 export function getNextStageName(currentStage) {
+  // A Lost stage is terminal: every Lost stage is filtered out (including the
+  // current one) so a lost lead can never progress to another pipeline stage.
   const lost = new Set(
     useCrmStore.getState().stages
-      .filter((stage) => stage.isLost && normalizeStageName(stage.name) !== normalizeStageName(currentStage))
+      .filter((stage) => stage.isLost)
       .map((stage) => normalizeStageName(stage.name))
   );
   const order = getLeadStageOrder().filter((name) => !lost.has(normalizeStageName(name)));

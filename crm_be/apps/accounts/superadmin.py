@@ -294,7 +294,7 @@ def _unique_slug(name, explicit_slug=""):
     base = slugify(explicit_slug or name) or "tenant"
     candidate = base[:120]
     counter = 1
-    while Client.objects.filter(slug=candidate).exists():
+    while Client.objects.filter(slug=candidate, deleted_at__isnull=True).exists():
         suffix = f"-{counter}"
         candidate = f"{base[: 120 - len(suffix)]}{suffix}"
         counter += 1
@@ -529,7 +529,6 @@ class SuperAdminPlanViewSet(viewsets.ModelViewSet):
 
     def dispatch(self, request, *args, **kwargs):
         with bypass_rls_context():
-            ensure_default_plans()
             return super().dispatch(request, *args, **kwargs)
 
     def list(self, request, *args, **kwargs):
@@ -660,6 +659,15 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         client.deleted_at = timezone.now()
         client.status = "Cancelled"
         client.save(update_fields=["deleted_at", "status", "updated_at"])
+        # Deactivate subscription and revoke all active user sessions for this tenant.
+        sub = getattr(client, "subscription", None)
+        if sub:
+            sub.status = "cancelled"
+            sub.save(update_fields=["status", "updated_at"])
+        UserSession.objects.filter(client=client, revoked_at__isnull=True).update(
+            revoked_at=timezone.now(),
+            revoked_reason="tenant_cancelled",
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], url_path="assign-plan")
@@ -955,11 +963,13 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
     def switch_token(self, request, pk=None):
         """Mint a JWT pair scoped to the target tenant for this superuser."""
         client = self.get_object()
-        session = UserSession.objects.filter(
-            pk=getattr(request.user, "session_id", None),
-            user=request.user,
-            revoked_at__isnull=True,
-        ).first()
+        session = (
+            UserSession.objects.filter(
+                user=request.user, revoked_at__isnull=True
+            )
+            .order_by("-issued_at")
+            .first()
+        )
         tokens = build_tokens(request.user, session=session, client_id=client.id)
         return Response(
             {
