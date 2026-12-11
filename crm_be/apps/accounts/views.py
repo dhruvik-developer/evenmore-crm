@@ -359,6 +359,7 @@ class RefreshView(APIView):
 class LogoutView(APIView):
     #: The caller's own account: open to customer-portal logins too.
     customer_portal = True
+    allow_expired_subscription = True
 
     def post(self, request):
         raw = request.data.get("refresh")
@@ -374,6 +375,7 @@ class LogoutView(APIView):
 class MeView(APIView):
     #: The caller's own account: open to customer-portal logins too.
     customer_portal = True
+    allow_expired_subscription = True
 
     def get(self, request):
         return Response(_me_payload(request.user, request))
@@ -1372,3 +1374,153 @@ class ClientViewSet(TenantModelViewSet):
         """api.md §3.3 -- PMS removed."""
         self.get_object()
         return Response(envelope([]))
+
+
+class TenantSubscriptionRenewRequestView(APIView):
+    """Tenant-facing subscription status and renewal request endpoint.
+
+    Accessible even when the tenant's subscription has expired so that the
+    tenant can view remaining days (0) and submit a renewal request to SuperAdmin.
+    """
+
+    customer_portal = False
+    allow_expired_subscription = True
+
+    def get(self, request):
+        from .models import Plan
+        from .plans import ensure_default_plans, get_subscription_state
+
+        client = getattr(request, "client", None) or request.user.client
+        with bypass_rls_context():
+            ensure_default_plans()
+            plans = list(
+                Plan.objects.filter(is_active=True)
+                .order_by("sort_order", "price_monthly", "name")
+                .values(
+                    "id",
+                    "code",
+                    "name",
+                    "description",
+                    "price_monthly",
+                    "price_yearly",
+                    "currency",
+                )
+            )
+        formatted_plans = [
+            {
+                "id": str(p["id"]),
+                "code": p["code"],
+                "name": p["name"],
+                "description": p["description"],
+                "priceMonthly": float(p["price_monthly"]),
+                "priceYearly": float(p["price_yearly"]),
+                "currency": p["currency"],
+            }
+            for p in plans
+        ]
+        return Response(
+            {
+                "subscription": get_subscription_state(client),
+                "plans": formatted_plans,
+            }
+        )
+
+    def post(self, request):
+        from .models import Plan, PlanRenewalRequest, Subscription
+        from .plans import ensure_default_plans, get_subscription_state, serialize_renewal_request
+
+        client = getattr(request, "client", None) or request.user.client
+        if client is None:
+            raise ValidationFailed("No tenant workspace associated with this account.")
+
+        with bypass_rls_context():
+            ensure_default_plans()
+            existing = PlanRenewalRequest.objects.filter(
+                client=client, status="pending"
+            ).first()
+            if existing:
+                raise ValidationFailed(
+                    "A plan renewal request is already pending SuperAdmin confirmation.",
+                    code="RENEWAL_ALREADY_PENDING",
+                )
+
+            sub = (
+                Subscription.objects.filter(client=client)
+                .select_related("plan")
+                .first()
+            )
+
+            plan_id = request.data.get("plan_id") or request.data.get("planId")
+            plan = None
+            if plan_id:
+                plan = Plan.objects.filter(pk=plan_id, is_active=True).first()
+                if not plan:
+                    raise ValidationFailed("Selected plan was not found or is inactive.")
+            elif sub and sub.plan:
+                plan = sub.plan
+            else:
+                plan = Plan.objects.filter(is_active=True).order_by("sort_order").first()
+
+            if not plan:
+                raise ValidationFailed("No active subscription plan is available.")
+
+            billing_cycle = (
+                request.data.get("billing_cycle")
+                or request.data.get("billingCycle")
+                or (sub.billing_cycle if sub else "monthly")
+            )
+            if billing_cycle not in ("monthly", "yearly"):
+                raise ValidationFailed("Billing cycle must be 'monthly' or 'yearly'.")
+
+            raw_days = request.data.get("duration_days") or request.data.get("durationDays")
+            if raw_days is not None and raw_days != "":
+                try:
+                    duration_days = int(raw_days)
+                    if duration_days < 1:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationFailed("duration_days must be a positive integer.")
+            else:
+                duration_days = 365 if billing_cycle == "yearly" else 30
+
+            tenant_notes = str(
+                request.data.get("notes")
+                or request.data.get("tenantNotes")
+                or request.data.get("tenant_notes")
+                or ""
+            ).strip()
+
+            req = PlanRenewalRequest.objects.create(
+                client=client,
+                subscription=sub,
+                plan=plan,
+                requested_by=request.user,
+                billing_cycle=billing_cycle,
+                duration_days=duration_days,
+                status="pending",
+                tenant_notes=tenant_notes,
+            )
+
+        record_audit(
+            client=client.id,
+            actor=request.user,
+            action="plan_renewal_requested",
+            entity_type="PlanRenewalRequest",
+            entity_id=req.id,
+            entity_label=f"{plan.name} ({billing_cycle})",
+            description=f"Requested plan renewal for {plan.name} ({billing_cycle}, {duration_days} days)",
+            ip=request_ip(request),
+        )
+
+        with bypass_rls_context():
+            req = PlanRenewalRequest.objects.select_related(
+                "client", "plan", "requested_by", "reviewed_by"
+            ).get(pk=req.pk)
+
+        return Response(
+            {
+                "renewalRequest": serialize_renewal_request(req),
+                "subscription": get_subscription_state(client),
+            },
+            status=status.HTTP_201_CREATED,
+        )

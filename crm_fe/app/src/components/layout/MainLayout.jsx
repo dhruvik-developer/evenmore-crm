@@ -8,6 +8,7 @@ import { CommandPalette } from '../common/CommandPalette';
 import { AppDialogHost } from '../ui/useAsyncConfirm';
 import { ToastBanner } from '../ui/Toast';
 import { FloatingSupportModal } from '../common/FloatingSupportModal';
+import PlanExpiredGate from '../common/PlanExpiredGate';
 import { useAppStore } from '../../stores/appStore';
 import { useModuleHydration } from '../../hooks/useModuleHydration';
 import { useRealtimeBridge } from '../../hooks/useRealtimeBridge';
@@ -27,6 +28,9 @@ export default function MainLayout() {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const isPlanExpired = Boolean(tenantSubscription?.isExpired && !currentUser?.isSuperuser);
   const { pathname } = useLocation();
   const isErpRoute = ERP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
@@ -122,18 +126,24 @@ export default function MainLayout() {
         <div className="main-col">
           <Topbar />
           <main className={`content${isErpRoute ? ' erp-scope' : ''}`}>
-            <RouteBreadcrumbs />
-            <RouteAccessGuard>
-              <Suspense
-                fallback={
-                  <div className="flex items-center justify-center min-h-[40vh] text-xs text-muted">
-                    Loading…
-                  </div>
-                }
-              >
-                <Outlet />
-              </Suspense>
-            </RouteAccessGuard>
+            {isPlanExpired ? (
+              <PlanExpiredGate />
+            ) : (
+              <>
+                <RouteBreadcrumbs />
+                <RouteAccessGuard>
+                  <Suspense
+                    fallback={
+                      <div className="flex items-center justify-center min-h-[40vh] text-xs text-muted">
+                        Loading…
+                      </div>
+                    }
+                  >
+                    <Outlet />
+                  </Suspense>
+                </RouteAccessGuard>
+              </>
+            )}
           </main>
         </div>
       </NotificationsProvider>

@@ -62,6 +62,7 @@ import {
   Cpu,
   Tag,
   Gift,
+  RefreshCw,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useERP } from '../../context/ERPContext';
@@ -69,6 +70,7 @@ import { CompanyAvatar, useCompanyBrand } from '../common/CompanyBrand';
 import { useModuleWhenIdle } from '../../hooks/useIdleReady';
 import { UserGuideModal } from '../common/UserGuideModal';
 import ChangePasswordModal from '../../features/auth/ChangePasswordModal';
+import RenewPlanModal from '../common/RenewPlanModal';
 import { logout } from '../../services/authService';
 import { filterNavByPermission, canOpenPath, canUseDashboard } from '../../utils/navAccess';
 
@@ -383,6 +385,7 @@ export default function Sidebar() {
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [isRenewOpen, setIsRenewOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const profileRef = useRef(null);
   const navScrollRef = useRef(null);
@@ -391,6 +394,7 @@ export default function Sidebar() {
   // Hide what the server would refuse (UX only -- the API is the real gate).
   const permissions = useAppStore((s) => s.permissions);
   const planFeatures = useAppStore((s) => s.planFeatures);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -584,6 +588,58 @@ export default function Sidebar() {
         </nav>
       </div>
 
+      {/* Tenant Plan Remaining Days & Renew Option */}
+      {!isCustomer && tenantSubscription && (
+        <div className="mx-1 mb-2 px-2.5 py-2 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+              {tenantSubscription.planName || 'Plan'}
+            </p>
+            {tenantSubscription.isExpired ? (
+              <p className="text-[11px] font-bold text-rose-400 truncate">
+                Expired (0 days left)
+              </p>
+            ) : tenantSubscription.isInExtraTime ? (
+              <p className="text-[11px] font-bold text-amber-300 truncate">
+                Extra Time: {tenantSubscription.remainingDays}d left
+              </p>
+            ) : tenantSubscription.remainingDays != null ? (
+              <p
+                className={`text-[11px] font-bold truncate ${
+                  tenantSubscription.remainingDays <= 7
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {tenantSubscription.remainingDays}{' '}
+                {tenantSubscription.remainingDays === 1 ? 'day' : 'days'} left
+              </p>
+            ) : (
+              <p className="text-[11px] font-bold text-emerald-300 truncate">
+                Active Plan
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsRenewOpen(true)}
+            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+              tenantSubscription.pendingRenewalRequest
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30 hover:bg-amber-500/30'
+                : 'bg-blue-500/25 text-blue-200 border border-blue-400/30 hover:bg-blue-500/40'
+            }`}
+            title={
+              tenantSubscription.pendingRenewalRequest
+                ? 'Renewal request pending SuperAdmin confirmation'
+                : 'Send plan renewal request to SuperAdmin'
+            }
+          >
+            <RefreshCw size={11} />
+            {tenantSubscription.pendingRenewalRequest ? 'Pending' : 'Renew'}
+          </button>
+        </div>
+      )}
+
       {/* Sticky Bottom User Profile Widget */}
       <div className="pt-2 px-1 pb-1 mt-auto border-t border-white/10 relative" ref={profileRef}>
         <button
@@ -772,6 +828,14 @@ export default function Sidebar() {
         isOpen={isChangePasswordOpen}
         onClose={() => setIsChangePasswordOpen(false)}
         userEmail={currentUser?.email}
+      />
+    )}
+
+    {/* Tenant Plan Renewal Modal */}
+    {!isCustomer && (
+      <RenewPlanModal
+        isOpen={isRenewOpen}
+        onClose={() => setIsRenewOpen(false)}
       />
     )}
     </>

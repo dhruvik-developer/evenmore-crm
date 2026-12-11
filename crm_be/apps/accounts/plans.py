@@ -375,3 +375,162 @@ def is_integration_allowed_for_client(client, provider_key: str):
         False,
         f"Your current subscription does not include the '{key}' integration. Please contact support or upgrade your plan.",
     )
+
+
+def serialize_renewal_request(req):
+    """Serialize a ``PlanRenewalRequest`` for tenant and superadmin payloads."""
+    if req is None:
+        return None
+    return {
+        "id": str(req.id),
+        "clientId": str(req.client_id),
+        "clientName": req.client.name if req.client_id else "",
+        "clientSlug": req.client.slug if req.client_id else "",
+        "planId": str(req.plan_id),
+        "planCode": req.plan.code if req.plan_id else "",
+        "planName": req.plan.name if req.plan_id else "",
+        "billingCycle": req.billing_cycle,
+        "durationDays": req.duration_days,
+        "status": req.status,
+        "tenantNotes": req.tenant_notes or "",
+        "adminNotes": req.admin_notes or "",
+        "requestedById": str(req.requested_by_id) if req.requested_by_id else None,
+        "requestedByName": req.requested_by.name if req.requested_by else "",
+        "requestedByEmail": req.requested_by.email if req.requested_by else "",
+        "reviewedByName": req.reviewed_by.name if req.reviewed_by else "",
+        "reviewedAt": req.reviewed_at.isoformat() if req.reviewed_at else None,
+        "createdAt": req.created_at.isoformat() if req.created_at else None,
+    }
+
+
+def get_subscription_state(client_or_id, *, include_requests=True):
+    """Compute live subscription status, remaining days, extra-time, and expiry for a tenant."""
+    import math
+    from django.utils import timezone
+    from apps.core.tenancy import bypass_rls_context
+    from .models import Client, PlanRenewalRequest, Subscription
+
+    if client_or_id is None:
+        return {
+            "hasSubscription": False,
+            "planId": None,
+            "planCode": None,
+            "planName": "Standard",
+            "billingCycle": "monthly",
+            "status": "active",
+            "rawStatus": "active",
+            "currentPeriodStart": None,
+            "currentPeriodEnd": None,
+            "extraTimeUntil": None,
+            "extraTimeNote": "",
+            "effectiveEnd": None,
+            "remainingDays": None,
+            "isExpired": False,
+            "isInExtraTime": False,
+            "pendingRenewalRequest": None,
+            "lastRenewalRequest": None,
+        }
+
+    client_id = getattr(client_or_id, "id", client_or_id)
+    now = timezone.now()
+
+    with bypass_rls_context():
+        client = (
+            client_or_id
+            if isinstance(client_or_id, Client)
+            else Client.objects.filter(pk=client_id).first()
+        )
+        sub = (
+            Subscription.objects.filter(client_id=client_id)
+            .select_related("plan")
+            .first()
+        )
+        pending_req = None
+        last_req = None
+        if include_requests:
+            reqs = list(
+                PlanRenewalRequest.objects.filter(client_id=client_id)
+                .select_related("client", "plan", "requested_by", "reviewed_by")
+                .order_by("-created_at")[:5]
+            )
+            if reqs:
+                last_req = reqs[0]
+                pending_req = next((r for r in reqs if r.status == "pending"), None)
+
+    if not sub:
+        return {
+            "hasSubscription": False,
+            "planId": None,
+            "planCode": None,
+            "planName": (client.plan if client else None) or "Standard",
+            "billingCycle": "monthly",
+            "status": "active",
+            "rawStatus": "active",
+            "currentPeriodStart": None,
+            "currentPeriodEnd": None,
+            "extraTimeUntil": None,
+            "extraTimeNote": "",
+            "effectiveEnd": None,
+            "remainingDays": None,
+            "isExpired": False,
+            "isInExtraTime": False,
+            "pendingRenewalRequest": serialize_renewal_request(pending_req),
+            "lastRenewalRequest": serialize_renewal_request(last_req),
+        }
+
+    base_end = sub.current_period_end or sub.trial_ends_at
+    extra_until = sub.extra_time_until
+    candidates = [d for d in (base_end, extra_until) if d is not None]
+    effective_end = max(candidates) if candidates else None
+
+    is_in_extra_time = bool(
+        extra_until
+        and extra_until > now
+        and (base_end is None or base_end <= now or extra_until > base_end)
+        and sub.status not in ("suspended", "cancelled")
+    )
+
+    if sub.status in ("suspended", "cancelled"):
+        is_expired = True
+    elif is_in_extra_time:
+        is_expired = False
+    elif sub.status == "expired":
+        is_expired = True
+    elif effective_end is not None and effective_end <= now:
+        is_expired = True
+    else:
+        is_expired = False
+
+    if is_expired:
+        remaining_days = 0
+    elif effective_end is None:
+        remaining_days = None
+    else:
+        remaining_days = max(1, math.ceil((effective_end - now).total_seconds() / 86400))
+
+    if is_in_extra_time:
+        eff_status = "extra_time"
+    elif is_expired and sub.status in ("active", "trialing"):
+        eff_status = "expired"
+    else:
+        eff_status = sub.status
+
+    return {
+        "hasSubscription": True,
+        "planId": str(sub.plan_id) if sub.plan_id else None,
+        "planCode": sub.plan.code if sub.plan_id else None,
+        "planName": sub.plan.name if sub.plan_id else ((client.plan if client else None) or "Standard"),
+        "billingCycle": sub.billing_cycle,
+        "status": eff_status,
+        "rawStatus": sub.status,
+        "currentPeriodStart": sub.current_period_start.isoformat() if sub.current_period_start else None,
+        "currentPeriodEnd": base_end.isoformat() if base_end else None,
+        "extraTimeUntil": extra_until.isoformat() if extra_until else None,
+        "extraTimeNote": sub.extra_time_note or "",
+        "effectiveEnd": effective_end.isoformat() if effective_end else None,
+        "remainingDays": remaining_days,
+        "isExpired": is_expired,
+        "isInExtraTime": is_in_extra_time,
+        "pendingRenewalRequest": serialize_renewal_request(pending_req),
+        "lastRenewalRequest": serialize_renewal_request(last_req),
+    }

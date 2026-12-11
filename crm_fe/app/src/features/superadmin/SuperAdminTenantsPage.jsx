@@ -17,6 +17,9 @@ import {
   Shield,
   Trash2,
   AlertCircle,
+  Clock,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
@@ -31,6 +34,7 @@ const STATUS_BADGE = {
   suspended: 'bg-rose-500/10 text-danger-text border-rose-500/20',
   cancelled: 'bg-soft text-muted border-border',
   expired: 'bg-rose-500/15 text-danger-text border-rose-500/30',
+  extra_time: 'bg-amber-500/15 text-warning-text border-amber-500/30',
 };
 
 export default function SuperAdminTenantsPage() {
@@ -45,6 +49,16 @@ export default function SuperAdminTenantsPage() {
   const [totalTenants, setTotalTenants] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const [activeTab, setActiveTab] = useState('tenants');
+  const [renewalRequests, setRenewalRequests] = useState([]);
+  const [pendingRenewalCount, setPendingRenewalCount] = useState(0);
+  const [renewalStatusFilter, setRenewalStatusFilter] = useState('pending');
+  const [renewalLoading, setRenewalLoading] = useState(false);
+  const [processingRequestId, setProcessingRequestId] = useState(null);
+
+  const [extraTimeModalTenant, setExtraTimeModalTenant] = useState(null);
+  const [extraTimeForm, setExtraTimeForm] = useState({ extra_days: 7, notes: '' });
+  const [savingExtraTime, setSavingExtraTime] = useState(false);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -130,7 +144,7 @@ export default function SuperAdminTenantsPage() {
     setLoading(true);
     setError('');
     try {
-      const [tenantsRes, plansRes, catRes] = await Promise.all([
+      const [tenantsRes, plansRes, catRes, renewalsRes] = await Promise.all([
         superadminService.listTenants({
           search,
           status: statusFilter,
@@ -139,6 +153,7 @@ export default function SuperAdminTenantsPage() {
         }),
         superadminService.listPlans(),
         superadminService.getIntegrationCatalogue().catch(() => ({ categories: [] })),
+        superadminService.listRenewalRequests({ status: renewalStatusFilter }).catch(() => ({ results: [], pendingCount: 0 })),
       ]);
       const tList = tenantsRes.results || tenantsRes.data || tenantsRes || [];
       const pList = plansRes.results || [];
@@ -148,6 +163,8 @@ export default function SuperAdminTenantsPage() {
       setTotalTenants(tenantsRes.count ?? (Array.isArray(tList) ? tList.length : 0));
       setPlans(pList);
       setFeatureCatalogue(plansRes.featureCatalogue || []);
+      setRenewalRequests(Array.isArray(renewalsRes?.results) ? renewalsRes.results : []);
+      setPendingRenewalCount(renewalsRes?.pendingCount || 0);
       const activePlans = pList.filter((p) => p.isActive !== false);
       if ((activePlans.length > 0 || pList.length > 0) && !createForm.plan_id) {
         setCreateForm((prev) => ({ ...prev, plan_id: (activePlans[0] || pList[0]).id }));
@@ -162,7 +179,73 @@ export default function SuperAdminTenantsPage() {
   useEffect(() => {
     loadData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statusFilter, page, pageSize]);
+  }, [statusFilter, page, pageSize, renewalStatusFilter]);
+
+  const loadRenewalRequests = async (statusVal = renewalStatusFilter) => {
+    setRenewalLoading(true);
+    try {
+      const res = await superadminService.listRenewalRequests({ status: statusVal });
+      setRenewalRequests(Array.isArray(res?.results) ? res.results : []);
+      setPendingRenewalCount(res?.pendingCount || 0);
+    } catch (err) {
+      setError(err?.message || 'Failed to load renewal requests.');
+    } finally {
+      setRenewalLoading(false);
+    }
+  };
+
+  const handleApproveRenewal = async (reqItem) => {
+    setProcessingRequestId(reqItem.id);
+    setError('');
+    try {
+      await superadminService.approveRenewalRequest(reqItem.id, {});
+      await loadData();
+    } catch (err) {
+      setError(err?.message || 'Failed to confirm renewal request.');
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleRejectRenewal = async (reqItem) => {
+    setProcessingRequestId(reqItem.id);
+    setError('');
+    try {
+      await superadminService.rejectRenewalRequest(reqItem.id, {
+        admin_notes: 'Declined by SuperAdmin',
+      });
+      await loadData();
+    } catch (err) {
+      setError(err?.message || 'Failed to decline renewal request.');
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const openExtraTimeModal = (tenant) => {
+    setExtraTimeModalTenant(tenant);
+    setExtraTimeForm({ extra_days: 7, notes: tenant?.subscription?.extraTimeNote || '' });
+  };
+
+  const handleSaveExtraTime = async (e, { clear = false } = {}) => {
+    if (e) e.preventDefault();
+    if (!extraTimeModalTenant) return;
+    setSavingExtraTime(true);
+    setError('');
+    try {
+      await superadminService.grantExtraTime(extraTimeModalTenant.id, {
+        extra_days: clear ? 0 : Number(extraTimeForm.extra_days || 0),
+        clear,
+        notes: extraTimeForm.notes,
+      });
+      setExtraTimeModalTenant(null);
+      await loadData();
+    } catch (err) {
+      setError(err?.message || 'Failed to update extra time.');
+    } finally {
+      setSavingExtraTime(false);
+    }
+  };
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -604,6 +687,180 @@ export default function SuperAdminTenantsPage() {
         }
       />
 
+      {/* Tab Switcher */}
+      <div className="flex items-center gap-2 border-b border-border pb-1">
+        <button
+          type="button"
+          onClick={() => setActiveTab('tenants')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+            activeTab === 'tenants'
+              ? 'bg-primary text-white shadow-xs'
+              : 'text-muted hover:text-text hover:bg-soft'
+          }`}
+        >
+          Tenants ({totalTenants})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('renewals');
+            loadRenewalRequests();
+          }}
+          className={`px-4 py-2 rounded-xl text-xs font-bold transition inline-flex items-center gap-2 cursor-pointer ${
+            activeTab === 'renewals'
+              ? 'bg-primary text-white shadow-xs'
+              : 'text-muted hover:text-text hover:bg-soft'
+          }`}
+        >
+          Renewal Requests
+          {pendingRenewalCount > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                activeTab === 'renewals'
+                  ? 'bg-white text-primary'
+                  : 'bg-rose-500 text-white'
+              }`}
+            >
+              {pendingRenewalCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'renewals' ? (
+        <div className="space-y-4">
+          <div className="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center justify-between gap-3 shadow-card">
+            <div className="flex items-center gap-2">
+              {['pending', 'approved', 'rejected', 'all'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setRenewalStatusFilter(st)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize cursor-pointer transition ${
+                    renewalStatusFilter === st
+                      ? 'bg-primary/15 text-primary-text border border-primary/30'
+                      : 'bg-soft text-muted hover:text-text border border-transparent'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={() => loadRenewalRequests()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl border border-border bg-card hover:bg-card-hover text-xs font-semibold text-text cursor-pointer"
+            >
+              <RefreshCw size={13} />
+              Refresh
+            </button>
+          </div>
+
+          <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
+                    <th className="py-3.5 px-5">Tenant</th>
+                    <th className="py-3.5 px-4">Requested Plan</th>
+                    <th className="py-3.5 px-4">Duration</th>
+                    <th className="py-3.5 px-4">Requested By</th>
+                    <th className="py-3.5 px-4">Notes</th>
+                    <th className="py-3.5 px-4">Status</th>
+                    <th className="py-3.5 px-5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border-subtle text-sm">
+                  {renewalLoading ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-muted">
+                        Loading renewal requests...
+                      </td>
+                    </tr>
+                  ) : renewalRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-muted">
+                        No {renewalStatusFilter === 'all' ? '' : renewalStatusFilter} renewal requests found.
+                      </td>
+                    </tr>
+                  ) : (
+                    renewalRequests.map((req) => (
+                      <tr key={req.id} className="hover:bg-table-row-hover transition-colors">
+                        <td className="py-3.5 px-5">
+                          <div className="font-bold text-text">{req.clientName}</div>
+                          <div className="text-xs text-muted">{req.clientSlug}</div>
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span className="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-soft text-primary-text">
+                            {req.planName}
+                          </span>
+                          <span className="ml-1.5 text-xs text-muted capitalize">
+                            ({req.billingCycle})
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs font-semibold text-text">
+                          {req.durationDays || (req.billingCycle === 'yearly' ? 365 : 30)} days
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-text-secondary">
+                          <div>{req.requestedByName || '—'}</div>
+                          <div className="text-muted">{req.requestedByEmail}</div>
+                        </td>
+                        <td className="py-3.5 px-4 text-xs text-muted max-w-[220px] truncate">
+                          {req.tenantNotes || '—'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`inline-block text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                              req.status === 'approved'
+                                ? 'bg-emerald-500/10 text-success-text border-emerald-500/20'
+                                : req.status === 'rejected'
+                                ? 'bg-rose-500/10 text-danger-text border-rose-500/20'
+                                : 'bg-amber-500/10 text-warning-text border-amber-500/20'
+                            }`}
+                          >
+                            {req.status}
+                          </span>
+                        </td>
+                        <td className="py-3.5 px-5 text-right">
+                          {req.status === 'pending' ? (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={processingRequestId === req.id}
+                                onClick={() => handleApproveRenewal(req)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <CheckCircle2 size={13} />
+                                Confirm &amp; Renew
+                              </button>
+                              <button
+                                type="button"
+                                disabled={processingRequestId === req.id}
+                                onClick={() => handleRejectRenewal(req)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <XCircle size={13} />
+                                Decline
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted">
+                              {req.reviewedAt
+                                ? new Date(req.reviewedAt).toLocaleDateString('en-IN')
+                                : '—'}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+      <>
       {/* Filters */}
       <div className="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center gap-3 shadow-card">
         <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[220px]">
@@ -675,7 +932,7 @@ export default function SuperAdminTenantsPage() {
               ) : (
                 tenants.map((t) => {
                   const sub = t.subscription;
-                  const subStatus = sub?.status || (t.status === 'Active' ? 'active' : 'suspended');
+                  const subStatus = sub?.effectiveStatus || sub?.status || (t.status === 'Active' ? 'active' : 'suspended');
                   const badgeCls =
                     STATUS_BADGE[subStatus] || 'bg-soft text-muted border-border';
                   return (
@@ -717,12 +974,37 @@ export default function SuperAdminTenantsPage() {
                       </td>
                       <td className="py-3.5 px-4 text-text-secondary">{t.userCount ?? 0}</td>
                       <td className="py-3.5 px-4 text-xs text-muted">
-                        {sub?.currentPeriodEnd
-                          ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN')
-                          : '—'}
+                        <div>
+                          {sub?.effectiveEnd
+                            ? new Date(sub.effectiveEnd).toLocaleDateString('en-IN')
+                            : sub?.currentPeriodEnd
+                            ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN')
+                            : '—'}
+                        </div>
+                        {sub?.isExpired ? (
+                          <div className="text-[11px] font-bold text-danger-text">Expired (0d left)</div>
+                        ) : sub?.isInExtraTime ? (
+                          <div className="text-[11px] font-bold text-warning-text">
+                            Extra Time: {sub.remainingDays}d left
+                          </div>
+                        ) : sub?.remainingDays != null ? (
+                          <div className="text-[11px] text-muted">{sub.remainingDays}d left</div>
+                        ) : null}
                       </td>
                       <td className="py-3.5 px-5">
                         <div className="flex items-center justify-end gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openExtraTimeModal(t)}
+                            className={`p-2 rounded-lg hover:bg-soft cursor-pointer shrink-0 ${
+                              sub?.isInExtraTime || sub?.isExpired
+                                ? 'text-warning-text'
+                                : 'text-muted hover:text-text'
+                            }`}
+                            title="Grant Extra Time"
+                          >
+                            <Clock size={16} />
+                          </button>
                           <button
                             type="button"
                             onClick={() => navigate(`/superadmin/integrations?tenant=${t.id}`)}
@@ -804,6 +1086,8 @@ export default function SuperAdminTenantsPage() {
           />
         </div>
       </div>
+      </>
+      )}
 
       {/* Add Tenant / Customer Modal */}
       {createOpen && (
@@ -1912,6 +2196,111 @@ export default function SuperAdminTenantsPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Grant Extra Time Modal */}
+      {extraTimeModalTenant && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
+            <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
+              <div>
+                <h2 className="text-base font-extrabold text-text">
+                  Grant Extra Time — {extraTimeModalTenant.name}
+                </h2>
+                <p className="text-xs text-muted">
+                  Only SuperAdmin can grant temporary extra days to keep this tenant active.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setExtraTimeModalTenant(null)}
+                className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={(e) => handleSaveExtraTime(e)} className="p-6 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-text mb-1.5">
+                  Extra Days to Grant
+                </label>
+                <div className="flex flex-wrap gap-2 mb-2.5">
+                  {[3, 7, 15, 30].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setExtraTimeForm((f) => ({ ...f, extra_days: d }))}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold border cursor-pointer transition ${
+                        Number(extraTimeForm.extra_days) === d
+                          ? 'border-primary bg-primary/10 text-primary-text'
+                          : 'border-border bg-soft text-text hover:bg-card'
+                      }`}
+                    >
+                      +{d} Days
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  max={365}
+                  required
+                  value={extraTimeForm.extra_days}
+                  onChange={(e) =>
+                    setExtraTimeForm((f) => ({ ...f, extra_days: e.target.value }))
+                  }
+                  className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-sm text-text focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-text mb-1.5">
+                  Reason / Note <span className="text-muted font-normal">(Optional)</span>
+                </label>
+                <textarea
+                  rows={2}
+                  value={extraTimeForm.notes}
+                  onChange={(e) =>
+                    setExtraTimeForm((f) => ({ ...f, notes: e.target.value }))
+                  }
+                  placeholder="e.g. Payment under process, granted 7 days grace period"
+                  className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-sm text-text focus:outline-none focus:border-primary resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                {extraTimeModalTenant.subscription?.isInExtraTime ? (
+                  <button
+                    type="button"
+                    disabled={savingExtraTime}
+                    onClick={() => handleSaveExtraTime(null, { clear: true })}
+                    className="px-3 py-2 rounded-xl border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 text-xs font-bold hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                  >
+                    Revoke Extra Time
+                  </button>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setExtraTimeModalTenant(null)}
+                    className="px-4 py-2 rounded-xl border border-border text-xs font-bold text-text hover:bg-soft cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingExtraTime}
+                    className="btn-primary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    {savingExtraTime ? 'Saving…' : 'Grant Extra Time'}
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

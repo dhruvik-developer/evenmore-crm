@@ -103,6 +103,7 @@ export async function login({ email, password, tenant, remember = true }) {
   appStore.setCurrentUser(user);
   appStore.setPermissions(permissions);
   appStore.setPlanFeatures(resolvedTenant?.features || null);
+  appStore.setTenantSubscription(resolvedTenant?.subscription || null);
   saveStoredAuth(token, { refreshToken: response.refresh, remember, user });
 
   return {
@@ -219,4 +220,16 @@ export async function resetPassword({ email, otp, resetToken, token, newPassword
 export async function updateProfile(updates) {
   const row = await api.patch('/auth/me/', updates);
   return normalizeUser(row?.user || row);
+}
+
+export async function getSubscriptionRenewalInfo() {
+  return api.get('/auth/subscription/renew-request/');
+}
+
+export async function submitPlanRenewalRequest(payload = {}) {
+  const res = await api.post('/auth/subscription/renew-request/', payload);
+  if (res?.subscription) {
+    useAppStore.getState().setTenantSubscription(res.subscription);
+  }
+  return res;
 }

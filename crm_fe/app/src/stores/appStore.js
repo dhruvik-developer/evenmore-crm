@@ -60,6 +60,9 @@ const useAppStoreBase = create((set) => ({
   // Active tenant subscription plan features ({ [featureKey]: boolean }).
   planFeatures: null,
   setPlanFeatures: (planFeatures) => set({ planFeatures: planFeatures || null }),
+  // Active tenant subscription status, remaining days, extra time, and pending renewal.
+  tenantSubscription: null,
+  setTenantSubscription: (tenantSubscription) => set({ tenantSubscription: tenantSubscription || null }),
   hasPermission: (code) => {
     if (!code) return true;
     const user = useAppStore.getState().currentUser;

@@ -10,6 +10,9 @@ from .superadmin import (
     SuperAdminDashboardView,
     SuperAdminLeadListView,
     SuperAdminPlanViewSet,
+    SuperAdminRenewalRequestApproveView,
+    SuperAdminRenewalRequestListView,
+    SuperAdminRenewalRequestRejectView,
     SuperAdminSetIntegrationCredentialsView,
     SuperAdminTenantIntegrationSubscriptionsView,
     SuperAdminTenantIntegrationsView,
@@ -42,6 +45,7 @@ auth_urlpatterns = [
     path("sessions/", views.SessionListView.as_view(), name="auth-sessions"),
     path("sessions/<uuid:pk>/", views.SessionDetailView.as_view(), name="auth-session-detail"),
     path("impersonate-customer/", views.ImpersonateCustomerView.as_view(), name="auth-impersonate-customer"),
+    path("subscription/renew-request/", views.TenantSubscriptionRenewRequestView.as_view(), name="auth-subscription-renew-request"),
 ]
 
 admin_urlpatterns = [
@@ -61,5 +65,8 @@ superadmin_urlpatterns = [
     path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/credentials/", SuperAdminSetIntegrationCredentialsView.as_view(), name="superadmin-set-integration-credentials"),
     path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/toggle/", SuperAdminToggleIntegrationView.as_view(), name="superadmin-toggle-integration"),
     path("clients/<uuid:client_id>/integrations/<uuid:integration_id>/sync/", SuperAdminSyncIntegrationView.as_view(), name="superadmin-sync-integration"),
+    path("renewal-requests/", SuperAdminRenewalRequestListView.as_view(), name="superadmin-renewal-requests"),
+    path("renewal-requests/<uuid:pk>/approve/", SuperAdminRenewalRequestApproveView.as_view(), name="superadmin-renewal-request-approve"),
+    path("renewal-requests/<uuid:pk>/reject/", SuperAdminRenewalRequestRejectView.as_view(), name="superadmin-renewal-request-reject"),
     path("", include(superadmin_router.urls)),
 ]

@@ -26,6 +26,7 @@ export default function SessionGate({ children }) {
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
   const setPermissions = useAppStore((s) => s.setPermissions);
   const setPlanFeatures = useAppStore((s) => s.setPlanFeatures);
+  const setTenantSubscription = useAppStore((s) => s.setTenantSubscription);
   const [resolving, setResolving] = useState(() => Boolean(getStoredToken()));
   // The first `/auth/me/` failed without a verdict (network error, timeout or
   // 5xx) while the token is still stored: say so instead of opening the shell
@@ -45,6 +46,7 @@ export default function SessionGate({ children }) {
         setCurrentUser(null);
         setPermissions([]);
         setPlanFeatures(null);
+        setTenantSubscription(null);
         setResolving(false);
         isInitialRef.current = false;
         return;
@@ -72,6 +74,7 @@ export default function SessionGate({ children }) {
         setCurrentUser(session?.user || null);
         setPermissions(session?.permissions || []);
         setPlanFeatures(session?.tenant?.features || null);
+        setTenantSubscription(session?.tenant?.subscription || null);
         setUnreachable(false);
       } else if (isInitialRef.current && getStoredToken()) {
         setUnreachable(true);
@@ -92,6 +95,7 @@ export default function SessionGate({ children }) {
         setCurrentUser(null);
         setPermissions([]);
         setPlanFeatures(null);
+        setTenantSubscription(null);
       }
     };
     window.addEventListener('evenmore:unauthorized', onSignedOut);
@@ -99,6 +103,8 @@ export default function SessionGate({ children }) {
     // A sign-in or permission update elsewhere in the app (or in another tab) re-resolves the user.
     window.addEventListener('evenmore:authorized', resolve);
     window.addEventListener('evenmore:permissions-updated', resolve);
+    window.addEventListener('evenmore:subscription-updated', resolve);
+    window.addEventListener('evenmore:subscription-expired', resolve);
     window.addEventListener('storage', resolve);
     window.addEventListener('focus', resolve);
 
@@ -119,10 +125,12 @@ export default function SessionGate({ children }) {
       window.removeEventListener('evenmore:unauthorized', onSignedOut);
       window.removeEventListener('evenmore:authorized', resolve);
       window.removeEventListener('evenmore:permissions-updated', resolve);
+      window.removeEventListener('evenmore:subscription-updated', resolve);
+      window.removeEventListener('evenmore:subscription-expired', resolve);
       window.removeEventListener('storage', resolve);
       window.removeEventListener('focus', resolve);
     };
-  }, [setCurrentUser, setPermissions, setPlanFeatures, attempt]);
+  }, [setCurrentUser, setPermissions, setPlanFeatures, setTenantSubscription, attempt]);
 
   if (resolving) {
     return <AppSplash message="Restoring your session…" />;

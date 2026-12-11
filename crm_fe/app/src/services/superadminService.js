@@ -44,6 +44,18 @@ export const superadminService = {
   activateTenant(id) {
     return api.post(`/superadmin/clients/${id}/activate/`, {});
   },
+  grantExtraTime(id, payload) {
+    return api.post(`/superadmin/clients/${id}/grant-extra-time/`, payload);
+  },
+  listRenewalRequests(params = {}) {
+    return api.get(`/superadmin/renewal-requests/${buildQuery(params)}`);
+  },
+  approveRenewalRequest(id, payload = {}) {
+    return api.post(`/superadmin/renewal-requests/${id}/approve/`, payload);
+  },
+  rejectRenewalRequest(id, payload = {}) {
+    return api.post(`/superadmin/renewal-requests/${id}/reject/`, payload);
+  },
   listTenantUsers(id) {
     return api.get(`/superadmin/clients/${id}/users/`);
   },

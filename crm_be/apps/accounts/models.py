@@ -447,6 +447,8 @@ class Subscription(UUIDModel):
     trial_ends_at = models.DateTimeField(null=True, blank=True)
     current_period_start = models.DateTimeField(default=timezone.now)
     current_period_end = models.DateTimeField(null=True, blank=True)
+    extra_time_until = models.DateTimeField(null=True, blank=True)
+    extra_time_note = models.TextField(blank=True, default="")
     allowed_integrations = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -454,6 +456,42 @@ class Subscription(UUIDModel):
 
     class Meta:
         db_table = "saas_subscriptions"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.client.name} -> {self.plan.name} ({self.status})"
+
+
+class PlanRenewalRequest(UUIDModel):
+    STATUSES = [
+        ("pending", "Pending"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="renewal_requests")
+    subscription = models.ForeignKey(
+        Subscription, on_delete=models.SET_NULL, null=True, blank=True, related_name="renewal_requests"
+    )
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="renewal_requests")
+    requested_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="submitted_renewal_requests"
+    )
+    billing_cycle = models.TextField(choices=Subscription.BILLING_CYCLES, default="monthly")
+    duration_days = models.PositiveIntegerField(null=True, blank=True)
+    status = models.TextField(choices=STATUSES, default="pending")
+    tenant_notes = models.TextField(blank=True, default="")
+    admin_notes = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_renewal_requests"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "saas_plan_renewal_requests"
         ordering = ["-created_at"]
 
     def __str__(self):

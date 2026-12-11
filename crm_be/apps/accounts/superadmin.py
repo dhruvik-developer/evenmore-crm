@@ -19,9 +19,9 @@ from apps.core.tenant_setup import bootstrap_configuration
 from apps.crm.models import Lead
 
 from .authentication import build_tokens
-from .models import Client, Permission, Plan, Role, Subscription, User, UserSession
+from .models import Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
 from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
-from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans
+from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans, get_subscription_state, serialize_renewal_request
 from .serializers import ClientSerializer, RoleSerializer, UserSerializer
 
 
@@ -100,6 +100,13 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     trialEndsAt = serializers.DateTimeField(source="trial_ends_at", allow_null=True, required=False)
     currentPeriodStart = serializers.DateTimeField(source="current_period_start", required=False)
     currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
+    extraTimeUntil = serializers.DateTimeField(source="extra_time_until", allow_null=True, required=False)
+    extraTimeNote = serializers.CharField(source="extra_time_note", allow_blank=True, required=False)
+    remainingDays = serializers.SerializerMethodField()
+    isExpired = serializers.SerializerMethodField()
+    isInExtraTime = serializers.SerializerMethodField()
+    effectiveEnd = serializers.SerializerMethodField()
+    effectiveStatus = serializers.SerializerMethodField()
     allowedIntegrations = serializers.ListField(
         child=serializers.CharField(), source="allowed_integrations", required=False
     )
@@ -112,15 +119,44 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "planCode",
             "planName",
             "status",
+            "effectiveStatus",
             "billingCycle",
             "customPrice",
             "effectiveMonthlyPrice",
             "trialEndsAt",
             "currentPeriodStart",
             "currentPeriodEnd",
+            "extraTimeUntil",
+            "extraTimeNote",
+            "effectiveEnd",
+            "remainingDays",
+            "isExpired",
+            "isInExtraTime",
             "allowedIntegrations",
             "notes",
         ]
+
+    def _state(self, sub):
+        cached = getattr(sub, "_cached_state", None)
+        if cached is None:
+            cached = get_subscription_state(sub.client_id, include_requests=False)
+            sub._cached_state = cached
+        return cached
+
+    def get_remainingDays(self, sub):
+        return self._state(sub)["remainingDays"]
+
+    def get_isExpired(self, sub):
+        return self._state(sub)["isExpired"]
+
+    def get_isInExtraTime(self, sub):
+        return self._state(sub)["isInExtraTime"]
+
+    def get_effectiveEnd(self, sub):
+        return self._state(sub)["effectiveEnd"]
+
+    def get_effectiveStatus(self, sub):
+        return self._state(sub)["status"]
 
     def get_effectiveMonthlyPrice(self, sub):
         if sub.custom_price is not None:
@@ -405,6 +441,7 @@ class SuperAdminDashboardView(APIView):
                 role__code__in=["AD", "CEO"],
             ).count()
             plans_available = Plan.objects.filter(is_active=True).count()
+            pending_renewals = PlanRenewalRequest.objects.filter(status="pending").count()
 
             expiring_and_expired.sort(key=lambda item: item["daysDelta"])
 
@@ -429,6 +466,7 @@ class SuperAdminDashboardView(APIView):
                     "needAttention": need_attention,
                     "tenantAdmins": tenant_admins,
                     "plansAvailable": plans_available,
+                    "pendingRenewalRequests": pending_renewals,
                 },
                 "expiringAndExpired": expiring_and_expired[:20],
                 "planDistribution": plan_distribution,
@@ -605,6 +643,8 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             "trial_ends_at": period_end if sub_status == "trialing" else None,
             "current_period_start": now,
             "current_period_end": period_end,
+            "extra_time_until": None,
+            "extra_time_note": "",
             "notes": data.get("notes", ""),
         }
         if "allowed_integrations" in request.data:
@@ -645,6 +685,52 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         if hasattr(client, "subscription"):
             client.subscription.status = "active"
             client.subscription.save(update_fields=["status", "updated_at"])
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["post"], url_path="grant-extra-time")
+    def grant_extra_time(self, request, pk=None):
+        """Grant (or clear) temporary extra time / grace days for a tenant.
+
+        Only SuperAdmin can grant extra time so an expired tenant can continue
+        working while renewal is pending.
+        """
+        client = self.get_object()
+        sub = getattr(client, "subscription", None)
+        if not sub:
+            raise ValidationFailed(
+                "This tenant does not have a subscription yet. Please assign a plan first."
+            )
+
+        clear_extra = bool(request.data.get("clear", False))
+        raw_days = request.data.get("extra_days")
+        if raw_days is None:
+            raw_days = request.data.get("extraDays")
+        note = str(request.data.get("notes") or request.data.get("note") or "").strip()
+
+        if clear_extra or raw_days in (0, "0"):
+            sub.extra_time_until = None
+            sub.extra_time_note = ""
+            sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+        else:
+            try:
+                extra_days = int(raw_days)
+                if extra_days < 1 or extra_days > 365:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise ValidationFailed("extra_days must be an integer between 1 and 365.")
+
+            now = timezone.now()
+            candidates = [d for d in (now, sub.current_period_end, sub.extra_time_until) if d is not None]
+            base = max(candidates)
+            sub.extra_time_until = base + timedelta(days=extra_days)
+            sub.extra_time_note = note or f"Granted {extra_days} extra day(s) by SuperAdmin"
+            sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+
+            if client.status != "Active":
+                client.status = "Active"
+                client.save(update_fields=["status", "updated_at"])
+
+        client.refresh_from_db()
         return Response(SuperAdminClientDetailSerializer(client).data)
 
     @action(detail=True, methods=["get", "post"])
@@ -1363,3 +1449,197 @@ class SuperAdminAllIntegrationsView(APIView):
                 for item in qs[:200]
             ]
         return Response(envelope(data))
+
+
+class SuperAdminRenewalRequestListView(APIView):
+    """List tenant plan renewal requests for SuperAdmin confirmation."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            qs = (
+                PlanRenewalRequest.objects.select_related(
+                    "client", "plan", "subscription", "requested_by", "reviewed_by"
+                )
+                .order_by("-created_at")
+            )
+            status_filter = (request.query_params.get("status") or "").strip().lower()
+            if status_filter and status_filter != "all":
+                qs = qs.filter(status=status_filter)
+
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+
+            pending_count = PlanRenewalRequest.objects.filter(status="pending").count()
+            results = [serialize_renewal_request(req) for req in qs[:200]]
+
+        return Response({"results": results, "pendingCount": pending_count})
+
+
+class SuperAdminRenewalRequestApproveView(APIView):
+    """Confirm & renew a tenant's subscription plan from a renewal request."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, pk):
+        with bypass_rls_context():
+            req = (
+                PlanRenewalRequest.objects.select_related(
+                    "client", "plan", "subscription", "requested_by"
+                )
+                .filter(pk=pk)
+                .first()
+            )
+            if not req:
+                raise NotFound("Renewal request not found.")
+            if req.status != "pending":
+                raise ValidationFailed(
+                    f"This renewal request has already been {req.status}."
+                )
+
+            plan_id = request.data.get("plan_id") or request.data.get("planId")
+            plan = req.plan
+            if plan_id:
+                plan = Plan.objects.filter(pk=plan_id).first()
+                if not plan:
+                    raise ValidationFailed("Selected plan does not exist.")
+
+            billing_cycle = (
+                request.data.get("billing_cycle")
+                or request.data.get("billingCycle")
+                or req.billing_cycle
+                or "monthly"
+            )
+            if billing_cycle not in ("monthly", "yearly"):
+                raise ValidationFailed("Billing cycle must be 'monthly' or 'yearly'.")
+
+            raw_days = request.data.get("duration_days") or request.data.get("durationDays")
+            if raw_days is not None and raw_days != "":
+                try:
+                    duration_days = int(raw_days)
+                    if duration_days < 1:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationFailed("duration_days must be a positive integer.")
+            else:
+                duration_days = req.duration_days or (365 if billing_cycle == "yearly" else 30)
+
+            admin_notes = str(
+                request.data.get("admin_notes")
+                or request.data.get("adminNotes")
+                or request.data.get("notes")
+                or ""
+            ).strip()
+
+            custom_price = request.data.get("custom_price")
+            if custom_price == "":
+                custom_price = None
+
+            now = timezone.now()
+            with transaction.atomic():
+                sub = Subscription.objects.filter(client=req.client).first()
+                base_start = (
+                    sub.current_period_end
+                    if (sub and sub.current_period_end and sub.current_period_end > now)
+                    else now
+                )
+                period_end = base_start + timedelta(days=duration_days)
+
+                sub_defaults = {
+                    "plan": plan,
+                    "status": "active",
+                    "billing_cycle": billing_cycle,
+                    "trial_ends_at": None,
+                    "current_period_start": now,
+                    "current_period_end": period_end,
+                    "extra_time_until": None,
+                    "extra_time_note": "",
+                }
+                if custom_price is not None:
+                    sub_defaults["custom_price"] = Decimal(str(custom_price))
+
+                sub, _ = Subscription.objects.update_or_create(
+                    client=req.client,
+                    defaults=sub_defaults,
+                )
+
+                req.client.plan = plan.name
+                req.client.status = "Active"
+                req.client.save(update_fields=["plan", "status", "updated_at"])
+
+                req.subscription = sub
+                req.plan = plan
+                req.billing_cycle = billing_cycle
+                req.duration_days = duration_days
+                req.status = "approved"
+                req.admin_notes = admin_notes
+                req.reviewed_by = request.user
+                req.reviewed_at = now
+                req.save(
+                    update_fields=[
+                        "subscription",
+                        "plan",
+                        "billing_cycle",
+                        "duration_days",
+                        "status",
+                        "admin_notes",
+                        "reviewed_by",
+                        "reviewed_at",
+                        "updated_at",
+                    ]
+                )
+
+            req.refresh_from_db()
+            client = Client.objects.select_related("subscription", "subscription__plan").get(
+                pk=req.client_id
+            )
+            return Response(
+                {
+                    "renewalRequest": serialize_renewal_request(req),
+                    "tenant": SuperAdminClientDetailSerializer(client).data,
+                }
+            )
+
+
+class SuperAdminRenewalRequestRejectView(APIView):
+    """Reject a pending tenant plan renewal request."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, pk):
+        with bypass_rls_context():
+            req = (
+                PlanRenewalRequest.objects.select_related("client", "plan", "requested_by")
+                .filter(pk=pk)
+                .first()
+            )
+            if not req:
+                raise NotFound("Renewal request not found.")
+            if req.status != "pending":
+                raise ValidationFailed(
+                    f"This renewal request has already been {req.status}."
+                )
+
+            admin_notes = str(
+                request.data.get("admin_notes")
+                or request.data.get("adminNotes")
+                or request.data.get("notes")
+                or ""
+            ).strip()
+
+            req.status = "rejected"
+            req.admin_notes = admin_notes
+            req.reviewed_by = request.user
+            req.reviewed_at = timezone.now()
+            req.save(
+                update_fields=[
+                    "status",
+                    "admin_notes",
+                    "reviewed_by",
+                    "reviewed_at",
+                    "updated_at",
+                ]
+            )
+            return Response({"renewalRequest": serialize_renewal_request(req)})

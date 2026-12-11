@@ -82,6 +82,25 @@ class IsAuthenticatedInTenant(BasePermission):
                 "Customer portal logins can only open the customer portal.",
                 code="CUSTOMER_PORTAL_ONLY",
             )
+
+        # Enforce subscription expiry for tenant users unless the view
+        # explicitly opts in (e.g., /auth/me/, /auth/logout/, renewal request).
+        if not getattr(user, "is_superuser", False) and not getattr(
+            view, "allow_expired_subscription", False
+        ):
+            sub_state = getattr(request, "_subscription_state", None)
+            if sub_state is None:
+                from apps.accounts.plans import get_subscription_state
+
+                sub_state = get_subscription_state(
+                    request.client_id, include_requests=False
+                )
+                request._subscription_state = sub_state
+            if sub_state.get("isExpired"):
+                raise PermissionDenied(
+                    "Your subscription plan has expired. Please request a plan renewal from your SuperAdmin to continue.",
+                    code="SUBSCRIPTION_EXPIRED",
+                )
         return True
 
 
