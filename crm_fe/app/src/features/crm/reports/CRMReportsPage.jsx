@@ -483,7 +483,7 @@ export default function CRMReportsPage() {
         </CrmKpiCard>
       </div>
 
-      <div role="tablist" aria-label="Report" className="flex gap-1.5 overflow-x-auto scrollbar-none md:flex-wrap border-b border-border pb-3 -mx-1 px-1">
+      <div role="tablist" aria-label="Report" className="flex flex-wrap gap-1.5 border-b border-border pb-3">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;

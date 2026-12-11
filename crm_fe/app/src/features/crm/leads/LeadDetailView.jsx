@@ -3947,7 +3947,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
         ))}
       </div>
 
-      <div role="tablist" aria-label="Lead sections" className="flex items-center gap-1 overflow-x-auto rounded-xl border border-border bg-card-alt p-1.5 shadow-xs scrollbar-none">
+      <div role="tablist" aria-label="Lead sections" className="flex flex-wrap items-center gap-1 rounded-xl border border-border bg-card-alt p-1.5 shadow-xs">
         {DETAIL_TABS.filter((tab) => tab !== 'Tasks' || hasTasksReminders).map((tab) => {
           const isActive = activeTab === tab;
           const TabIcon = DETAIL_TAB_ICONS[tab];

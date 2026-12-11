@@ -318,35 +318,35 @@ export default function ContractsPage() {
       </div>
 
       <div className="card p-4">
-        <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
-          <div className="relative col-span-2 md:flex-1 md:min-w-[220px]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+          <div className="relative sm:col-span-2 md:flex-1 md:min-w-[220px]">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search contracts…" aria-label="Search contracts"
               className="w-full h-9 border border-border bg-card rounded-lg pl-9 pr-3 text-xs text-text placeholder:text-muted outline-none focus:border-primary" />
           </div>
           <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
-            className="h-9 min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text">
+            className="h-9 w-full md:w-auto min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text truncate">
             <option value="All">All Status</option>
             {['Active', 'Expiring Soon', 'Expired', 'Draft', 'Closed', 'Cancelled'].map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
           <select aria-label="Filter by contract type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}
-            className="h-9 min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text">
+            className="h-9 w-full md:w-auto min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text truncate">
             <option value="All">All Contract Types</option>
             {CONTRACT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
           </select>
           <select aria-label="Filter by customer" value={customerFilter} onChange={(e) => setCustomerFilter(e.target.value)}
-            className="h-9 min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text">
+            className="h-9 w-full md:w-auto min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text truncate">
             <option value="All">All Customers</option>
             {customers.map((customer) => <option key={customer} value={customer}>{customer}</option>)}
           </select>
-          <div className="col-span-2 flex items-center gap-2 min-w-0">
+          <div className="sm:col-span-2 flex items-center gap-2 min-w-0">
             <input type="date" aria-label="From date" value={fromDate} onChange={(e) => setFromDate(e.target.value)}
               className="h-9 min-w-0 flex-1 md:flex-none border border-border bg-card rounded-lg px-2.5 text-xs outline-none focus:border-primary text-text" />
             <span className="text-slate-400 text-xs">→</span>
             <input type="date" aria-label="To date" value={toDate} onChange={(e) => setToDate(e.target.value)}
               className="h-9 min-w-0 flex-1 md:flex-none border border-border bg-card rounded-lg px-2.5 text-xs outline-none focus:border-primary text-text" />
           </div>
-          <button type="button" onClick={resetFilters} className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold shrink-0 col-span-2 md:col-span-1">Reset</button>
+          <button type="button" onClick={resetFilters} className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold shrink-0 sm:col-span-2 md:col-span-1">Reset</button>
         </div>
 
         {pageRows.length === 0 ? (

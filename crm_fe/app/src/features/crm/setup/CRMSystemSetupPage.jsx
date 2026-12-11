@@ -261,12 +261,12 @@ export default function CRMSystemSetupPage() {
             <CrmKpiCard label="Inactive" value={leadInactive} icon={GitBranch} tone="rose" />
           </div>
 
-          <div className="flex gap-2 px-4 mt-3">
-            <div className="relative flex-1">
+          <div className="flex flex-col sm:flex-row gap-2 px-4 mt-3">
+            <div className="relative flex-1 min-w-0">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input value={leadQuery} onChange={(e) => setLeadQuery(e.target.value)} placeholder="Search lead stages..." aria-label="Search lead stages" className="w-full h-9 bg-card text-text border border-border rounded-lg pl-8 pr-3 text-xs outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100" />
             </div>
-            <select aria-label="Filter by status" value={leadFilter} onChange={(e) => setLeadFilter(e.target.value)} className="h-9 border border-border rounded-lg px-2.5 text-xs font-medium text-text outline-none bg-card">
+            <select aria-label="Filter by status" value={leadFilter} onChange={(e) => setLeadFilter(e.target.value)} className="h-9 w-full sm:w-auto border border-border rounded-lg px-2.5 text-xs font-medium text-text outline-none bg-card">
               <option value="All">All Status</option>
               <option value="Active">Active</option>
               <option value="Inactive">Inactive</option>

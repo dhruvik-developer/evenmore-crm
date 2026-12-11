@@ -472,22 +472,22 @@ export default function CalendarPage() {
           </div>
 
           {/* Search + Assignee */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto">
+            <div className="relative w-full sm:w-auto">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search title, lead, deal..."
-                className="h-8 w-48 rounded-lg border border-border bg-card pl-8 pr-3 text-xs text-text outline-none focus:border-primary"
+                className="h-8 w-full sm:w-52 rounded-lg border border-border bg-card pl-8 pr-3 text-xs text-text outline-none focus:border-primary"
               />
             </div>
 
             <select
               value={assigneeId}
               onChange={(e) => setAssigneeId(e.target.value)}
-              className="h-8 rounded-lg border border-border bg-card px-2.5 text-xs text-text outline-none focus:border-primary"
+              className="h-8 w-full sm:w-auto rounded-lg border border-border bg-card px-2.5 text-xs text-text outline-none focus:border-primary"
             >
               <option value="">All Team Members</option>
               {teamMembers.map((u) => (
@@ -502,7 +502,7 @@ export default function CalendarPage() {
 
       {/* Main Split: Calendar Grid + Selected Day Panel */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-        <div className="xl:col-span-8 rounded-xl border border-border bg-card overflow-hidden shadow-2xs">
+        <div className="xl:col-span-8 min-w-0 rounded-xl border border-border bg-card overflow-hidden shadow-2xs">
           {loading && events.length === 0 ? (
             <div className="p-10 text-center text-xs text-muted">Loading calendar...</div>
           ) : view === 'month' ? (

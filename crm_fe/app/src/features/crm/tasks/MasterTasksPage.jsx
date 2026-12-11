@@ -356,20 +356,20 @@ export default function MasterTasksPage() {
               className="w-full h-9 pl-9 pr-3 bg-card border border-border rounded-lg text-xs text-text placeholder:text-muted focus:outline-none focus:border-primary"
             />
           </div>
-          <div className="grid grid-cols-2 sm:flex sm:flex-row sm:items-center gap-2">
-            <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+          <div className="grid grid-cols-1 sm:flex sm:flex-row sm:items-center gap-2">
+            <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Roles</option>
               {filterRoles.map((r) => (
                 <option key={r} value={r}>{r}</option>
               ))}
             </select>
-            <select aria-label="Filter by department" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+            <select aria-label="Filter by department" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Departments</option>
               {DEPARTMENTS.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
-            <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+            <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Status</option>
               {STATUSES.map((s) => (
                 <option key={s} value={s}>{s}</option>
@@ -378,7 +378,7 @@ export default function MasterTasksPage() {
             <button
               type="button"
               onClick={resetFilters}
-              className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="btn-outline h-9 w-full sm:w-auto px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <RotateCcw size={13} /> Reset
             </button>

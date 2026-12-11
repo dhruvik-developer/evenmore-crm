@@ -361,7 +361,7 @@ export default function TasksPage() {
           <div
             role="tablist"
             aria-label="Filter tasks by status"
-            className="flex gap-1.5 overflow-x-auto scrollbar-none -mx-1 px-1 pb-0.5"
+            className="flex flex-wrap gap-1.5 pb-0.5"
           >
             {['All', 'Open', 'In Progress', 'Waiting', 'Overdue', 'Completed', 'Forwarded'].map((status) => (
               <button

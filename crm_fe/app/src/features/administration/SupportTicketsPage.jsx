@@ -271,7 +271,7 @@ export default function SupportTicketsPage() {
             </button>
           )}
         </div>
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:pb-0 min-w-0 max-w-full">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
           <span className="text-xs text-muted-foreground mr-1 flex items-center gap-1 shrink-0">
             <Filter size={12} /> Status:
           </span>

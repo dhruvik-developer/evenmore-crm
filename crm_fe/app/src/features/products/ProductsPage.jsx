@@ -326,12 +326,12 @@ export function ProductsPage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full sm:w-auto">
           {activeTab === 'products' && (
             <select
               value={selectedCategoryId}
               onChange={(e) => setSelectedCategoryId(e.target.value)}
-              className="h-9 px-3 rounded-xl border border-border bg-bg text-xs font-semibold text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 w-full sm:w-auto px-3 rounded-xl border border-border bg-bg text-xs font-semibold text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
               aria-label="Filter by category"
             >
               <option value="ALL">All Categories</option>
@@ -343,7 +343,7 @@ export function ProductsPage() {
             </select>
           )}
 
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="text"
@@ -354,7 +354,7 @@ export function ProductsPage() {
                   ? 'Search product or category...'
                   : 'Search categories...'
               }
-              className="h-9 pl-8 pr-3 w-56 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 pl-8 pr-3 w-full sm:w-56 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
         </div>
@@ -473,7 +473,7 @@ export function ProductsPage() {
                   return (
                     <tr key={prod.id} className="hover:bg-soft/40 transition-colors">
                       <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded-lg bg-primary/10 text-primary font-semibold text-[11px]">
+                        <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-lg bg-primary/10 text-primary font-semibold text-[11px]">
                           {catName}
                         </span>
                       </td>

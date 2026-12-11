@@ -391,7 +391,7 @@ export function SuperAdminLeadsPage() {
         <td className="py-3 px-4 font-medium text-text-secondary">{l.clientName}</td>
       )}
       <td className="py-3 px-4">
-        <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
+        <span className="inline-block whitespace-nowrap text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
           {l.stageName || '—'}
         </span>
       </td>
@@ -532,23 +532,23 @@ export function SuperAdminLeadsPage() {
                 <button
                   type="button"
                   onClick={() => toggleTenantCollapse(group.key)}
-                  className="w-full px-5 py-3.5 bg-table-head border-b border-border flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-table-row-hover transition-colors"
+                  className="w-full px-4 sm:px-5 py-3 sm:py-3.5 bg-table-head border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-3 text-left cursor-pointer hover:bg-table-row-hover transition-colors"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
                     {isCollapsed ? (
                       <ChevronRight size={16} className="text-muted shrink-0" />
                     ) : (
                       <ChevronDown size={16} className="text-muted shrink-0" />
                     )}
                     <Building2 size={16} className="text-primary shrink-0" />
-                    <span className="font-bold text-sm text-text truncate">
+                    <span className="font-bold text-sm text-text break-words">
                       {group.clientName}
                     </span>
-                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-soft text-primary-text shrink-0">
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-soft text-primary-text shrink-0 whitespace-nowrap">
                       {group.leads.length} {group.leads.length === 1 ? 'lead' : 'leads'}
                     </span>
                   </div>
-                  <div className="text-xs font-semibold text-text-secondary shrink-0">
+                  <div className="text-xs font-semibold text-text-secondary shrink-0 pl-6 sm:pl-0">
                     Total Value: ₹{group.totalAmount.toLocaleString('en-IN')}
                   </div>
                 </button>
