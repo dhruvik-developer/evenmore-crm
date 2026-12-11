@@ -213,18 +213,15 @@ export default function DynamicLeadFormPage({
   );
   const hasCustomSections = Array.isArray(sections) && sections.length > 0 && sections !== defaultLeadFormSections;
   const activeForm = useMemo(() => activeLeadForm(), [storeForms]);
-  const hasActiveForm = hasCustomSections || Boolean(activeForm);
+  const hasActiveForm = true;
   const safeSections = useMemo(() => {
     if (hasCustomSections) {
       return sections;
     }
 
-    // The same form the Create Lead modal uses (resolves pre-save ids too).
-    if (Array.isArray(activeForm?.sections) && activeForm.sections.length > 0) {
-      return visibleLeadFormSections(activeForm.sections);
-    }
-
-    return [];
+    // The same form the Create Lead modal uses (resolves pre-save ids too),
+    // falling back to the default layout when no form is active.
+    return visibleLeadFormSections(activeForm?.sections);
   }, [hasCustomSections, sections, activeForm]);
 
   const [saving, setSaving] = useState(false);

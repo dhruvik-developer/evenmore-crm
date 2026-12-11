@@ -10,6 +10,7 @@ import {
   CalendarDays,
   ClipboardList,
   FileStack,
+  FileText,
   Info,
   ListChecks,
   Mail,
@@ -56,8 +57,8 @@ import {
   Users,
 } from 'lucide-react';
 import LeadAvatar from './LeadAvatar';
+import NotesDrawer from './NotesDrawer';
 import { exportToCSV } from '../../../services/exportUtils';
-import { useEstimates, estimateMatchesLead } from '../../../services/estimateStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useDialogA11y } from '../../../hooks/useDialogA11y';
 import { formatActivityTime } from '../../../utils/dateUtils';
@@ -338,6 +339,7 @@ function leadDetailState(detail) {
     calls: stored.calls || [],
     notes: stored.notes || [],
     threads: stored.threads || [],
+    quotations: stored.quotations || [],
     tasks: stored.tasks || [],
     activities: stored.activities || [],
   };
@@ -1378,7 +1380,7 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
       ...tasks.map((task) => task.assignee),
     ]
       .map((name) => String(name || '').trim())
-      .filter(Boolean);
+      .filter((name) => Boolean(name) && name !== 'Unassigned');
 
     return [...new Set(names)];
   }, [initialState.users, lead?.owner, tasks]);
@@ -1400,7 +1402,14 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
   );
   /** The task-list payload for what the editor holds. */
   function crmTaskFromEditor() {
-    const assigneeId = teamMembers.find((m) => String(m.name || '').trim() === String(form.assignee || '').trim())?.id;
+    const selectedName = String(form.assignee || '').trim();
+    const liveMembers = useCrmStore.getState().teamMembers || teamMembers || [];
+    const matchedMember = liveMembers.find((m) => String(m.name || '').trim() === selectedName);
+    const matchedLeadUser = (initialState.users || []).find((u) => String(u.name || '').trim() === selectedName);
+    const assigneeId = matchedMember?.id
+      || matchedLeadUser?.userId
+      || matchedLeadUser?.id
+      || (selectedName && selectedName === String(lead?.owner || '').trim() ? lead?.ownerId : undefined);
     return {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -1737,7 +1746,6 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
                 <button type="button" onClick={() => setIsModalOpen(false)} className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold">Cancel</button>
                 <button type="submit" className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold">{editingId ? 'Update' : 'Create'}</button>
               </div>
-              <p className="text-[11px] text-slate-400 mt-4">© 2026 IMT Endoscopy</p>
             </form>
           </div>
         </div>
@@ -1884,9 +1892,12 @@ function QuotationsTab({ lead, onCountsChange, onActivity }) {
             (p.name && mi.name && mi.name.toLowerCase() === String(p.name).toLowerCase()),
         );
         const qty = Number(p.qty) || 1;
+        const parsedProductPrice = typeof p.unitPrice === 'number'
+          ? p.unitPrice
+          : (Number(String(p.price || '').replace(/,/g, '').match(/\d+(?:\.\d+)?/)?.[0]) || 0);
         const rate = matched
-          ? (Number(matched.sellingPrice) || Number(String(p.price || '').replace(/[^0-9.]/g, '')) || 0)
-          : (Number(String(p.price || '').replace(/[^0-9.]/g, '')) || 0);
+          ? (Number(matched.sellingPrice) || parsedProductPrice || 0)
+          : (parsedProductPrice || 0);
         const tax = 18;
         const amount = Math.round(qty * rate * (1 + tax / 100) * 100) / 100;
         return {
@@ -2419,15 +2430,13 @@ function quotationMatchesLead(q, lead) {
 
 function ActivityTab({ lead, items }) {
   const entries = items ?? [];
-  const allEstimates = useEstimates();
-  const quotations = [];
-  const linkedEstimates = (allEstimates || []).filter((e) => estimateMatchesLead(e, lead));
-  const linkedQuotations = (quotations || []).filter((q) => quotationMatchesLead(q, lead));
-  const systemEntries = [
-    ...linkedEstimates.map((e) => ({ id: `sys-est-${e.id}`, title: `Quotation ${e.estimateNumber || ""} • ${e.status}`, time: e.date || '', color: '#f59e0b' })),
-    ...linkedQuotations.map((q) => ({ id: `sys-q-${q.id}`, title: `Quotation ${q.quoteNumber} • ${q.status}`, time: q.date || '', color: '#10b981' })),
-  ];
-  systemEntries.push(...linkedQuotations.flatMap(q => (q.activity || []).map(event => ({ id: event.id, title: `${q.quoteNumber} • ${event.type}`, time: event.timestamp, color: '#10b981' }))));
+  const leadQuotations = useLeadDetailStore((s) => (s.byLead[String(lead?.id || '')] || EMPTY_DETAIL).quotations);
+  const systemEntries = (leadQuotations || []).map((q) => ({
+    id: `sys-q-${q.id}`,
+    title: `Quotation ${q.quotationNumber || q.estimateNumber || q.quoteNumber || ''} • ${q.status}`,
+    time: q.date || '',
+    color: '#2563eb',
+  }));
   const total = entries.length + systemEntries.length;
   return (
     <div className="card p-5 space-y-4">
@@ -2947,8 +2956,8 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
         </div>
 
         {isAddProductOpen && (
-          <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" onClick={() => setIsAddProductOpen(false)}>
-            <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-lg p-4 sm:p-5 max-h-[95vh] overflow-y-auto" onClick={(event) => event.stopPropagation()}>
+          <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4" role="presentation" onClick={() => setIsAddProductOpen(false)}>
+            <div className="bg-white rounded-xl border border-slate-200 shadow-2xl w-full max-w-lg p-4 sm:p-5 max-h-[95vh] overflow-y-auto" role="dialog" aria-modal="true" aria-label="Add Product" onClick={(event) => event.stopPropagation()}>
               <div className="flex items-center justify-between mb-5">
                 <div>
                   <h4 className="text-sm font-bold text-slate-900">Add Product</h4>
@@ -3438,6 +3447,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const [editForm, setEditForm] = useState(null);
   const storedDetailState = useLeadDetailState(lead);
   const storeLeads = useCrmStore((s) => s.leads);
+  const crmLoaded = useCrmStore((s) => s.loaded);
   // The "Open Tasks" KPI counts the lead's live task list (the same rows the
   // Tasks tab and its "Due Tasks" show), so completing an attempt that opened
   // the next one leaves the count right.
@@ -3462,6 +3472,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const { refreshFromBackend, showToast } = useERP() || {};
   const [isConverted, setIsConverted] = useState(Boolean(lead?.convertedDealId || lead?.converted_deal || lead?.party || lead?.status === 'Converted'));
   const [isExportOpen, setIsExportOpen] = useState(false);
+  const [isNotesOpen, setIsNotesOpen] = useState(false);
 
   useEffect(() => {
     setViewLead(lead);
@@ -3495,6 +3506,26 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const updateDetailCounts = React.useCallback((counts) => {
     setDetailCounts((current) => ({ ...current, ...counts }));
   }, []);
+
+  React.useEffect(() => {
+    setDetailCounts((current) => ({
+      ...current,
+      users: storedDetailState.users.length,
+      products: storedDetailState.products.length,
+      sources: storedDetailState.sources.length,
+      files: storedDetailState.files.length,
+      calls: (storedDetailState.calls || []).length,
+      quotations: (storedDetailState.quotations || []).length,
+      estimates: (storedDetailState.quotations || []).length,
+    }));
+  }, [
+    storedDetailState.users.length,
+    storedDetailState.products.length,
+    storedDetailState.sources.length,
+    storedDetailState.files.length,
+    storedDetailState.calls,
+    storedDetailState.quotations,
+  ]);
 
   // Display-only counters for the list: patched into the store row locally.
   // Sending them to the server made a PATCH every time a lead was opened.
@@ -3802,6 +3833,15 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
           {canEditLead && (
           <button
             type="button"
+            onClick={() => setIsNotesOpen(true)}
+            className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <FileText size={13} className="text-slate-500" /> Add Note
+          </button>
+          )}
+          {canEditLead && (
+          <button
+            type="button"
             onClick={openEditLead}
             className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
           >
@@ -3838,7 +3878,9 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             actually converted says "Converted"; show the deal number, not its id. */}
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <span>
-            {convertedDeal ? <>{isConverted ? 'Converted to Deal' : 'Pipeline Deal'}: {convertedDeal.dealNumber || convertedDeal.title || 'Deal'}{convertedDeal.stage ? ` (${convertedDeal.stage})` : ''} {canOpenPath('/crm/deals', useAppStore.getState().permissions || [], useAppStore.getState().currentUser, useAppStore.getState().planFeatures) && <Link className="ml-2 text-blue-600 hover:underline" to={`/crm/deals?deal=${encodeURIComponent(convertedDeal.id)}`}>View Deal</Link>}</> : 'Not converted / No Deal'}
+            {convertedDeal
+              ? <>{isConverted ? 'Converted to Deal' : 'Pipeline Deal'}: {convertedDeal.dealNumber || convertedDeal.title || 'Deal'}{convertedDeal.stage ? ` (${convertedDeal.stage})` : ''} {canOpenPath('/crm/deals', useAppStore.getState().permissions || [], useAppStore.getState().currentUser, useAppStore.getState().planFeatures) && <Link className="ml-2 text-blue-600 hover:underline" to={`/crm/deals?deal=${encodeURIComponent(convertedDeal.id)}`}>View Deal</Link>}</>
+              : (!crmLoaded ? 'Loading deal…' : 'Not converted / No Deal')}
           </span>
           <span>
             {customerId ? (
@@ -3860,7 +3902,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             ) : 'No customer linked'}
           </span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {canMoveLead && !isLostStage && (!isWonStage || (hasPartiesProducts && !customerId)) && (
+            {crmLoaded && canMoveLead && !isLostStage && (!isWonStage || (hasPartiesProducts && !customerId)) && (
               <button type="button" onClick={handleMarkWon} disabled={winning} className="btn-outline h-8 px-3 rounded-lg text-xs font-semibold disabled:opacity-50">
                 {winning ? 'Saving…' : (isWonStage ? 'Create / link customer' : 'Mark as Won')}
               </button>
@@ -3911,7 +3953,13 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             <div className="space-y-1 min-w-0 lg:min-w-auto">
               <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5">
                 <h1 className="text-xl font-bold text-slate-900 tracking-tight break-words">{displayName}</h1>
-                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                    isLostStage
+                      ? 'bg-rose-50 text-rose-700 border-rose-200'
+                      : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}
+                >
                   {isConverted ? 'Converted' : (activeLeadData.status || '—')}
                 </span>
               </div>
@@ -4103,6 +4151,15 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
         </div>
       )}
       {confirmDialogEl}
+      <NotesDrawer
+        lead={activeLeadData}
+        isOpen={isNotesOpen}
+        onClose={() => setIsNotesOpen(false)}
+        onCreateTask={() => {
+          setIsNotesOpen(false);
+          setActiveTab('Tasks');
+        }}
+      />
     </div>
   );
 }

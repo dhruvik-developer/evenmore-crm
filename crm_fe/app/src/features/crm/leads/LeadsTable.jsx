@@ -268,7 +268,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                                 type="button"
                                 onClick={() => {
                                   setOpenMenuId(null);
-                                  onOpenLead?.(row);
+                                  onOpenLead?.(row, 'Activity');
                                 }}
                               >
                                 <Activity size={16} />

@@ -60,6 +60,7 @@ export const SECTION_MAPPERS = {
       itemId: row.itemId || row.item || null,
       name: row.name || row.productName || '',
       sku: row.sku || '',
+      unitPrice: row.price != null ? (Number(row.price) || 0) : 0,
       price: row.price != null ? `Rs. ${Number(row.price).toLocaleString('en-IN')}` : '',
       qty: Number(row.qty) || 1,
       status: row.status || 'Active',

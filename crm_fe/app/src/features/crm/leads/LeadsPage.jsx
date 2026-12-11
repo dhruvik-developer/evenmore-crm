@@ -31,7 +31,7 @@ import { activeLeadForm } from '../../../services/leadFormFields';
 import { setActiveFormId } from '../../../services/crmForms';
 import { getLeadOrigin } from '../../../utils/leadOrigin';
 
-const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], search: '' };
+const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], provider: '', search: '' };
 const INITIAL_SORT = { field: '', direction: 'ascending' };
 
 const SORT_OPTIONS = [
@@ -201,6 +201,11 @@ export default function LeadsPage() {
       setAppliedFilters((prev) => ({ ...prev, origins: [originParam] }));
       setDraftFilters((prev) => ({ ...prev, origins: [originParam] }));
     }
+    const providerParam = searchParams.get('provider');
+    if (providerParam) {
+      setAppliedFilters((prev) => ({ ...prev, provider: providerParam }));
+      setDraftFilters((prev) => ({ ...prev, provider: providerParam }));
+    }
   }, [searchParams, setSearchParams]);
 
   const [showCreateArrow, setShowCreateArrow] = useState(false);
@@ -229,6 +234,7 @@ export default function LeadsPage() {
       if (appliedFilters.statuses.length > 0 && !appliedFilters.statuses.includes(l.status)) return false;
       if (appliedFilters.sources.length > 0 && !appliedFilters.sources.includes(l.source)) return false;
       if (appliedFilters.origins.length > 0 && !appliedFilters.origins.includes(getLeadOrigin(l).key)) return false;
+      if (appliedFilters.provider && String(l.sourceProvider || '').trim().toLowerCase() !== String(appliedFilters.provider).trim().toLowerCase()) return false;
       if (appliedFilters.search) {
         const h = `${l.name} ${l.company} ${l.email} ${l.phone}`.toLowerCase();
         if (!h.includes(String(appliedFilters.search ?? '').toLowerCase())) return false;
@@ -308,10 +314,10 @@ export default function LeadsPage() {
     setNoteTarget(null);
   }
 
-  function openLeadDetails(lead) {
+  function openLeadDetails(lead, tab) {
     const target = lead ?? selectedLead;
     if (!target) return;
-    navigate(`/crm/leads/${target.id}`);
+    navigate(`/crm/leads/${target.id}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`);
   }
 
   /** Opens the lead's own Edit Lead Information dialog. */
@@ -372,6 +378,7 @@ export default function LeadsPage() {
 
   function clearDraftFilters() {
     setDraftFilters(INITIAL_FILTERS);
+    setAppliedFilters(INITIAL_FILTERS);
   }
 
   function applyFilters() {

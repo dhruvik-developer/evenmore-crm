@@ -108,7 +108,7 @@ export default function LeadsTabs({
             onCancel={onCancelSort}
             onClear={onClearSort}
           />
-          <button type="button" className="toolbar-icon" aria-label="Sort settings">
+          <button type="button" className="toolbar-icon" aria-label="Sort settings" onClick={onToggleSort}>
             <ChevronsUpDown size={16} />
           </button>
           {Boolean(onPrint) && (
