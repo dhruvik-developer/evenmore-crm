@@ -62,6 +62,9 @@ export const superadminService = {
   createTenantUser(id, payload) {
     return api.post(`/superadmin/clients/${id}/users/`, payload);
   },
+  changeTenantPassword(id, payload) {
+    return api.post(`/superadmin/clients/${id}/change-password/`, payload);
+  },
   listTenantRoles(id) {
     return api.get(`/superadmin/clients/${id}/roles/`);
   },

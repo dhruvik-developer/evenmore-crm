@@ -775,6 +775,55 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_201_CREATED,
             )
 
+    @action(detail=True, methods=["post"], url_path="change-password")
+    def change_password(self, request, pk=None):
+        """Allow platform superadmin to reset/change a tenant user's password."""
+        client = self.get_object()
+        data = request.data or {}
+        new_password = data.get("new_password") or data.get("newPassword") or ""
+        user_id = data.get("user_id") or data.get("userId")
+
+        if not isinstance(new_password, str) or len(new_password) < 8:
+            raise ValidationFailed(
+                "Password must be at least 8 characters.",
+                field_errors={"new_password": ["Password must be at least 8 characters."]},
+            )
+
+        with tenant_context(client.id, push_to_db=True):
+            if user_id:
+                user = User.objects.filter(
+                    pk=user_id, client=client, deleted_at__isnull=True
+                ).first()
+                if user is None:
+                    raise NotFound("Tenant user not found.")
+            else:
+                user = (
+                    User.objects.filter(
+                        client=client, deleted_at__isnull=True, role__code="AD"
+                    )
+                    .order_by("created_at")
+                    .first()
+                    or User.objects.filter(client=client, deleted_at__isnull=True)
+                    .order_by("created_at")
+                    .first()
+                )
+                if user is None:
+                    raise NotFound("No active user found for this tenant.")
+
+            user.set_password(new_password)
+            user.save(update_fields=["password", "updated_at"])
+            UserSession.objects.filter(user=user, revoked_at__isnull=True).update(
+                revoked_at=timezone.now(),
+                revoked_reason="password_changed_by_superadmin",
+            )
+            return Response(
+                {
+                    "detail": f"Password updated for {user.email}.",
+                    "userId": str(user.id),
+                    "email": user.email,
+                }
+            )
+
     @action(detail=False, methods=["get"], url_path="permission-catalogue")
     def permission_catalogue(self, request):
         """Return the grouped permission catalogue for role configuration."""

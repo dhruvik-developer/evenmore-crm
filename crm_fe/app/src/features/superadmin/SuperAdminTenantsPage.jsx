@@ -20,6 +20,12 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
+  Mail,
+  Phone,
+  Globe,
+  Calendar,
+  Briefcase,
+  KeyRound,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { useAppStore } from '../../stores/appStore';
@@ -57,6 +63,20 @@ export default function SuperAdminTenantsPage() {
   const [processingRequestId, setProcessingRequestId] = useState(null);
 
   const [extraTimeModalTenant, setExtraTimeModalTenant] = useState(null);
+  const [detailTenant, setDetailTenant] = useState(null);
+  const [detailUsers, setDetailUsers] = useState([]);
+  const [detailUsersLoading, setDetailUsersLoading] = useState(false);
+  const [detailPasswordOpen, setDetailPasswordOpen] = useState(false);
+  const [detailPasswordForm, setDetailPasswordForm] = useState({
+    userId: '',
+    newPassword: '',
+    confirmPassword: '',
+  });
+  const [showDetailNewPassword, setShowDetailNewPassword] = useState(false);
+  const [showDetailConfirmPassword, setShowDetailConfirmPassword] = useState(false);
+  const [changingDetailPassword, setChangingDetailPassword] = useState(false);
+  const [detailPasswordError, setDetailPasswordError] = useState('');
+  const [detailPasswordSuccess, setDetailPasswordSuccess] = useState('');
   const [extraTimeForm, setExtraTimeForm] = useState({ extra_days: 7, notes: '' });
   const [savingExtraTime, setSavingExtraTime] = useState(false);
 
@@ -219,6 +239,65 @@ export default function SuperAdminTenantsPage() {
       setError(err?.message || 'Failed to decline renewal request.');
     } finally {
       setProcessingRequestId(null);
+    }
+  };
+
+  const openTenantDetail = async (tenant) => {
+    setDetailTenant(tenant);
+    setDetailPasswordOpen(false);
+    setDetailPasswordError('');
+    setDetailPasswordSuccess('');
+    setShowDetailNewPassword(false);
+    setShowDetailConfirmPassword(false);
+    setDetailPasswordForm({ userId: '', newPassword: '', confirmPassword: '' });
+    setDetailUsers([]);
+    setDetailUsersLoading(true);
+    try {
+      const res = await superadminService.listTenantUsers(tenant.id);
+      const uList = res.results || res.data || res || [];
+      const list = Array.isArray(uList) ? uList : [];
+      setDetailUsers(list);
+      const defaultUser =
+        list.find((u) => u.role?.code === 'AD' || u.roleCode === 'AD') || list[0];
+      if (defaultUser) {
+        setDetailPasswordForm((f) => ({ ...f, userId: defaultUser.id }));
+      }
+    } catch {
+      setDetailUsers([]);
+    } finally {
+      setDetailUsersLoading(false);
+    }
+  };
+
+  const handleChangeTenantPassword = async (e) => {
+    e.preventDefault();
+    if (!detailTenant) return;
+    setDetailPasswordError('');
+    setDetailPasswordSuccess('');
+
+    const pwd = detailPasswordForm.newPassword;
+    if (!pwd || pwd.length < 8) {
+      setDetailPasswordError('Password must be at least 8 characters.');
+      return;
+    }
+    if (pwd !== detailPasswordForm.confirmPassword) {
+      setDetailPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setChangingDetailPassword(true);
+    try {
+      const payload = { new_password: pwd };
+      if (detailPasswordForm.userId) {
+        payload.user_id = detailPasswordForm.userId;
+      }
+      const res = await superadminService.changeTenantPassword(detailTenant.id, payload);
+      setDetailPasswordSuccess(res?.detail || 'Password updated successfully.');
+      setDetailPasswordForm((f) => ({ ...f, newPassword: '', confirmPassword: '' }));
+    } catch (err) {
+      setDetailPasswordError(err?.message || 'Failed to update password.');
+    } finally {
+      setChangingDetailPassword(false);
     }
   };
 
@@ -940,9 +1019,9 @@ export default function SuperAdminTenantsPage() {
                       <td className="py-3.5 px-5">
                         <button
                           type="button"
-                          onClick={() => navigate(`/superadmin/integrations?tenant=${t.id}`)}
+                          onClick={() => openTenantDetail(t)}
                           className="flex items-center gap-3 text-left group cursor-pointer"
-                          title="Click to configure integrations & API keys for this tenant"
+                          title="View tenant details"
                         >
                           <div className="w-9 h-9 rounded-xl bg-soft text-primary-text font-bold text-xs flex items-center justify-center shrink-0 group-hover:bg-primary group-hover:text-white transition-colors">
                             <Building2 size={16} />
@@ -2199,6 +2278,389 @@ export default function SuperAdminTenantsPage() {
           </div>
         </div>
       )}
+
+      {/* Tenant Details Modal */}
+      {detailTenant && (() => {
+        const sub = detailTenant.subscription;
+        const subStatus =
+          sub?.effectiveStatus ||
+          sub?.status ||
+          (detailTenant.status === 'Active' ? 'active' : 'suspended');
+        const badgeCls = STATUS_BADGE[subStatus] || 'bg-soft text-muted border-border';
+        const expiryDate = sub?.effectiveEnd || sub?.currentPeriodEnd;
+        const onboardedDate = detailTenant.onboardedOn || detailTenant.onboarded_on || detailTenant.createdAt || detailTenant.created_at;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+            onClick={() => setDetailTenant(null)}
+          >
+            <div
+              className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary-text flex items-center justify-center shrink-0">
+                    <Building2 size={20} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2 className="text-base font-extrabold text-text truncate">
+                        {detailTenant.name}
+                      </h2>
+                      <span
+                        className={`inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${badgeCls}`}
+                      >
+                        {subStatus.replace('_', ' ')}
+                      </span>
+                      {detailTenant.isDemo && (
+                        <span className="inline-block text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-500/10 text-info-text border border-sky-500/20">
+                          Demo
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted truncate">
+                      {detailTenant.slug}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDetailTenant(null)}
+                  className="p-2 rounded-xl hover:bg-soft text-muted cursor-pointer shrink-0"
+                  aria-label="Close tenant details"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="p-6 overflow-y-auto space-y-5">
+                {/* Subscription & Usage Summary */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-xl bg-soft border border-border-subtle">
+                    <div className="text-[11px] font-bold uppercase text-muted">Plan</div>
+                    <div className="text-sm font-bold text-text mt-0.5 truncate">
+                      {sub?.planName || detailTenant.plan || 'Standard'}
+                    </div>
+                    {sub?.billingCycle && (
+                      <div className="text-[11px] text-muted capitalize">{sub.billingCycle}</div>
+                    )}
+                  </div>
+                  <div className="p-3 rounded-xl bg-soft border border-border-subtle">
+                    <div className="text-[11px] font-bold uppercase text-muted">MRR</div>
+                    <div className="text-sm font-bold text-text mt-0.5">
+                      {sub
+                        ? `₹${Number(sub.effectiveMonthlyPrice || 0).toLocaleString('en-IN')}`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-soft border border-border-subtle">
+                    <div className="text-[11px] font-bold uppercase text-muted">Users</div>
+                    <div className="text-sm font-bold text-text mt-0.5">
+                      {detailTenant.userCount ?? 0}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-soft border border-border-subtle">
+                    <div className="text-[11px] font-bold uppercase text-muted">Expires</div>
+                    <div className="text-sm font-bold text-text mt-0.5">
+                      {expiryDate ? new Date(expiryDate).toLocaleDateString('en-IN') : '—'}
+                    </div>
+                    {sub?.isExpired ? (
+                      <div className="text-[11px] font-bold text-danger-text">Expired (0d left)</div>
+                    ) : sub?.isInExtraTime ? (
+                      <div className="text-[11px] font-bold text-warning-text">
+                        Extra Time: {sub.remainingDays}d left
+                      </div>
+                    ) : sub?.remainingDays != null ? (
+                      <div className="text-[11px] text-muted">{sub.remainingDays}d left</div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Contact & Workspace Details */}
+                <div className="rounded-xl border border-border-subtle divide-y divide-border-subtle">
+                  <div className="px-4 py-2.5 bg-table-head text-[11px] font-bold uppercase tracking-wider text-muted">
+                    Tenant Information
+                  </div>
+                  <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                    <div className="flex items-start gap-2.5">
+                      <Users size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Contact Name</div>
+                        <div className="font-semibold text-text">
+                          {detailTenant.contactName || detailTenant.contact_name || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Mail size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Contact Email</div>
+                        <div className="font-semibold text-text break-all">
+                          {detailTenant.contactEmail || detailTenant.contact_email || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Phone size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Contact Phone</div>
+                        <div className="font-semibold text-text">
+                          {detailTenant.contactPhone || detailTenant.contact_phone || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Briefcase size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Industry</div>
+                        <div className="font-semibold text-text">
+                          {detailTenant.industry || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Globe size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Timezone &amp; Currency</div>
+                        <div className="font-semibold text-text">
+                          {detailTenant.timezone || '—'} • {detailTenant.currency || '—'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-2.5">
+                      <Calendar size={14} className="text-muted mt-0.5 shrink-0" />
+                      <div>
+                        <div className="text-muted">Onboarded On</div>
+                        <div className="font-semibold text-text">
+                          {onboardedDate ? new Date(onboardedDate).toLocaleDateString('en-IN') : '—'}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {detailTenant.notes && (
+                  <div className="rounded-xl border border-border-subtle p-4 bg-soft/50">
+                    <div className="text-[11px] font-bold uppercase text-muted mb-1">Notes</div>
+                    <p className="text-xs text-text whitespace-pre-wrap">{detailTenant.notes}</p>
+                  </div>
+                )}
+
+                {/* Change Tenant Password Section */}
+                <div className="rounded-xl border border-border-subtle overflow-hidden">
+                  <div className="px-4 py-2.5 bg-table-head flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-muted">
+                      <KeyRound size={13} />
+                      Tenant Password
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailPasswordOpen((v) => !v);
+                        setDetailPasswordError('');
+                        setDetailPasswordSuccess('');
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary-text text-xs font-semibold cursor-pointer transition-colors"
+                    >
+                      <KeyRound size={12} />
+                      {detailPasswordOpen ? 'Hide' : 'Change Password'}
+                    </button>
+                  </div>
+
+                  {detailPasswordOpen && (
+                    <form onSubmit={handleChangeTenantPassword} autoComplete="off" className="p-4 space-y-3 bg-card">
+                      {detailPasswordError && (
+                        <div className="text-xs text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 rounded-lg px-3 py-2">
+                          {detailPasswordError}
+                        </div>
+                      )}
+                      {detailPasswordSuccess && (
+                        <div className="text-xs text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg px-3 py-2 flex items-center gap-1.5">
+                          <CheckCircle2 size={14} className="shrink-0" />
+                          <span>{detailPasswordSuccess}</span>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="block text-xs font-bold text-text-secondary mb-1">
+                          Tenant User
+                        </label>
+                        {detailUsersLoading ? (
+                          <div className="text-xs text-muted py-1.5">Loading users...</div>
+                        ) : detailUsers.length === 0 ? (
+                          <div className="text-xs text-muted py-1.5">
+                            Defaulting to primary tenant administrator.
+                          </div>
+                        ) : (
+                          <select
+                            value={detailPasswordForm.userId}
+                            onChange={(e) =>
+                              setDetailPasswordForm((f) => ({ ...f, userId: e.target.value }))
+                            }
+                            className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
+                          >
+                            {detailUsers.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name || u.email} ({u.email}){u.role?.name ? ` — ${u.role.name}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-xs font-bold text-text-secondary mb-1">
+                            New Password * (min 8 chars)
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showDetailNewPassword ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              autoComplete="new-password"
+                              value={detailPasswordForm.newPassword}
+                              onChange={(e) =>
+                                setDetailPasswordForm((f) => ({ ...f, newPassword: e.target.value }))
+                              }
+                              placeholder="Enter new password"
+                              className="w-full pl-3 pr-9 py-2 rounded-xl border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowDetailNewPassword((v) => !v)}
+                              aria-label={showDetailNewPassword ? 'Hide password' : 'Show password'}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-text cursor-pointer"
+                            >
+                              {showDetailNewPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-bold text-text-secondary mb-1">
+                            Confirm Password *
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showDetailConfirmPassword ? 'text' : 'password'}
+                              required
+                              minLength={8}
+                              autoComplete="new-password"
+                              value={detailPasswordForm.confirmPassword}
+                              onChange={(e) =>
+                                setDetailPasswordForm((f) => ({ ...f, confirmPassword: e.target.value }))
+                              }
+                              placeholder="Confirm new password"
+                              className="w-full pl-3 pr-9 py-2 rounded-xl border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowDetailConfirmPassword((v) => !v)}
+                              aria-label={showDetailConfirmPassword ? 'Hide password' : 'Show password'}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted hover:text-text cursor-pointer"
+                            >
+                              {showDetailConfirmPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={changingDetailPassword}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-primary hover:bg-primary-hover text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          <KeyRound size={13} />
+                          {changingDetailPassword ? 'Updating...' : 'Update Password'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-6 py-4 border-t border-border-subtle bg-table-head flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailTenant;
+                      setDetailTenant(null);
+                      openAssignPlan(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-soft text-xs font-semibold text-text cursor-pointer"
+                  >
+                    <CreditCard size={13} />
+                    Plan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailTenant;
+                      setDetailTenant(null);
+                      handleViewUsers(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-soft text-xs font-semibold text-text cursor-pointer"
+                  >
+                    <Users size={13} />
+                    Users
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = detailTenant;
+                      setDetailTenant(null);
+                      handleOpenRolesModal(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-soft text-xs font-semibold text-text cursor-pointer"
+                  >
+                    <Shield size={13} />
+                    Roles
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = detailTenant.id;
+                      setDetailTenant(null);
+                      navigate(`/superadmin/integrations?tenant=${targetId}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card hover:bg-soft text-xs font-semibold text-text cursor-pointer"
+                  >
+                    <Plug size={13} />
+                    Integrations
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDetailTenant(null)}
+                    className="px-4 py-1.5 rounded-lg border border-border bg-card hover:bg-soft text-xs font-semibold text-text cursor-pointer"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    disabled={detailTenant.status === 'Suspended' || detailTenant.status === 'Cancelled'}
+                    onClick={() => {
+                      const target = detailTenant;
+                      setDetailTenant(null);
+                      handleSwitchWorkspace(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <LogIn size={13} />
+                    Enter Workspace
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Grant Extra Time Modal */}
       {extraTimeModalTenant && (
