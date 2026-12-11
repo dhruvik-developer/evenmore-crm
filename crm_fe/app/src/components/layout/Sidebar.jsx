@@ -105,7 +105,6 @@ const NAV = [
   { label: 'User Tracking', icon: Users, to: '/crm/user-allocation' },
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
-  { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
   { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
   { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
@@ -133,9 +132,19 @@ const NAV = [
     ],
   },
   {
-    label: 'Staff Details',
-    icon: Users,
-    to: '/staff',
+    label: 'HR',
+    icon: UserCheck,
+    children: [
+      { label: 'Staff', to: '/staff' },
+      {
+        label: 'Attendance',
+        children: [
+          { label: 'Attendance Report', to: '/hrms/attendance/report' },
+          { label: 'Daily Attendance', to: '/hrms/attendance/daily' },
+        ],
+      },
+      { label: 'Leave', to: '/hrms/leave' },
+    ],
   },
 ];
 

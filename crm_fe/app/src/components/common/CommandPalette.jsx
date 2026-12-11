@@ -93,7 +93,7 @@ const CommandPaletteInner = ({ isOpen, onClose }) => {
         { label: 'Deals', path: '/crm/deals', icon: Layers, category: 'Navigation' },
         { label: 'Contracts', path: '/crm/contracts', icon: FileSpreadsheet, category: 'Navigation' },
         { label: 'User Tracking', path: '/crm/user-allocation', icon: Users, category: 'Navigation' },
-        { label: 'CRM System Setup', path: '/crm/system-setup', icon: Layers, category: 'Navigation' },
+        { label: 'Lead Stage Tasks & Setup', path: '/crm/leads/stage-tasks', icon: Layers, category: 'Navigation' },
         { label: 'Parties Directory', path: '/parties', icon: Building2, category: 'Navigation' },
         { label: 'Product Inventory', path: '/products', icon: Package, category: 'Navigation' },
         { label: 'Administration Users', path: '/administration/users', icon: Users, category: 'Navigation' },

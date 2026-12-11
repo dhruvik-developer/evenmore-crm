@@ -39,6 +39,7 @@ import { NotificationDropdown } from '../../features/notifications/NotificationD
 import { IS_MAC, SEARCH_SHORTCUT } from '../../utils/platform';
 import { chatService } from '../../services/chatService';
 import { onRealtime } from '../../services/realtime';
+import TopbarPunchWidget from './TopbarPunchWidget';
 
 // The bell groups notifications by the module they come from, in this order.
 const NOTIF_MODULES = [
@@ -77,6 +78,7 @@ export default function Topbar() {
 
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [isNotifOpen, setIsNotifOpen] = useState(false);
+  const [isPunchOpen, setIsPunchOpen] = useState(false);
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
 
   const quickAddRef = useRef(null);
@@ -107,6 +109,7 @@ export default function Topbar() {
   const totalUnreadCount = notificationsState.counts.unread;
 
   const canUseChat = !isCustomer && Boolean(currentUser?.id) && canOpenPath('/crm/chat', grantedPermissions, currentUser, planFeatures);
+  const canUsePunch = !isCustomer && Boolean(currentUser?.id) && canOpenPath('/hrms/attendance/daily', grantedPermissions, currentUser, planFeatures);
 
   useEffect(() => {
     if (!canUseChat) {
@@ -154,6 +157,7 @@ export default function Topbar() {
       if (event.key === 'Escape') {
         setIsQuickAddOpen(false);
         setIsNotifOpen(false);
+        setIsPunchOpen(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -231,6 +235,7 @@ export default function Topbar() {
             onClick={() => {
               setIsQuickAddOpen(!isQuickAddOpen);
               setIsNotifOpen(false);
+              setIsPunchOpen(false);
             }}
             className="h-9 px-3 rounded-xl bg-primary hover:bg-primary-hover text-white flex items-center gap-1.5 text-xs font-bold shadow-xs transition cursor-pointer"
             aria-label="Quick Create Record"
@@ -280,6 +285,7 @@ export default function Topbar() {
               onClick={() => {
                 setIsNotifOpen(!isNotifOpen);
                 setIsQuickAddOpen(false);
+                setIsPunchOpen(false);
               }}
               className="w-9 h-9 rounded-xl border border-border bg-card hover:bg-soft text-text flex items-center justify-center transition cursor-pointer relative shadow-2xs"
               aria-label={totalUnreadCount > 0 ? `Notifications & Reminders (${totalUnreadCount} unread)` : 'Notifications & Reminders'}
@@ -304,6 +310,20 @@ export default function Topbar() {
               />
             )}
           </div>
+
+          {canUsePunch && (
+            <TopbarPunchWidget
+              currentUser={currentUser}
+              showToast={showToast}
+              isOpen={isPunchOpen}
+              onToggle={() => {
+                setIsPunchOpen(!isPunchOpen);
+                setIsNotifOpen(false);
+                setIsQuickAddOpen(false);
+              }}
+              onClose={() => setIsPunchOpen(false)}
+            />
+          )}
 
           {!isCustomer && (
             <>

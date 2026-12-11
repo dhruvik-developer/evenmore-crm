@@ -29,11 +29,15 @@ const ContractDetailPage = lazy(() => import('../features/crm/contracts/Contract
 const ProjectDetailPage = lazy(() => import('../features/crm/projects/ProjectDetailPage'));
 const DealsPage = lazy(() => import('../features/crm/deals/DealsPage'));
 const UserAllocationPage = lazy(() => import('../features/crm/allocation/UserAllocationPage'));
-const CRMSystemSetupPage = lazy(() => import('../features/crm/setup/CRMSystemSetupPage'));
 const CRMReportsPage = lazy(() => import('../features/crm/reports/CRMReportsPage'));
 const TenantIntegrationsPage = lazy(() => import('../features/crm/integrations/TenantIntegrationsPage'));
 const LiveChatPage = lazy(() => import('../features/crm/chat/LiveChatPage'));
 const GreetingTemplatesPage = lazy(() => import('../features/crm/greetings/GreetingTemplatesPage'));
+
+// ── HRMS (Lazy Loaded) ──────────────────────────────────────
+const DailyAttendancePage = lazy(() => import('../features/hrms/DailyAttendancePage'));
+const AttendanceReportPage = lazy(() => import('../features/hrms/AttendanceReportPage'));
+const LeavePage = lazy(() => import('../features/hrms/LeavePage'));
 
 // ── Parties & Product Inventory (Lazy Loaded) ───────────────
 const PartiesPage = lazy(() => import('../features/parties/PartiesPage'));
@@ -216,7 +220,7 @@ const router = createBrowserRouter([
       { path: 'crm/projects/:id', element: <Page component={ProjectDetailPage} /> },
       { path: 'crm/deals', element: <Page component={DealsPage} /> },
       { path: 'crm/user-allocation', element: <Page component={UserAllocationPage} /> },
-      { path: 'crm/system-setup', element: <Page component={CRMSystemSetupPage} /> },
+      { path: 'crm/system-setup', element: <Navigate to="/crm/leads/stage-tasks?tab=stages" replace /> },
       { path: 'crm/reports', element: <Page component={CRMReportsPage} /> },
       { path: 'crm/integrations', element: <Page component={TenantIntegrationsPage} /> },
       { path: 'crm/chat', element: <Page component={LiveChatPage} /> },
@@ -226,8 +230,12 @@ const router = createBrowserRouter([
       { path: 'parties', element: <Page component={PartiesPage} /> },
       { path: 'products', element: <Page component={ProductsPage} /> },
 
-      // ── Staff Details (non-admin view) ────────────────────
+      // ── Staff Details & HRMS ──────────────────────────────
       { path: 'staff', element: <Page component={UsersPage} /> },
+      { path: 'hrms/attendance', element: <Navigate to="/hrms/attendance/daily" replace /> },
+      { path: 'hrms/attendance/daily', element: <Page component={DailyAttendancePage} /> },
+      { path: 'hrms/attendance/report', element: <Page component={AttendanceReportPage} /> },
+      { path: 'hrms/leave', element: <Page component={LeavePage} /> },
 
       // ── Administration & Settings ─────────────────────────
       { path: 'administration', element: <Navigate to="/administration/settings" replace /> },

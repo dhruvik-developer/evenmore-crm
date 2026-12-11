@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
   ChevronRight,
   Plus,
   CheckCircle2,
+  ListChecks,
+  Layers,
 } from "lucide-react";
 import InfoBanner from "../common/InfoBanner";
 import PageHeader from "../../../components/ui/PageHeader";
 import StageTasksGuideModal from "./StageTasksGuideModal";
 import AddStageTaskModal from "./AddStageTaskModal";
+import LeadStagesManager from "../setup/LeadStagesManager";
 import { useAppStore } from "../../../stores/appStore";
 import { canOpenPath } from "../../../utils/navAccess";
 import { useCrmStore } from "../../../stores/crmStore";
@@ -156,6 +160,16 @@ export default function LeadStageTasks({ leadForms = [] }) {
   const [addTaskStageId, setAddTaskStageId] = useState(null);
   const permissions = useAppStore((s) => s.permissions);
   const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canManageStages = canOpenPath("/crm/system-setup", permissions, currentUser, planFeatures);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = canManageStages && searchParams.get("tab") === "stages" ? "stages" : "tasks";
+  const setActiveTab = (tab) => {
+    const next = new URLSearchParams(searchParams);
+    if (tab === "stages") next.set("tab", "stages");
+    else next.delete("tab");
+    setSearchParams(next, { replace: true });
+  };
   const [stageDrafts, setStageDrafts] = useState({});
   const [warning, setWarning] = useState('');
   const stageSectionRef = useRef(null);
@@ -479,33 +493,79 @@ export default function LeadStageTasks({ leadForms = [] }) {
     <section className="w-full space-y-4">
       <PageHeader
         title="Lead Stage Tasks"
-        subtitle="Assign and manage tasks for each lead stage. When a lead moves to a stage, selected tasks are created automatically."
+        subtitle={
+          activeTab === "stages"
+            ? "Manage lead stages for your business follow-up process."
+            : "Assign and manage tasks for each lead stage. When a lead moves to a stage, selected tasks are created automatically."
+        }
         breadcrumb={[{ label: 'CRM', path: '/crm/leads' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Stage Tasks' }]}
-        actions={(
-          <>
-            <button
-              type="button"
-              onClick={() => setIsGuideOpen(true)}
-              className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
-              aria-label="How to create lead stage tasks"
-            >
-              <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">?</span>
-              <span>How to create lead stage tasks?</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setAddTaskStageId((stages.find((st) => st.isActive !== false) || stages[0]).id)}
-              disabled={stages.length === 0}
-              title={stages.length === 0 ? "Create a lead stage first" : undefined}
-              className="btn-primary h-9 disabled:opacity-50 disabled:cursor-not-allowed px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Plus size={15} />
-              Add Stage Task
-            </button>
-          </>
-        )}
+        actions={
+          activeTab === "tasks" ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsGuideOpen(true)}
+                className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-2"
+                aria-label="How to create lead stage tasks"
+              >
+                <span className="inline-flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">?</span>
+                <span>How to create lead stage tasks?</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddTaskStageId((stages.find((st) => st.isActive !== false) || stages[0]).id)}
+                disabled={stages.length === 0}
+                title={stages.length === 0 ? "Create a lead stage first" : undefined}
+                className="btn-primary h-9 disabled:opacity-50 disabled:cursor-not-allowed px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+              >
+                <Plus size={15} />
+                Add Stage Task
+              </button>
+            </>
+          ) : null
+        }
       />
 
+      {canManageStages && (
+        <div className="inline-flex items-center gap-1 p-1 bg-card border border-border rounded-xl shadow-2xs" role="tablist" aria-label="Lead stage configuration tabs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "tasks"}
+            onClick={() => setActiveTab("tasks")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              activeTab === "tasks"
+                ? "bg-primary text-white shadow-2xs"
+                : "text-text-secondary hover:text-text hover:bg-soft"
+            }`}
+          >
+            <ListChecks size={14} />
+            <span>Stage Tasks</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "stages"}
+            onClick={() => setActiveTab("stages")}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              activeTab === "stages"
+                ? "bg-primary text-white shadow-2xs"
+                : "text-text-secondary hover:text-text hover:bg-soft"
+            }`}
+          >
+            <Layers size={14} />
+            <span>Lead Stages</span>
+            <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold ${activeTab === "stages" ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"}`}>
+              {stages.length}
+            </span>
+          </button>
+        </div>
+      )}
+
+      {activeTab === "stages" ? (
+        <LeadStagesManager />
+      ) : (
+        <>
       <InfoBanner
         storageKey="infoBannerLeadStageTasksV1"
         title="Why use Lead Stage Tasks?"
@@ -947,6 +1007,8 @@ export default function LeadStageTasks({ leadForms = [] }) {
           })}
         </div>
       </div>
+        </>
+      )}
 
       {saveSuccess && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl shadow-lg text-xs font-semibold">
