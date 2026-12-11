@@ -33,6 +33,7 @@ api_v1 = [
     # Modules (api.md §9, §11)
     path("crm/", include("apps.crm.urls")),
     path("chat/", include("apps.chat.urls")),
+    path("hrms/", include("apps.hrms.urls")),
     # Reports and dashboards (api.md §12)
     path("reports/", include(report_urlpatterns)),
     path("dashboard/", include(dashboard_urlpatterns)),

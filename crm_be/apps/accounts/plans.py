@@ -156,6 +156,22 @@ SAAS_FEATURE_CATALOGUE = [
         "defaultPrice": 599,
         "core": False,
     },
+    {
+        "key": "hrms_attendance",
+        "label": "HRMS Attendance & Check-ins",
+        "category": "HR / Team Operations",
+        "description": "Daily attendance, check-in / check-out and attendance reports.",
+        "defaultPrice": 299,
+        "core": False,
+    },
+    {
+        "key": "hrms_leave",
+        "label": "HRMS Leave Management",
+        "category": "HR / Team Operations",
+        "description": "Leave applications, approvals, leave types and balances.",
+        "defaultPrice": 299,
+        "core": False,
+    },
 ]
 
 DEFAULT_FEATURE_PRICES = {

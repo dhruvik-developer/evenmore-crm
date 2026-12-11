@@ -109,6 +109,7 @@ INSTALLED_APPS = [
     "apps.crm",
     "apps.chat",
     "apps.reports",
+    "apps.hrms",
 ]
 
 MIDDLEWARE = [

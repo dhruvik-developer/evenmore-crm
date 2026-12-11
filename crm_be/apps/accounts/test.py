@@ -344,6 +344,26 @@ class RbacApiTests(AccountsBase):
         )
         self.assertEqual(resp.status_code, 403)
 
+    def test_create_user_without_role_auto_assigns_default_role(self):
+        superadmin = User.objects.create_superuser(
+            email="superadmin-defaultrole@acc.test",
+            password="Password123!",
+            name="Platform Admin",
+            client=self.tenant,
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = as_user(superadmin).post(
+                f"{API}/admin/users/",
+                {"name": "Auto Role User", "email": "autorole@acc.test"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        data = resp.json()
+        self.assertIsNotNone(data["role"])
+        self.assertIsNotNone(data["roleId"])
+        created = User.objects.get(email="autorole@acc.test")
+        self.assertIsNotNone(created.role_id)
+
 
 # =====================================================================
 # Superadmin (merged from tests_superadmin.py)

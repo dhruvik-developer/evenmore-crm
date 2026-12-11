@@ -382,6 +382,18 @@ class UserSerializer(BaseModelSerializer):
     def create(self, validated_data):
         password = validated_data.pop("password", None)
         user = User(**validated_data)
+        if user.role_id is None and user.party_id is None:
+            client_id = user.client_id or self.context.get("client_id")
+            if client_id:
+                default_role = (
+                    Role.objects.filter(client_id=client_id, code="SE").first()
+                    or Role.objects.filter(client_id=client_id)
+                    .exclude(code="AD")
+                    .order_by("created_at")
+                    .first()
+                )
+                if default_role is not None:
+                    user.role = default_role
         if password and str(password).strip():
             user.set_password(str(password).strip())
         else:

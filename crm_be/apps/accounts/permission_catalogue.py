@@ -148,10 +148,29 @@ CATALOGUE = [
         ],
     ),
     (
+        "HRMS",
+        "Attendance",
+        [
+            ("mark_attendance", "Check-in / Check-out own attendance"),
+            ("view_team_attendance", "View & manage team daily attendance"),
+            ("view_attendance_report", "View attendance reports & exports"),
+        ],
+    ),
+    (
+        "HRMS",
+        "Leave Management",
+        [
+            ("apply_leave", "Apply for leave & view own leave"),
+            ("approve_leave", "Approve or reject leave requests"),
+            ("manage_leave_types", "Configure leave types & balances"),
+        ],
+    ),
+    (
         "Menu Access",
         "Navigation Visibility",
         [
             ("menu_crm", "CRM menu"),
+            ("menu_hrms", "HR / Team Operations menu"),
             ("menu_admin", "Administration menu"),
         ],
     ),
@@ -305,6 +324,9 @@ DEFAULT_ROLES = [
             "view_masters", "view_parties", "manage_parties", "view_inventory",
             "view_support_tickets", "view_custom_fields",
             "export_excel",
+            "menu_hrms", "view_staff",
+            "mark_attendance", "view_team_attendance", "view_attendance_report",
+            "apply_leave", "approve_leave",
         ],
     ),
     (
@@ -326,6 +348,7 @@ DEFAULT_ROLES = [
             "view_masters", "view_parties", "manage_parties", "view_inventory",
             "view_support_tickets",
             "export_excel",
+            "menu_hrms", "view_staff", "mark_attendance", "apply_leave",
         ],
     ),
     (
@@ -344,6 +367,7 @@ DEFAULT_ROLES = [
             "use_live_chat", "use_team_chat", "view_greetings",
             "view_support_tickets",
             "export_excel",
+            "menu_hrms", "view_staff", "mark_attendance", "apply_leave",
         ],
     ),
 ]
