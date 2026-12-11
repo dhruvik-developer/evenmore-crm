@@ -24,10 +24,8 @@ export function NotificationDropdown({
   onViewAll,
 }) {
   const {
-    filteredNotifications,
     groupedSections,
     counts,
-    moduleCounts,
     searchQuery,
     setSearchQuery,
     typeFilter,
@@ -46,19 +44,6 @@ export function NotificationDropdown({
     { id: 'alerts', label: 'Alerts', count: counts.alerts },
     { id: 'tasks', label: 'Tasks', count: counts.tasks },
   ];
-
-  // Module chip definitions (only current project modules)
-  const moduleDefs = [
-    { id: 'all', label: 'All', icon: SlidersHorizontal },
-    { id: 'crm', label: 'CRM', icon: Target },
-    { id: 'system', label: 'System', icon: Bell },
-  ];
-
-  // Only display modules that actually have items > 0, plus All
-  const visibleModules = moduleDefs.filter((m) => {
-    if (m.id === 'all') return true;
-    return (moduleCounts[m.id] || 0) > 0;
-  });
 
   const handleOpenItem = (n) => {
     openNotification(n);
@@ -139,54 +124,19 @@ export function NotificationDropdown({
         })}
       </div>
 
-      {/* 3. Module Filter Chips Bar */}
-      {/* Chips wrap onto a second line instead of scrolling out of view behind
-          a hidden scrollbar, which cut off "Projects 14" and "Mark all read"
-          (BUG-079). */}
-      <div className="flex flex-wrap items-center gap-1.5 pb-1 mb-2.5 shrink-0">
-        {visibleModules.map((mod) => {
-          const isActive = moduleFilter === mod.id;
-          const Icon = mod.icon;
-          const count = mod.id === 'all' ? counts.all : (moduleCounts[mod.id] || 0);
-
-          return (
-            <button
-              key={mod.id}
-              type="button"
-              onClick={() => setModuleFilter(mod.id)}
-              className={`shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs transition cursor-pointer ${
-                isActive
-                  ? 'bg-blue-600 text-white font-bold shadow-xs'
-                  : 'bg-white dark:bg-card border border-slate-200/90 dark:border-border text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-soft font-medium shadow-2xs'
-              }`}
-            >
-              <Icon size={12} strokeWidth={isActive ? 2.5 : 2} className={isActive ? 'text-white' : 'text-slate-500 dark:text-slate-400'} />
-              <span>{mod.label}</span>
-              <span
-                className={`px-1.5 py-0.2 rounded-full text-[11px] font-bold ${
-                  isActive
-                    ? 'bg-blue-700/90 text-white'
-                    : 'bg-slate-100 dark:bg-soft text-slate-500 dark:text-slate-400 border border-slate-200/60 dark:border-border'
-                }`}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-
-        {/* Mark All Read Action if Unread items exist */}
-        {counts.unread > 0 && (
+      {/* 3. Mark All Read Action if Unread items exist */}
+      {counts.unread > 0 && (
+        <div className="flex items-center justify-end pb-1 mb-2 shrink-0">
           <button
             type="button"
             onClick={markAllRead}
-            className="ml-auto shrink-0 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer px-1.5 py-1 whitespace-nowrap"
+            className="shrink-0 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer px-1.5 py-0.5 whitespace-nowrap"
             title="Mark all notifications as read"
           >
             Mark all read
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 4. Scrollable Notifications List */}
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 -mr-1 min-h-[160px] max-h-[380px] sm:max-h-[420px]">
