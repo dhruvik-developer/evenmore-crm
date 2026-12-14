@@ -339,11 +339,9 @@ export function UsersPage() {
     grantedPermissions.includes('manage_roles')
   );
   const canManageRoles = hasRolesPlan && isAdmin && grantedPermissions.includes('manage_roles');
-  const canCreateStaff = hasAdminPlan && Boolean(
-    currentUser?.isSuperuser ||
-    isAdmin ||
-    grantedPermissions.includes('create_staff')
-  );
+  // Only a super admin may add new staff. A tenant admin can view & edit
+  // existing staff (e.g. birthdate for greetings) but cannot create users.
+  const canCreateStaff = hasAdminPlan && currentUser?.isSuperuser;
 
   // The permission catalogue the server will actually enforce.
   const [permissionModules, setPermissionModules] = useState([]);
@@ -438,6 +436,7 @@ export function UsersPage() {
     status: 'Active',
     reportingManagerId: '',
     permissions: [],
+    dateOfBirth: '',
   });
   // The role's own permissions, so the modal can save the difference.
   const [rolePermissions, setRolePermissions] = useState([]);
@@ -556,6 +555,7 @@ export function UsersPage() {
       reportingManagerId: '',
       password: '',
       permissions: [],
+      dateOfBirth: '',
     });
     setIsCreateModalOpen(true);
   };
@@ -681,6 +681,7 @@ export function UsersPage() {
       partyId: target.partyId || '',
       reportingManagerId: target.reportingManagerId || '',
       permissions: target.permissions || [],
+      dateOfBirth: target.dateOfBirth || '',
     });
     setIsEditModalOpen(true);
   };
@@ -714,6 +715,7 @@ export function UsersPage() {
       partyId: userForm.partyId || null,
       status: userForm.status,
       reportingManagerId: userForm.reportingManagerId || null,
+      dateOfBirth: userForm.dateOfBirth || null,
     };
     setIsSubmitting(true);
     try {
@@ -1172,6 +1174,12 @@ export function UsersPage() {
                 <Calendar size={14} className="text-slate-400 flex-shrink-0" />
                 <span>Joined {joinedOn(activeUser)}</span>
               </div>
+              {activeUser.dateOfBirth && (
+                <div className="flex items-center gap-2.5">
+                  <Calendar size={14} className="text-slate-400 flex-shrink-0" />
+                  <span>Birthday {formatDisplayDate(activeUser.dateOfBirth)}</span>
+                </div>
+              )}
               <div className="flex items-center gap-2.5">
                 <Clock size={14} className="text-slate-400 flex-shrink-0" />
                 <span>Last Login {formatDisplayDateTime(activeUser.lastLogin, 'Never')}</span>
@@ -1593,6 +1601,19 @@ export function UsersPage() {
                     onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={userForm.dateOfBirth || ''}
+                    onChange={(e) => setUserForm({ ...userForm, dateOfBirth: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Used for birthday greetings (month & day match each year).
+                  </p>
                 </div>
 
                 <RoleSelect
