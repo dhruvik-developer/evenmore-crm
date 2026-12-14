@@ -9,9 +9,20 @@ api-integration.md §6 is explicit that client-side checks are UX only:
 api.md §1.5 also requires the permission id in the error ``code``, so the UI
 can disable the action for the rest of the session without string-matching.
 """
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from .exceptions import NotAuthenticated, PermissionDenied
+
+
+def _allows_expired_subscription(view, request):
+    """Whether ``view`` opts out of subscription-expiry blocking for this request."""
+    allowed = getattr(view, "allow_expired_subscription", False)
+    if allowed is True:
+        return True
+    if not allowed:
+        return False
+    action = getattr(view, "action", None)
+    return (action or request.method.lower()) in allowed
 
 
 def is_portal_customer(user):
@@ -102,10 +113,13 @@ class IsAuthenticatedInTenant(BasePermission):
                 code="CUSTOMER_PORTAL_ONLY",
             )
 
-        # Enforce subscription expiry for tenant users unless the view
-        # explicitly opts in (e.g., /auth/me/, /auth/logout/, renewal request).
-        if not getattr(user, "is_superuser", False) and not getattr(
-            view, "allow_expired_subscription", False
+        # Enforce subscription expiry for tenant users: read-only (SAFE_METHODS)
+        # is allowed so users can view past data, while all mutations are blocked
+        # unless the view explicitly opts in (e.g., /auth/logout/, renewal request).
+        if (
+            not getattr(user, "is_superuser", False)
+            and request.method not in SAFE_METHODS
+            and not _allows_expired_subscription(view, request)
         ):
             sub_state = getattr(request, "_subscription_state", None)
             if sub_state is None:
@@ -117,7 +131,7 @@ class IsAuthenticatedInTenant(BasePermission):
                 request._subscription_state = sub_state
             if sub_state.get("isExpired"):
                 raise PermissionDenied(
-                    "Your subscription plan has expired. Please request a plan renewal from your SuperAdmin to continue.",
+                    "Your subscription plan has expired. Workspace is in read-only mode — please request a plan renewal from your SuperAdmin to create, edit, or delete data.",
                     code="SUBSCRIPTION_EXPIRED",
                 )
         return True

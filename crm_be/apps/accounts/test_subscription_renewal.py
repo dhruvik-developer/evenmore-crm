@@ -91,7 +91,7 @@ class SubscriptionRenewalFlowTests(TestCase):
         users_res = tenant_api.get("/api/v1/admin/users/")
         self.assertEqual(users_res.status_code, 200)
 
-        # 2. Expire the subscription -> tenant cannot work in normal endpoints
+        # 2. Expire the subscription -> tenant is read-only (can view, cannot create/edit/delete)
         with bypass_rls_context():
             self.subscription.current_period_end = timezone.now() - timedelta(days=2)
             self.subscription.save(update_fields=["current_period_end"])
@@ -101,9 +101,24 @@ class SubscriptionRenewalFlowTests(TestCase):
         self.assertTrue(me_res.data["tenant"]["subscription"]["isExpired"])
         self.assertEqual(me_res.data["tenant"]["subscription"]["remainingDays"], 0)
 
-        blocked_res = tenant_api.get("/api/v1/admin/users/")
-        self.assertEqual(blocked_res.status_code, 403)
-        self.assertEqual(blocked_res.data["code"], "SUBSCRIPTION_EXPIRED")
+        read_res = tenant_api.get("/api/v1/admin/users/")
+        self.assertEqual(read_res.status_code, 200)
+
+        blocked_create = tenant_api.post(
+            "/api/v1/admin/users/",
+            {"email": "newuser@acme.test", "name": "New User", "role": str(self.admin_role.id)},
+            format="json",
+        )
+        self.assertEqual(blocked_create.status_code, 403)
+        self.assertEqual(blocked_create.data["code"], "SUBSCRIPTION_EXPIRED")
+
+        blocked_patch = tenant_api.patch(
+            "/api/v1/auth/me/",
+            {"name": "Updated Name"},
+            format="json",
+        )
+        self.assertEqual(blocked_patch.status_code, 403)
+        self.assertEqual(blocked_patch.data["code"], "SUBSCRIPTION_EXPIRED")
 
         # 3. Expired tenant can still submit a renewal request to SuperAdmin
         renew_res = tenant_api.post(
@@ -149,6 +164,13 @@ class SubscriptionRenewalFlowTests(TestCase):
 
         unblocked_res = tenant_api.get("/api/v1/admin/users/")
         self.assertEqual(unblocked_res.status_code, 200)
+
+        unblocked_patch = tenant_api.patch(
+            "/api/v1/auth/me/",
+            {"name": "Acme Admin"},
+            format="json",
+        )
+        self.assertEqual(unblocked_patch.status_code, 200)
 
         # 6. SuperAdmin views and confirms the renewal request -> plan renews for 30 days & extra time clears
         list_res = super_api.get("/api/v1/superadmin/renewal-requests/?status=pending")

@@ -136,31 +136,26 @@ export default function MainLayout() {
         <div className="main-col">
           <Topbar />
           <main id="main-content" className={`content pb-24${isErpRoute ? ' erp-scope' : ''}`}>
-            {isPlanExpired ? (
-              <PlanExpiredGate />
-            ) : (
-              <>
-                <RouteBreadcrumbs />
-                <RouteAccessGuard>
-                  <Suspense
-                    fallback={
-                      <div className="flex items-center justify-center min-h-[40vh] text-xs text-muted">
-                        Loading…
-                      </div>
-                    }
-                  >
-                    <motion.div
-                      key={pathname}
-                      variants={pageVariants}
-                      initial="hidden"
-                      animate="visible"
-                    >
-                      <Outlet />
-                    </motion.div>
-                  </Suspense>
-                </RouteAccessGuard>
-              </>
-            )}
+            {isPlanExpired && <PlanExpiredGate />}
+            <RouteBreadcrumbs />
+            <RouteAccessGuard>
+              <Suspense
+                fallback={
+                  <div className="flex items-center justify-center min-h-[40vh] text-xs text-muted">
+                    Loading…
+                  </div>
+                }
+              >
+                <motion.div
+                  key={pathname}
+                  variants={pageVariants}
+                  initial="hidden"
+                  animate="visible"
+                >
+                  <Outlet />
+                </motion.div>
+              </Suspense>
+            </RouteAccessGuard>
           </main>
         </div>
       </NotificationsProvider>

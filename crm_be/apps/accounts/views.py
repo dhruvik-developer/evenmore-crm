@@ -466,7 +466,7 @@ class LogoutView(APIView):
 class MeView(APIView):
     #: The caller's own account: open to customer-portal logins too.
     customer_portal = True
-    allow_expired_subscription = True
+    allow_expired_subscription = frozenset({"get"})
 
     def get(self, request):
         return Response(_me_payload(request.user, request))

@@ -99,9 +99,15 @@ const useAppStoreBase = create((set) => ({
     set({ allowedIntegrations: allowedIntegrations ?? null }),
   hasPermission: (code) => {
     if (!code) return true;
-    const user = useAppStore.getState().currentUser;
-    if (user?.isSuperuser || user?.isAdmin) return true;
-    const granted = useAppStore.getState().permissions || [];
+    const state = useAppStore.getState();
+    const user = state.currentUser;
+    if (user?.isSuperuser) return true;
+    const isPlanExpired = Boolean(state.tenantSubscription?.isExpired);
+    if (isPlanExpired && !/^(view_|read_|export_|download_|print_)/.test(String(code))) {
+      return false;
+    }
+    if (user?.isAdmin) return true;
+    const granted = state.permissions || [];
     return granted.includes(code);
   },
   globalSearch: "",
