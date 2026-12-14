@@ -301,7 +301,7 @@ export default function DashboardView() {
             </div>
             <Link to="/crm/deals" className="shrink-0 whitespace-nowrap" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Pipeline</Link>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-1.5 mt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5 mt-3">
             {pipeline.map((p, i) => (
               <div key={p.label} title={p.label + ": " + p.value + " deals " + formatShortINR(p.total)} style={{ position: "relative", background: p.bg, color: p.fg, borderRadius: 8, padding: "10px 6px", textAlign: "center", clipPath: i === 0 ? "polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%)" : i === pipeline.length - 1 ? "polygon(10px 0,100% 0,100% 100%,10px 100%,0 50%)" : "polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)" }}>
                 <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.label}</div>
@@ -317,7 +317,7 @@ export default function DashboardView() {
             <span style={{ fontSize: 11, fontWeight: 700, border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", color: "var(--text-secondary)" }}>This month</span>
           </div>
           <div className="flex flex-wrap gap-3.5 items-center justify-center sm:justify-start mt-2">
-            <div style={{ position: "relative", width: 150, height: 150, flexShrink: 0 }}>
+            <div style={{ position: "relative", width: 132, height: 132, flexShrink: 0 }}>
               <svg viewBox="0 0 180 180" style={{ width: "100%", height: "100%" }}>
                 <circle cx="90" cy="90" r="62" fill="none" stroke={theme === "dark" ? "#1f2937" : "#eef2f7"} strokeWidth="22" />
                 {donut.map((d) => (

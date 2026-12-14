@@ -417,7 +417,7 @@ export default function MasterTasksPage() {
                 <th className="px-3 py-3">Priority</th>
                 <th className="px-3 py-3 text-right" title="Due in (days)">Due (days)</th>
                 <th className="px-3 py-3">Status</th>
-                <th className="px-4 py-3 text-right sticky right-0 bg-table-head">Actions</th>
+                <th className="px-4 py-3 text-right bg-table-head">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -457,7 +457,7 @@ export default function MasterTasksPage() {
                         <span className={`w-2 h-2 rounded-full ${t.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-300'}`} /> {t.status}
                       </button>
                     </td>
-                    <td className="px-3 py-2 sticky right-0 bg-card">
+                    <td className="px-3 py-2 bg-card">
                       <div className="flex items-center justify-end gap-0.5 relative action-menu-wrap">
                         <button type="button" onClick={() => openEdit(t)} title="Edit" aria-label={`Edit ${t.name}`} className="w-8 h-8 inline-flex items-center justify-center text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition">
                           <Pencil size={15} />

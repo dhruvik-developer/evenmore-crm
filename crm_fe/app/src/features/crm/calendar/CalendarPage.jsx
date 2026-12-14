@@ -201,6 +201,12 @@ export default function CalendarPage() {
     loadEvents();
   }, [loadEvents]);
 
+  useEffect(() => {
+    if (view === 'week' && (selectedDate < visibleRange.start || selectedDate > visibleRange.end)) {
+      setSelectedDate(toYMD(anchorDate));
+    }
+  }, [view, visibleRange.start, visibleRange.end, selectedDate, anchorDate]);
+
   function showSuccessToast(msg) {
     setToast(msg);
     window.setTimeout(() => setToast(''), 2800);

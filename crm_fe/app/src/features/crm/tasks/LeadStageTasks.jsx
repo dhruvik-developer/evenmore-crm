@@ -701,16 +701,21 @@ export default function LeadStageTasks({ leadForms = [] }) {
         </p>
         <div className="flex flex-wrap gap-1.5 p-1.5 bg-card-alt rounded-xl border border-border mb-4">
           {stages.map((stage, idx) => {
-            const theme = STAGE_THEMES[idx] ?? STAGE_THEMES[0];
+            const theme = STAGE_THEMES[idx % STAGE_THEMES.length] ?? STAGE_THEMES[0];
+            const isOpen = openStages.includes(stage.id);
             return (
               <button
                 key={stage.id}
                 type="button"
                 onClick={() => toggleStage(stage.id)}
-                aria-pressed={openStages.includes(stage.id)}
-                className={`flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer select-none ${theme.ribbonBg}`}
+                aria-pressed={isOpen}
+                className={`flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer select-none ${
+                  isOpen
+                    ? `${theme.ribbonBg} ring-2 ring-slate-900/15 shadow-xs`
+                    : 'bg-card text-text-secondary border border-border hover:bg-soft'
+                }`}
               >
-                <span className="w-4.5 h-4.5 rounded-full bg-white/25 flex items-center justify-center text-[11px] shrink-0 font-bold">
+                <span className={`w-4.5 h-4.5 rounded-full flex items-center justify-center text-[11px] shrink-0 font-bold ${isOpen ? 'bg-white/25' : 'bg-slate-200/80 text-slate-700'}`}>
                   {idx + 1}
                 </span>
                 <span>{stage.name}</span>

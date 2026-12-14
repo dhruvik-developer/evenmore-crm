@@ -161,6 +161,9 @@ const CommandPaletteInner = ({ isOpen, onClose }) => {
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-2 pt-12 sm:p-4 sm:pt-20"
     >
       <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Global Search"
         variants={modalVariants}
         initial="hidden"
         animate="visible"

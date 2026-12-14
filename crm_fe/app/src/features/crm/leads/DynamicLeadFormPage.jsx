@@ -17,6 +17,8 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { defaultLeadFormSections, visibleLeadFormSections } from "../../../data/crm/leadFormSchema";
 import { useCrmStore } from "../../../stores/crmStore";
 import { activeLeadForm, withFieldLabelsSnapshot } from "../../../services/leadFormFields";
+import { validateEmail, validatePhone } from "../../../utils/validators";
+import { describeError } from "../../../services/crmSync";
 
 function resolveFieldDraftValue(field, draftData) {
   if (!draftData || typeof draftData !== 'object') return null;
@@ -71,9 +73,7 @@ function renderInput(field, draftData, lookups = {}) {
       <div className="rounded-xl border border-slate-200 bg-white p-3.5">
         <div className="flex items-center justify-between">
           <span className="text-xs font-semibold text-slate-800">{field.label}</span>
-          <div className="w-8 h-4.5 bg-emerald-500 rounded-full flex items-center p-0.5 justify-end cursor-pointer">
-            <div className="w-3.5 h-3.5 bg-white rounded-full shadow-xs" />
-          </div>
+          <span className="text-[11px] font-medium text-slate-400">Optional</span>
         </div>
         {hasDraftVal ? (
           <div className="w-16 h-16 rounded-xl border border-slate-200 overflow-hidden mt-2.5 shadow-2xs">
@@ -254,6 +254,30 @@ export default function DynamicLeadFormPage({
       setErrorMsg('Please enter a Lead Name or Company.');
       return;
     }
+    if (email.trim() && !validateEmail(email.trim())) {
+      setErrorMsg('Please enter a valid email address (e.g. name@example.com).');
+      return;
+    }
+    if (phone.trim()) {
+      const pCheck = validatePhone(phone.trim());
+      if (!pCheck.valid) {
+        setErrorMsg(pCheck.error || 'Please enter a valid phone number (10 to 15 digits).');
+        return;
+      }
+    }
+    const allFields = safeSections.flatMap((s) => s.fields || []);
+    const ownerField = allFields.find((f) => f.id === 'lead-owner' || f.id === 'owner');
+    if (ownerField?.required && !ownerName.trim()) {
+      setErrorMsg(`${ownerField.label || 'Lead Owner'} is required.`);
+      return;
+    }
+    const missingReq = allFields.find(
+      (f) => f.required && f.id !== 'lead-name' && f.id !== 'company' && f.id !== 'lead-owner' && !String(values[f.id] || '').trim()
+    );
+    if (missingReq) {
+      setErrorMsg(`${missingReq.label} is required.`);
+      return;
+    }
 
     setSaving(true);
     setErrorMsg('');
@@ -274,7 +298,7 @@ export default function DynamicLeadFormPage({
         navigate('/crm/leads');
       }, 1000);
     } catch (err) {
-      setErrorMsg(err?.message || 'Failed to save lead.');
+      setErrorMsg(describeError(err) || err?.message || 'Failed to save lead.');
     } finally {
       setSaving(false);
     }

@@ -235,6 +235,10 @@ export default function LoginPage() {
       setError('Please enter your email address.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(emailValue).trim())) {
+      setError('Please enter a valid email address.');
+      return;
+    }
     if (!passwordValue) {
       setError('Please enter your password.');
       return;
@@ -458,7 +462,7 @@ export default function LoginPage() {
               )}
 
               {/* Login Form */}
-              <form onSubmit={handleLoginSubmit} className="space-y-3.5 sm:space-y-4">
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-3.5 sm:space-y-4">
                 {/* Email Address */}
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text)] mb-1.5">

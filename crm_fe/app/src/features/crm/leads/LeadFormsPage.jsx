@@ -52,6 +52,7 @@ export default function LeadFormsPage() {
   const [formDesc, setFormDesc] = useState('');
   // New forms start Active, as every form was before the toggle existed.
   const [formActive, setFormActive] = useState(true);
+  const [formError, setFormError] = useState('');
   const [createTab, setCreateTab] = useState('manual');
   // Who may switch a form on or off: the pipeline managers the API lets edit forms.
   const canToggle = sessionCan('manage_pipeline');
@@ -75,7 +76,11 @@ export default function LeadFormsPage() {
 
   function handleCreateSubmit(e) {
     e.preventDefault();
-    if (!formName.trim()) return;
+    if (!formName.trim()) {
+      setFormError('Form name is required.');
+      return;
+    }
+    setFormError('');
 
     const isMeta = createTab === 'meta';
     const kind = isMeta ? META_LEAD_FORM : LEAD_FORM;
@@ -230,7 +235,12 @@ export default function LeadFormsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateSubmit} className="p-5 space-y-4 text-xs">
+            <form onSubmit={handleCreateSubmit} noValidate className="p-5 space-y-4 text-xs">
+              {formError && (
+                <div role="alert" className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Form Name <span className="text-rose-500">*</span>

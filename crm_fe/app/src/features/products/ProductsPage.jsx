@@ -351,10 +351,10 @@ export function ProductsPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 activeTab === 'products'
-                  ? 'Search product or category...'
+                  ? 'Search products...'
                   : 'Search categories...'
               }
-              className="h-9 pl-8 pr-3 w-full sm:w-56 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 pl-8 pr-3 w-full sm:w-64 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
         </div>

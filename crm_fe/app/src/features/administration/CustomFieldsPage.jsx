@@ -78,6 +78,15 @@ export default function CustomFieldsPage() {
     loadFields();
   }, [selectedEntity]);
 
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
+
   const handleLabelChange = (label) => {
     const autoKey = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     setFormError('');
@@ -213,7 +222,7 @@ export default function CustomFieldsPage() {
       <div className="flex flex-col sm:flex-row gap-4 justify-between bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <Filter className="h-4 w-4 text-slate-400 shrink-0" />
-          <div className="flex gap-1 overflow-x-auto pb-1 sm:pb-0 min-w-0">
+          <div className="flex flex-wrap gap-1.5 min-w-0">
             {ENTITY_OPTIONS.slice(0, 6).map((opt) => (
               <button
                 key={opt.value}
@@ -331,7 +340,13 @@ export default function CustomFieldsPage() {
 
       {/* Add Custom Field Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Custom Field"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setIsModalOpen(false); }}
+        >
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
             <div className="flex justify-between items-center pb-4 border-b border-slate-100">
               <div className="flex items-center gap-2">

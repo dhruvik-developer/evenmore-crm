@@ -151,6 +151,18 @@ export default function GreetingTemplatesPage() {
     setEditing(tpl);
   };
 
+  useEffect(() => {
+    if (!editing && !previewData) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (previewData) setPreviewData(null);
+        else if (editing) setEditing(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, previewData]);
+
   const handleSave = async (e) => {
     e.preventDefault();
     if (!form.name.trim()) {
@@ -612,23 +624,30 @@ export default function GreetingTemplatesPage() {
       )}
 
       {/* Create / Edit Modal */}
-      {editing && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
+      {editing && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editing === 'new' ? 'Create Greeting Template' : `Edit ${editing.name}`}
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setEditing(null); }}
+        >
+          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
               <h2 className="text-lg font-bold text-slate-900">
                 {editing === 'new' ? 'Create Greeting Template' : `Edit: ${editing.name}`}
               </h2>
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm"
+                className="text-slate-400 hover:text-slate-600 text-sm cursor-pointer"
               >
                 Close
               </button>
             </div>
 
-            <form onSubmit={handleSave} className="space-y-4">
+            <form onSubmit={handleSave} className="flex flex-col flex-1 min-h-0">
+              <div className="p-6 space-y-4 overflow-y-auto flex-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Template Name *</label>
@@ -778,30 +797,38 @@ export default function GreetingTemplatesPage() {
                 Active (available for automated &amp; manual sends)
               </label>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+              </div>
+              <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setEditing(null)}
-                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? 'Saving...' : 'Save Template'}
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Preview Modal */}
-      {previewData && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+      {previewData && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${previewData.template?.name || 'Greeting Template'}`}
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setPreviewData(null); }}
+        >
           <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full overflow-hidden">
             <div className="px-5 py-3 border-b border-slate-200 flex items-center justify-between">
               <div className="text-sm font-semibold text-slate-900">
@@ -810,7 +837,7 @@ export default function GreetingTemplatesPage() {
               <button
                 type="button"
                 onClick={() => setPreviewData(null)}
-                className="text-sm text-slate-500 hover:text-slate-700"
+                className="text-sm text-slate-500 hover:text-slate-700 cursor-pointer"
               >
                 Close
               </button>
@@ -826,7 +853,8 @@ export default function GreetingTemplatesPage() {
               />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );
