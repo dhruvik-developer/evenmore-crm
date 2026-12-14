@@ -1357,7 +1357,7 @@ html {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 16px 12px 14px 14px;
+  padding: 20px 12px 14px 14px;
   position: fixed;
   top: 0;
   left: 0;
@@ -1439,7 +1439,7 @@ body:has(div[class*="fixed"][class*="inset-0"]:not(.sidebar-backdrop)) .sidebar 
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 2px 4px 14px;
+  padding: 6px 4px 14px;
   min-width: 0;
 }
 
@@ -1454,6 +1454,7 @@ body:has(div[class*="fixed"][class*="inset-0"]:not(.sidebar-backdrop)) .sidebar 
 /* The logo shrinks to make room for the drawer's close (X) button instead of
    running underneath it on narrow screens. */
 .brand-left img {
+  display: block;
   min-width: 0;
   max-width: 100%;
 }
@@ -6078,6 +6079,9 @@ select.form-select {
   -webkit-appearance: none !important;
   -moz-appearance: none !important;
   appearance: none !important;
+}
+select[class*="appearance-none"] {
+  background-image: none !important;
 }
 select[class*="h-8"],
 select[class*="h-9"],

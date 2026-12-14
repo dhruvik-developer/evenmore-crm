@@ -371,7 +371,16 @@ export function statusFacetsFrom(leads = []) {
 
 export function sourceFacetsFrom(leads = [], sources = []) {
   const byId = new Map(sources.map((s) => [s.id, s.name]));
-  return countBy(leads, (l) => l.source || byId.get(l.sourceId));
+  const facets = countBy(leads, (l) => l.source || byId.get(l.sourceId));
+  const seen = new Set(facets.map((f) => String(f.value ?? f.label ?? '').trim().toLowerCase()));
+  for (const s of sources) {
+    const name = String(s?.name || '').trim();
+    if (name && !seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      facets.push({ label: name, count: 0 });
+    }
+  }
+  return facets;
 }
 
 // Hydrated the first time a screen reads it, not at boot — services/lazyModules.

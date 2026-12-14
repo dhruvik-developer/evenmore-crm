@@ -401,10 +401,8 @@ export default function ContractsPage() {
                     </td>
                     <td className="px-3 py-2 sticky right-0 bg-card group-hover:bg-card-hover">
                       <div className="flex justify-end gap-1">
-                        <Link className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text" title="View" aria-label={`View ${contract.contractNumber}`}
+                        <Link className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text" title="View & Edit" aria-label={`View ${contract.contractNumber}`}
                           to={`/crm/contracts/${encodeURIComponent(contract.id)}`}><Eye size={14} /></Link>
-                        <Link className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text" title="Edit" aria-label={`Edit ${contract.contractNumber}`}
-                          to={`/crm/contracts/${encodeURIComponent(contract.id)}`}><Pencil size={14} /></Link>
                         <button type="button"
                           className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted hover:bg-soft hover:text-text cursor-pointer disabled:opacity-50"
                           title="Download PDF" aria-label={`Download ${contract.contractNumber} PDF`}

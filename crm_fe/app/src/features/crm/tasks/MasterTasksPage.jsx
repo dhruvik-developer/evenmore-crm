@@ -315,7 +315,7 @@ export default function MasterTasksPage() {
       <PageHeader
         title="Manage Master Lead Tasks"
         subtitle="Create and manage reusable tasks that can be assigned to different lead stages."
-        breadcrumb={[{ label: 'CRM', path: '/crm/leads' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Tasks Master' }]}
+        breadcrumb={[{ label: 'Dashboard', path: '/crm/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Tasks Master' }]}
         actions={(
           <>
           <button

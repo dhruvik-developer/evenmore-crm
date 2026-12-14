@@ -203,7 +203,7 @@ export function SuperAdminUsersPage() {
           type="submit"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
         >
-          <RefreshCw size={14} />
+          <Search size={14} />
           Search
         </button>
       </form>
@@ -500,7 +500,7 @@ export function SuperAdminLeadsPage() {
           type="submit"
           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[var(--btn-radius)] bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
         >
-          <RefreshCw size={14} />
+          <Search size={14} />
           Search
         </button>
       </form>

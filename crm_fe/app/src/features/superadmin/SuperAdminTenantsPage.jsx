@@ -960,14 +960,23 @@ export default function SuperAdminTenantsPage() {
       <>
       {/* Filters */}
       <div className="bg-card rounded-2xl border border-border p-4 flex flex-wrap items-center gap-3 shadow-card">
-        <form onSubmit={handleSearchSubmit} className="relative flex-1 min-w-[220px]">
-          <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search tenant name, slug, or contact email..."
-            className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
-          />
+        <form onSubmit={handleSearchSubmit} className="flex items-center gap-2 flex-1 min-w-[240px]">
+          <div className="relative flex-1">
+            <Search size={15} className="text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search tenant name, slug, or contact email..."
+              className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
+            />
+          </div>
+          <button
+            type="submit"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold cursor-pointer"
+          >
+            <Search size={14} />
+            Search
+          </button>
         </form>
         <select
           value={statusFilter}

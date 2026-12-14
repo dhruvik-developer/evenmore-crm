@@ -24,7 +24,7 @@ export const isLeadWon = (l) =>
   /won|convert/i.test(leadStage(l)) || Boolean(l?.isWon || l?.is_won || l?.party || l?.converted_deal || l?.convertedDealId);
 /** Closed-won by stage alone (a lead merely linked to a customer is still open). */
 export const isLeadStageWon = (l) => /^won$|converted/i.test(leadStage(l).trim()) || Boolean(l?.isWon || l?.is_won);
-export const isLeadNew = (l) => /^new(\s+lead)?$/i.test(leadStage(l).trim());
+export const isLeadNew = (l) => /^new(\s+(lead|stage))?$/i.test(leadStage(l).trim());
 export const dealValue = (d) => Number(d?.value) || Number(d?.price) || 0;
 export const isDealOpen = (d) => !CLOSED_DEAL.test(String(d?.stage || '').trim());
 

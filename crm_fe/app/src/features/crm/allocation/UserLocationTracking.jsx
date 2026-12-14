@@ -506,7 +506,7 @@ export default function UserLocationTracking() {
                       <td className="px-2 py-2.5">
                         <span className="flex items-center gap-2">
                           <span className="w-7 h-7 rounded-full grid place-items-center text-[11px] font-bold text-white shrink-0" style={{ background: s.color }}>{initials(s.name)}</span>
-                          <span><strong className="block text-slate-800 leading-tight">{s.name}</strong><span className="block text-[11px] text-slate-400 font-mono">{s.id}</span></span>
+                          <span><strong className="block text-slate-800 leading-tight">{s.name}</strong>{s.email && <span className="block text-[11px] text-slate-400 truncate">{s.email}</span>}</span>
                         </span>
                       </td>
                       <td className="px-2 py-2.5 text-slate-500">{s.dept}<span className="block text-[11px] text-slate-400">{s.role}</span></td>

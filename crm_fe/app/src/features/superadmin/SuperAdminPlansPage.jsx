@@ -373,7 +373,7 @@ export default function SuperAdminPlansPage() {
 
                 <div className="mt-5 pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-muted">
                   <span>
-                    <strong className="text-text">{plan.tenantCount || 0}</strong> active tenants
+                    <strong className="text-text">{plan.tenantCount || 0}</strong> active {(plan.tenantCount || 0) === 1 ? 'tenant' : 'tenants'}
                   </span>
                   <button
                     type="button"

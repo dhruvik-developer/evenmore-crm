@@ -296,6 +296,7 @@ export default function DailyAttendancePage() {
         title="Daily Attendance"
         subtitle="Self check-in/check-out and daily team attendance tracking"
         breadcrumb={[
+          { label: 'Dashboard', path: '/crm/dashboard' },
           { label: 'HR', path: '/hrms/attendance/daily' },
           { label: 'Attendance', path: '/hrms/attendance/daily' },
           { label: 'Daily Attendance' },

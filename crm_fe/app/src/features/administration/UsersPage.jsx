@@ -902,9 +902,9 @@ export function UsersPage() {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <KpiCard label="Total Users" value={stats.total} icon={Users} tone="blue" loading={!usersLoaded} />
-        <KpiCard label="Active Users" value={stats.active} icon={UserCheck} tone="emerald" loading={!usersLoaded} />
-        <KpiCard label="Inactive Users" value={stats.inactive} icon={UserX} tone="rose" loading={!usersLoaded} />
-        <KpiCard label="Administrators" value={stats.admins} icon={Shield} tone="purple" loading={!usersLoaded} />
+        <KpiCard label={stats.active === 1 ? 'Active User' : 'Active Users'} value={stats.active} icon={UserCheck} tone="emerald" loading={!usersLoaded} />
+        <KpiCard label={stats.inactive === 1 ? 'Inactive User' : 'Inactive Users'} value={stats.inactive} icon={UserX} tone="rose" loading={!usersLoaded} />
+        <KpiCard label={stats.admins === 1 ? 'Administrator' : 'Administrators'} value={stats.admins} icon={Shield} tone="purple" loading={!usersLoaded} />
       </div>
 
       {/* ── Search & Filter Bar ────────────────────────────────── */}
@@ -938,7 +938,7 @@ export function UsersPage() {
                 setSelectedRole(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {uniqueRoles.map((r) => (
                 <option key={r} value={r}>
@@ -946,7 +946,6 @@ export function UsersPage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Department Dropdown */}
@@ -957,7 +956,7 @@ export function UsersPage() {
                 setSelectedDepartment(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {uniqueDepartments.map((d) => (
                 <option key={d} value={d}>
@@ -965,7 +964,6 @@ export function UsersPage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Status Dropdown */}
@@ -976,13 +974,12 @@ export function UsersPage() {
                 setSelectedStatus(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="All Status">All Status</option>
               <option value="Active">Active</option>
               <option value="Inactive">Inactive</option>
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Reset Button */}

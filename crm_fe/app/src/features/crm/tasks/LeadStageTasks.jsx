@@ -500,7 +500,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
             ? "Manage lead stages for your business follow-up process."
             : "Assign and manage tasks for each lead stage. When a lead moves to a stage, selected tasks are created automatically."
         }
-        breadcrumb={[{ label: 'CRM', path: '/crm/leads' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Stage Tasks' }]}
+        breadcrumb={[{ label: 'Dashboard', path: '/crm/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Stage Tasks' }]}
         actions={
           activeTab === "tasks" ? (
             <>

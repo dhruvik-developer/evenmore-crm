@@ -486,7 +486,7 @@ export default function DashboardView() {
                     <strong style={{ display: "block", fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.name}</strong>
                     <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
                       <span style={{ background: pill.bg, color: pill.fg, borderRadius: 99, padding: "2px 8px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", flexShrink: 0 }}>{l.status}</span>
-                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{l.createdOn} | {l.source} | {formatCurrency(l.amount || 0)}</span>
+                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{[l.createdOn, l.source, formatCurrency(l.amount || 0)].filter(Boolean).join(' | ')}</span>
                     </span>
                   </span>
                 </Link>

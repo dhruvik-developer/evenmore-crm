@@ -47,8 +47,9 @@ export default function MainLayout() {
     let timer;
     const apply = () => {
       // Page headings are h1 on some screens and h2 (PageHeader) on others.
-      const heading = document.querySelector('.content h1') || document.querySelector('.content h2');
-      const page = (heading?.textContent || '').trim().slice(0, 60);
+      const heading = document.querySelector('.content h1') || document.querySelector('.content h2') || document.querySelector('.content h3');
+      const fallbackTitle = pathname === '/crm/leads/create-form' ? 'Create Lead' : '';
+      const page = ((heading?.textContent || '').trim() || fallbackTitle).slice(0, 60);
       document.title = [page, brand.name].filter(Boolean).join(' · ') + (page || brand.name ? ' | ' : '') + 'Evenmore ERP';
       // Pages render lazily; look again briefly until the heading appears.
       if (!page && tries++ < 20) timer = setTimeout(apply, 250);
@@ -134,7 +135,7 @@ export default function MainLayout() {
       <NotificationsProvider>
         <div className="main-col">
           <Topbar />
-          <main id="main-content" className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
+          <main id="main-content" className={`content pb-24${isErpRoute ? ' erp-scope' : ''}`}>
             {isPlanExpired ? (
               <PlanExpiredGate />
             ) : (

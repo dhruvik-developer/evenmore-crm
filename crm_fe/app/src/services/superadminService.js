@@ -1,8 +1,8 @@
 import { api, buildQuery } from './api';
 
 export const superadminService = {
-  getDashboard() {
-    return api.get('/superadmin/dashboard/');
+  getDashboard(config) {
+    return api.get('/superadmin/dashboard/', config);
   },
 
   // Plans & Feature Pricing

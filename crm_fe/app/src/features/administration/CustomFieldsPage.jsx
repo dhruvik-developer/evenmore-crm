@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import { useAppStore } from '../../stores/appStore';
 import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { fetchCustomFields, createCustomField, deleteCustomField } from '../../services/upgradeService';
@@ -172,6 +173,7 @@ export default function CustomFieldsPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
+      <Breadcrumbs items={[{ label: 'Administration', path: '/administration/settings' }, { label: 'Custom Fields' }]} />
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-sm">
         <div>

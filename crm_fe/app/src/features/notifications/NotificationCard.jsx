@@ -76,7 +76,7 @@ export function NotificationCard({ notification, onOpen, onMarkRead }) {
           {/* Header Row: Title & Right-side Live or Date tag */}
           <div className="flex items-start justify-between gap-2">
             <h4 className="text-[13px] font-bold text-slate-800 dark:text-slate-100 leading-snug">
-              {n.title}
+              {String(n.title || '').replace(/\s*#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')}
             </h4>
             {n.isLive ? (
               <span className="shrink-0 flex items-center gap-1 text-[12px] font-semibold text-blue-600 dark:text-blue-400">
@@ -93,7 +93,7 @@ export function NotificationCard({ notification, onOpen, onMarkRead }) {
           {/* Description */}
           {n.desc && (
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              {n.desc}
+              {String(n.desc).replace(/\s*#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '')}
             </p>
           )}
 

@@ -121,6 +121,7 @@ export default function AttendanceReportPage() {
         title="Attendance Report"
         subtitle="Staff attendance summary, working hours, and attendance percentage across date ranges"
         breadcrumb={[
+          { label: 'Dashboard', path: '/crm/dashboard' },
           { label: 'HR', path: '/hrms/attendance/daily' },
           { label: 'Attendance', path: '/hrms/attendance/daily' },
           { label: 'Attendance Report' },

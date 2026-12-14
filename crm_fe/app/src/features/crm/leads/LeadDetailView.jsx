@@ -1212,7 +1212,7 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
                       item.type === 'sent' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-700'
                     }`}
                   >
-                    Email {item.type}
+                    {item.type === 'sent' ? 'Email Sent' : item.type === 'task' ? 'Task' : item.type === 'note' ? 'Note' : item.type}
                   </span>
                   <strong className="text-xs font-bold" style={{ color: 'var(--text)' }}>{item.title}</strong>
                 </div>
@@ -1669,7 +1669,7 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
       </div>
 
       <div className="flex items-center gap-2 px-4 sm:px-5 py-2.5 bg-slate-100/80 border-y border-slate-100">
-        <h4 className="text-[13px] font-bold text-slate-800">Tasks</h4>
+        <h4 className="text-[13px] font-bold text-slate-800">Completed Tasks</h4>
         <span className="min-w-5 h-5 px-1.5 grid place-items-center rounded bg-slate-500/80 text-white text-[11px] font-bold">{doneTasks.length}</span>
       </div>
       <div className="divide-y divide-slate-100">
@@ -3738,12 +3738,13 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   if (!viewLead && !lead) return null;
   const activeLeadData = viewLead ?? lead;
 
+  const quotationCount = detailCounts.quotations ?? detailCounts.estimates;
   const metrics = [
-    { label: 'Products', value: detailCounts.products, icon: ShoppingBag, color: '#ec4899', bg: '#fdf2f8' },
-    { label: 'Source', value: detailCounts.sources, icon: Globe, color: '#10b981', bg: '#f0fdf4' },
-    { label: 'Files', value: detailCounts.files, icon: FileStack, color: '#8b5cf6', bg: '#f5f3ff' },
-    ...(hasTasksReminders ? [{ label: 'Open Tasks', value: openTaskCount, icon: ListChecks, color: '#f59e0b', bg: '#fffbeb' }] : []),
-    { label: 'Quotations', value: detailCounts.quotations ?? detailCounts.estimates, icon: Receipt, color: '#06b6d4', bg: '#ecfeff' },
+    { label: detailCounts.products === 1 ? 'Product' : 'Products', value: detailCounts.products, icon: ShoppingBag, color: '#ec4899', bg: '#fdf2f8' },
+    { label: detailCounts.sources === 1 ? 'Source' : 'Sources', value: detailCounts.sources, icon: Globe, color: '#10b981', bg: '#f0fdf4' },
+    { label: detailCounts.files === 1 ? 'File' : 'Files', value: detailCounts.files, icon: FileStack, color: '#8b5cf6', bg: '#f5f3ff' },
+    ...(hasTasksReminders ? [{ label: openTaskCount === 1 ? 'Open Task' : 'Open Tasks', value: openTaskCount, icon: ListChecks, color: '#f59e0b', bg: '#fffbeb' }] : []),
+    { label: quotationCount === 1 ? 'Quotation' : 'Quotations', value: quotationCount, icon: Receipt, color: '#06b6d4', bg: '#ecfeff' },
   ];
 
   const handleConvert = async () => {

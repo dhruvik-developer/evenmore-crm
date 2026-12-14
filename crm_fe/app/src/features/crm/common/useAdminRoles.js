@@ -22,9 +22,11 @@ function loadRoleNames() {
     inflight = adminSync
       .pull('roles')
       .then((rows) => {
-        const names = (rows || [])
-          .filter((r) => r.isActive !== false && r.name)
-          .map((r) => r.name);
+        const names = [...new Set(
+          (rows || [])
+            .filter((r) => r.isActive !== false && r.name)
+            .map((r) => r.name)
+        )];
         if (names.length) cached = names;
         return names;
       })
@@ -57,5 +59,6 @@ export function useAdminRoleNames() {
  * silently blanks it.
  */
 export function roleOptionNames(names, current) {
-  return current && !names.includes(current) ? [...names, current] : names;
+  const unique = [...new Set(names || [])];
+  return current && !unique.includes(current) ? [...unique, current] : unique;
 }

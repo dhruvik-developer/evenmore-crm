@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import {
   Webhook,
   Send,
@@ -53,6 +54,15 @@ export default function WebhooksPage() {
   const [submitting, setSubmitting] = useState(false);
   const [pingingId, setPingingId] = useState(null);
   const [selectedWebhookLogs, setSelectedWebhookLogs] = useState(null);
+
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
 
   // New webhook form
   const [newHook, setNewHook] = useState({
@@ -207,6 +217,7 @@ export default function WebhooksPage() {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6 min-w-0">
+      <Breadcrumbs items={[{ label: 'Settings', path: '/administration/settings' }, { label: 'Webhooks' }]} />
       {/* Header */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-card p-4 sm:p-6 rounded-xl border border-border shadow-sm">
         <div className="min-w-0">

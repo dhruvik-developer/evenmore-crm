@@ -94,8 +94,8 @@ function CheckboxSection({ title, items, selected, onToggle, defaultOpen = true 
             </div>
           </div>
 
-          {filteredItems.length === 0 && filterText.trim() && (
-            <div className="no-matches">No matching options</div>
+          {filteredItems.length === 0 && (
+            <div className="no-matches">{filterText.trim() ? 'No matching options' : 'No options available'}</div>
           )}
 
           {filteredItems.map((item) => {

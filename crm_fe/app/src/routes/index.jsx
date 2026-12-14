@@ -217,6 +217,7 @@ const router = createBrowserRouter([
       { path: 'crm/stage-tasks', element: <Page component={StageTasksPage} /> },
       { path: 'crm/contracts', element: <Page component={ContractsPage} /> },
       { path: 'crm/contracts/:id', element: <Page component={ContractDetailPage} /> },
+      { path: 'crm/projects', element: <Navigate to="/crm/contracts" replace /> },
       { path: 'crm/projects/:id', element: <Page component={ProjectDetailPage} /> },
       { path: 'crm/deals', element: <Page component={DealsPage} /> },
       { path: 'crm/user-allocation', element: <Page component={UserAllocationPage} /> },
@@ -232,6 +233,8 @@ const router = createBrowserRouter([
 
       // ── Staff Details & HRMS ──────────────────────────────
       { path: 'staff', element: <Page component={UsersPage} /> },
+      { path: 'hrms', element: <Navigate to="/hrms/attendance/daily" replace /> },
+      { path: 'hrms/dashboard', element: <Navigate to="/hrms/attendance/daily" replace /> },
       { path: 'hrms/attendance', element: <Navigate to="/hrms/attendance/daily" replace /> },
       { path: 'hrms/attendance/daily', element: <Page component={DailyAttendancePage} /> },
       { path: 'hrms/attendance/report', element: <Page component={AttendanceReportPage} /> },

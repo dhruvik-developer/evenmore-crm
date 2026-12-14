@@ -1146,9 +1146,10 @@ export default function DealsPage() {
       {viewMode === 'kanban' ? (
         <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
           {STAGES.map((st, idx) => {
-            const items = filteredDeals.filter((d) =>
-              idx === 0 ? (d.stage === st || !STAGES.includes(d.stage)) : d.stage === st
-            );
+            const items = filteredDeals.filter((d) => {
+              const stName = String(d.stage || '').trim();
+              return idx === 0 ? (stName === st || !STAGES.includes(stName)) : stName === st;
+            });
             const stageStyle = STAGE_STYLES[st] || {
               title: st,
               icon: FileText,

@@ -46,7 +46,7 @@ export function Breadcrumbs({ items = [] }) {
 
 const INVENTORY = { label: 'Inventory', path: '/inventory/items' };
 const ORGANIZATION = { label: 'Organization', path: '/organization/org-chart' };
-const HRMS = { label: 'HRMS', path: '/hrms/dashboard' };
+const HRMS = { label: 'HRMS', path: '/hrms/attendance/daily' };
 
 /**
  * Screens whose own header carries no breadcrumb (BUG-084). The shell draws
@@ -72,7 +72,6 @@ const ROUTE_TRAILS = {
   '/organization/departments': [ORGANIZATION, { label: 'Departments' }],
   '/organization/designations': [ORGANIZATION, { label: 'Designations' }],
   '/organization/locations': [ORGANIZATION, { label: 'Locations' }],
-  '/hrms/leave': [HRMS, { label: 'Leave' }],
   '/hrms/payroll': [HRMS, { label: 'Payroll' }],
   '/hrms/attendance/mark': [HRMS, { label: 'Attendance', path: '/hrms/attendance' }, { label: 'Mark Attendance' }],
   '/hrms/hr-admin': [HRMS, { label: 'HR Admin' }],

@@ -49,6 +49,15 @@ export default function RenewPlanModal({ isOpen, onClose }) {
     };
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const sub = tenantSubscription || {};
@@ -80,8 +89,8 @@ export default function RenewPlanModal({ isOpen, onClose }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-lg overflow-hidden">
+    <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label="Plan Renewal" onClick={(e) => e.stopPropagation()} className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary-text flex items-center justify-center">
@@ -170,7 +179,7 @@ export default function RenewPlanModal({ isOpen, onClose }) {
                 Renewal Request Pending Confirmation
               </div>
               <p className="text-xs text-text-secondary leading-relaxed">
-                Your request to renew <strong>{pending.planName}</strong> ({pending.billingCycle}) was sent to the SuperAdmin portal
+                Your request for the <strong>{pending.planName}</strong> ({pending.billingCycle}) plan was sent to the SuperAdmin portal
                 {pending.createdAt ? ` on ${new Date(pending.createdAt).toLocaleDateString('en-IN')}` : ''}.
                 Your plan will be renewed as soon as the SuperAdmin confirms it.
               </p>

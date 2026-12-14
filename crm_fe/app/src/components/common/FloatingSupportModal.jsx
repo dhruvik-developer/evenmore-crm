@@ -151,8 +151,7 @@ export function FloatingSupportModal() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
         const y = window.scrollY;
-        const atEnd = window.innerHeight + y >= document.documentElement.scrollHeight - 96;
-        if (y < 80 || atEnd) setTucked(false);
+        if (y < 80) setTucked(false);
         else if (y > lastY + 4) setTucked(true);
         else if (y < lastY - 4) setTucked(false);
         lastY = y;
@@ -247,14 +246,14 @@ export function FloatingSupportModal() {
   }
 
   return (
-    <div className="floating-support fixed bottom-3 right-3 sm:bottom-5 sm:right-5 z-30 font-sans" ref={modalRef}>
-      {/* Floating trigger: a compact round icon button (label in the tooltip),
-          small enough not to sit over page controls. */}
+    <div className="floating-support fixed bottom-16 right-0 z-30 font-sans" ref={modalRef}>
+      {/* Floating trigger: a compact docked right-edge tab (label in the tooltip),
+          positioned clear of bottom-right pagination and table action columns. */}
       {!isOpen && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className={`floating-support-btn relative flex items-center justify-center w-9 h-9 sm:w-10 sm:h-10 rounded-full${tucked ? ' translate-y-16 opacity-0 pointer-events-none' : ''} bg-gradient-to-br from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg hover:shadow-xl active:scale-95 transition duration-200 cursor-pointer ring-2 ring-white/40`}
+          className={`floating-support-btn relative flex items-center justify-center w-9 h-9 rounded-l-full${tucked ? ' translate-x-10 opacity-0 pointer-events-none' : ''} bg-gradient-to-br from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg hover:shadow-xl active:scale-95 transition duration-200 cursor-pointer ring-2 ring-white/40`}
           aria-label="Need help? Contact support"
           tabIndex={tucked ? -1 : undefined}
           title="Need help? Contact support"

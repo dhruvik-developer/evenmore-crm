@@ -631,7 +631,7 @@ export default function LeadFormBuilder({
             <div>
               <h3 className="text-sm font-bold text-slate-900 tracking-tight">Form Layout</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Click any field from the left panel to add it into the selected section.
+                Click any field from the field palette to add it into the selected section.
               </p>
             </div>
             <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">

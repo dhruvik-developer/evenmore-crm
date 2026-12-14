@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X, Download, BookOpen } from "lucide-react";
 import { guideImageUrl } from "../../../utils/guideImageUrl";
 
@@ -135,6 +135,14 @@ function downloadGuidePdf(lang, variant) {
 
 export default function LeadGuideModal({ isOpen, onClose, variant = "lead" }) {
   const [lang, setLang] = useState("en");
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose?.();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
   if (!isOpen) return null;
   const guides = variant === "form" ? FORM_GUIDES : GUIDES;
   const images = STEP_IMAGES[variant] || STEP_IMAGES.lead;
