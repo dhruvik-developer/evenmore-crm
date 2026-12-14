@@ -45,6 +45,7 @@ import {
   Printer,
   Info,
   AlertCircle,
+  ShoppingCart,
 } from 'lucide-react';
 
 import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';

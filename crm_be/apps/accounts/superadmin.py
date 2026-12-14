@@ -1378,6 +1378,9 @@ class SuperAdminTenantIntegrationsView(APIView):
                 raise NotFound("Tenant not found.")
 
             with transaction.atomic():
+                from apps.crm.integrations.services import ensure_account_not_claimed
+
+                ensure_account_not_claimed(provider, external_account_id, client_id)
                 existing = LeadSourceIntegration.objects.filter(
                     client_id=client_id,
                     provider=provider,
@@ -1534,7 +1537,12 @@ class SuperAdminSetIntegrationCredentialsView(APIView):
                 update_fields.append("settings")
 
             item.is_active = bool(request.data.get("is_active", True))
-            item.save(update_fields=update_fields)
+            with transaction.atomic():
+                if item.is_active or "external_account_id" in update_fields:
+                    from apps.crm.integrations.services import ensure_account_not_claimed
+
+                    ensure_account_not_claimed(item.provider, item.external_account_id, client_id)
+                item.save(update_fields=update_fields)
 
         return Response({
             "id": str(item.id),
@@ -1568,7 +1576,12 @@ class SuperAdminToggleIntegrationView(APIView):
                 raise NotFound("Integration not found for this tenant.")
 
             item.is_active = is_active
-            item.save(update_fields=["is_active", "updated_at"])
+            with transaction.atomic():
+                if is_active:
+                    from apps.crm.integrations.services import ensure_account_not_claimed
+
+                    ensure_account_not_claimed(item.provider, item.external_account_id, client_id)
+                item.save(update_fields=["is_active", "updated_at"])
 
         return Response({
             "id": str(item.id),

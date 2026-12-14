@@ -1,11 +1,14 @@
 """
 Provider adapter interface and standard normalized data structures.
 """
+import logging
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 from django.http import HttpRequest, HttpResponse
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -193,12 +196,20 @@ def verify_shared_secret_or_token(
         if global_secret and any(hmac.compare_digest(c, global_secret) for c in candidates):
             return True
 
-    active_rows = LeadSourceIntegration.objects.filter(
-        provider=provider_key,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).select_related("client")
+    from apps.core.tenancy import bypass_rls_context
 
+    # The webhook has no tenant yet -- finding it is the point -- so the lookup
+    # spans tenants.
+    with bypass_rls_context():
+        active_rows = list(
+            LeadSourceIntegration.objects.filter(
+                provider=provider_key,
+                is_active=True,
+                deleted_at__isnull=True,
+            ).select_related("client")
+        )
+
+    matched = None
     for row in active_rows:
         settings_dict = row.settings if isinstance(row.settings, dict) else {}
         row_secrets: List[str] = []
@@ -209,11 +220,20 @@ def verify_shared_secret_or_token(
             if creds.get(key_name):
                 row_secrets.append(str(creds[key_name]).strip())
 
-        for sec in row_secrets:
-            if sec and any(hmac.compare_digest(c, sec) for c in candidates):
-                request._resolved_integration = row
-                return True
+        if any(sec and any(hmac.compare_digest(c, sec) for c in candidates) for sec in row_secrets):
+            if matched is not None and matched.client_id != row.client_id:
+                # The same secret is saved in two tenants: there is no safe
+                # way to tell whose lead this is, so refuse it.
+                logger.error(
+                    "Refusing %s webhook: its secret matches integrations in more than one tenant",
+                    provider_key,
+                )
+                return False
+            matched = matched or row
 
+    if matched is not None:
+        request._resolved_integration = matched
+        return True
     return False
 
 

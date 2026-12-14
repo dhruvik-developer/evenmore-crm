@@ -4,6 +4,7 @@ Generic webhook view for provider-agnostic lead ingestion.
 """
 import logging
 import secrets
+from django.db import transaction
 from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.utils import timezone
@@ -31,6 +32,7 @@ from .registry import get_provider
 from .crypto import decrypt_credentials, encrypt_credentials
 from .services import (
     dispatch_lead_events,
+    ensure_account_not_claimed,
     record_inbound_event,
     resolve_integration,
     sync_integration_leads,
@@ -437,7 +439,8 @@ class LeadSourceIntegrationViewSet(ViewSet):
         }
         encrypted = encrypt_credentials(cleaned_creds) if cleaned_creds else ""
 
-        with tenant_context(client_id):
+        with transaction.atomic(), tenant_context(client_id):
+            ensure_account_not_claimed(provider, external_account_id, client_id)
             existing = LeadSourceIntegration.objects.filter(
                 client_id=client_id,
                 provider=provider,
@@ -483,7 +486,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
 
     def partial_update(self, request, pk=None):
         client_id = request.client_id
-        with tenant_context(client_id):
+        with transaction.atomic(), tenant_context(client_id):
             item = LeadSourceIntegration.objects.filter(
                 id=pk, client_id=client_id, deleted_at__isnull=True
             ).first()
@@ -529,6 +532,8 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 fields.append("is_active")
 
             if fields:
+                if "external_account_id" in fields or ("is_active" in fields and item.is_active):
+                    ensure_account_not_claimed(item.provider, item.external_account_id, client_id)
                 fields.append("updated_at")
                 item.save(update_fields=fields)
 

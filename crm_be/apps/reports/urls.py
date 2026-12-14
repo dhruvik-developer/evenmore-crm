@@ -14,7 +14,6 @@ report_urlpatterns = [
 ]
 
 dashboard_urlpatterns = [
-    path("", views.MainDashboardView.as_view(), name="dashboard"),
     path("kpis/", dashboard_kpis.DashboardKpisView.as_view(), name="dashboard-kpis"),
 ]
 

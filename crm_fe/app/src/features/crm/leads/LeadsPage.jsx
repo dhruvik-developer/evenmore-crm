@@ -190,6 +190,20 @@ export default function LeadsPage() {
   const refresh = useCrmStore((s) => s.refresh);
   const [searchParams, setSearchParams] = useSearchParams();
 
+  // Leads also arrive without anyone here creating them -- from the lead
+  // integrations' webhooks and public forms -- and nothing pushes those to the
+  // browser. Re-read on opening the page and when the tab comes back into
+  // view, so they show without a full reload.
+  useEffect(() => {
+    if (!refresh) return undefined;
+    refresh('leads');
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh('leads');
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refresh]);
+
   useEffect(() => {
     if (searchParams.get('openCreate') === 'true') {
       setIsCreateLeadOpen(true);

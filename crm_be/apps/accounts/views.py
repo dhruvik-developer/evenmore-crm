@@ -1016,21 +1016,31 @@ class UserViewSet(TenantModelViewSet):
         require_permission(self.request.user, "reset_staff_password")
 
     def create(self, request, *args, **kwargs):
-        if not request.user.is_superuser:
-            raise PermissionDenied(
-                "Only Super Admin can add new employees via the Admin Portal.",
-                code="SUPERUSER_ONLY",
-            )
-        # Enforce plan user-seat limit before creating a new user.
+        # A tenant admin (``create_staff``, checked by ``permission_map``) adds
+        # their own employees; the plan's seat limit is the ceiling. Checked
+        # here to fail fast, and again under a lock in ``perform_create``.
+        self._check_seat_limit()
+        return super().create(request, *args, **kwargs)
+
+    def _check_seat_limit(self, *, lock=False):
+        from .models import Client
         from .plans import check_user_seat_limit
 
-        allowed, reason = check_user_seat_limit(request.user.client)
+        clients = Client.objects.filter(pk=self.get_client_id())
+        if lock:
+            # Serialise concurrent creates in one tenant so two requests
+            # cannot both take the last free seat.
+            clients = clients.select_for_update()
+        client = clients.first()
+        if client is None:
+            raise NotFound()
+        allowed, reason = check_user_seat_limit(client)
         if not allowed:
             raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
-        return super().create(request, *args, **kwargs)
 
     @transaction.atomic
     def perform_create(self, serializer):
+        self._check_seat_limit(lock=True)
         self._guard_role(serializer.validated_data.get("role"))
         user = super().perform_create(serializer)
         self._link_employee(user, created=True)
@@ -1045,6 +1055,12 @@ class UserViewSet(TenantModelViewSet):
             if (new_role.pk if new_role else None) != instance.role_id:
                 self._guard_role(new_role)
         self._guard_password(instance, serializer.validated_data)
+        if (
+            serializer.validated_data.get("status") == "Active"
+            and instance.status != "Active"
+        ):
+            # Reactivating takes a seat, like creating does.
+            self._check_seat_limit(lock=True)
         before = user_link.capture(instance, user_link.USER_FIELDS) if user_link else None
         previous_employee = instance.employee_id
         user = super().perform_update(serializer)
@@ -1114,9 +1130,12 @@ class UserViewSet(TenantModelViewSet):
     def activate(self, request, pk=None):
         user = self.get_object()
         self._guard_target(user)
-        user.status = "Active"
-        user.is_active = True
-        user.save(update_fields=["status", "is_active"])
+        with transaction.atomic():
+            if user.status != "Active":
+                self._check_seat_limit(lock=True)
+            user.status = "Active"
+            user.is_active = True
+            user.save(update_fields=["status", "is_active"])
         self.write_audit("activate", user, description="Account activated")
         return Response(self.get_serializer(user).data)
 

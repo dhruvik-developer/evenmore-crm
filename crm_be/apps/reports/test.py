@@ -146,6 +146,25 @@ class DashboardKpiApiTests(ReportsBase):
     def test_unauthenticated_is_401(self):
         self.assertEqual(APIClient().get("/api/v1/dashboard/kpis/").status_code, 401)
 
+    def test_superuser_kpis_do_not_reach_removed_erp_modules(self):
+        # A superuser passes every permission check, so it used to reach the
+        # inventory/PMS/accounts blocks, whose modules are gone: a 500.
+        root = User.objects.create_user(
+            email="root@reports.test", password="Pass-12345!", client=self.tenant, name="Root",
+        )
+        root.is_superuser = True
+        root.save(update_fields=["is_superuser"])
+        resp = as_user(root).get("/api/v1/dashboard/kpis/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(set(resp.json()["sections"]), {"crmCalling", "crmLeads"})
+
+    def test_every_listed_report_runs(self):
+        listed = self.api.get("/api/v1/reports/").json()["results"]
+        self.assertTrue(listed)
+        for report in listed:
+            resp = self.api.get(f"/api/v1/reports/{report['key']}/")
+            self.assertEqual(resp.status_code, 200, f"{report['key']}: {resp.content[:200]}")
+
 
 # =====================================================================
 # Public lead forms

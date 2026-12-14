@@ -311,14 +311,16 @@ class RbacApiTests(AccountsBase):
         self.assertEqual(resp.json()["code"], "RSL")
         self.assertEqual(resp.json()["permissions"], ["view_lead"])
 
-    def test_tenant_admin_cannot_create_user_and_superadmin_can_via_portal(self):
+    def test_tenant_admin_and_superadmin_can_both_create_users(self):
         em_role = Role.objects.get(client=self.tenant, code="EM")
-        denied = as_user(self.admin).post(
+        # A tenant admin adds their own employees (within the plan's seats).
+        own = as_user(self.admin).post(
             f"{API}/admin/users/",
-            {"name": "Ravi", "email": "ravi@acc.test", "roleId": str(em_role.id)},
+            {"name": "Asha", "email": "asha@acc.test", "roleId": str(em_role.id)},
             format="json",
         )
-        self.assertEqual(denied.status_code, 403, denied.content)
+        self.assertEqual(own.status_code, 201, own.content)
+        self.assertEqual(User.objects.get(email="asha@acc.test").client_id, self.tenant.id)
 
         superadmin = User.objects.create_superuser(
             email="superadmin-usercreate@acc.test",

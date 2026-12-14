@@ -2441,6 +2441,23 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
     ordering = ["-recorded_at"]
     permission_map = {"read": [("view_user_locations", "view_staff")]}
 
+    @staticmethod
+    def tracks_team(user):
+        """Who sees (and records) the whole team's locations. Everyone else --
+        the Sales Person and Telecaller roles hold ``view_staff`` only for the
+        HR screens -- sees just their own trail."""
+        return bool(
+            getattr(user, "is_superuser", False)
+            or access.is_admin(user)
+            or has_permission(user, ("view_user_locations", "manage_user_allocations"))
+        )
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if not self.tracks_team(self.request.user):
+            queryset = queryset.filter(user=self.request.user)
+        return queryset
+
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
         on_date = self.request.query_params.get("date")
@@ -2461,9 +2478,25 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
                 "Latitude and longitude are required.",
                 field_errors={"lat": ["Provide both lat and lng."]},
             )
+        user_id = request.data.get("userId") or request.user.id
+        if str(user_id) != str(request.user.id):
+            # Recording someone else's position is a manager's action, and the
+            # person must belong to this tenant.
+            if not self.tracks_team(request.user):
+                raise PermissionDenied(
+                    "You can only share your own location.", code="view_user_locations"
+                )
+            from apps.accounts.models import User
+
+            if not User.objects.filter(
+                pk=user_id, client_id=request.client_id, deleted_at__isnull=True
+            ).exists():
+                raise ValidationFailed(
+                    "Unknown user.", field_errors={"userId": ["Not a user in this workspace."]}
+                )
         row = UserLocation.objects.create(
             client_id=request.client_id,
-            user_id=request.data.get("userId") or request.user.id,
+            user_id=user_id,
             latitude=lat,
             longitude=lng,
             accuracy=request.data.get("accuracy"),

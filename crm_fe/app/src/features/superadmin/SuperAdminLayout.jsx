@@ -55,16 +55,18 @@ export default function SuperAdminLayout() {
     };
   }, [menuOpen]);
 
-  if (currentUser && !currentUser.isSuperuser) {
-    return <Navigate to="/crm/dashboard" replace />;
-  }
-
   const activeItem =
     NAV_ITEMS.find((item) => location.pathname.startsWith(item.to)) || NAV_ITEMS[0];
 
   useEffect(() => {
     document.title = `${activeItem.label} · SuperAdmin · Evenmore CRM`;
   }, [activeItem.label]);
+
+  // After every hook: an early return above a hook changes the hook order
+  // between renders and React throws.
+  if (currentUser && !currentUser.isSuperuser) {
+    return <Navigate to="/crm/dashboard" replace />;
+  }
 
   const initials = (currentUser?.name || 'Admin')
     .split(' ')

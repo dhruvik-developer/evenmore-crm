@@ -340,9 +340,11 @@ export function UsersPage() {
     grantedPermissions.includes('manage_roles')
   );
   const canManageRoles = hasRolesPlan && isAdmin && grantedPermissions.includes('manage_roles');
-  // Only a super admin may add new staff. A tenant admin can view & edit
-  // existing staff (e.g. birthdate for greetings) but cannot create users.
-  const canCreateStaff = hasAdminPlan && currentUser?.isSuperuser;
+  // A tenant admin (or anyone granted `create_staff`) adds their own
+  // employees. The server enforces the permission and the plan's seat limit.
+  const canCreateStaff = hasAdminPlan && Boolean(
+    currentUser?.isSuperuser || grantedPermissions.includes('create_staff')
+  );
 
   // The permission catalogue the server will actually enforce.
   const [permissionModules, setPermissionModules] = useState([]);
@@ -899,7 +901,7 @@ export function UsersPage() {
         text={
           canCreateStaff
             ? 'Create user accounts, assign roles and manage active or inactive status. Keep team details up to date so each person has the right access for their responsibilities.'
-            : 'View team members, assign roles and manage active or inactive status. New employees are added by Super Admin via the Admin Portal.'
+            : 'View team members, assign roles and manage active or inactive status. Ask an administrator to add new employees.'
         }
       />
 
@@ -914,7 +916,9 @@ export function UsersPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-soft border border-border text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-bold text-text">
-              Plan Staff Seats: {tenantSubscription.activeUsers ?? stats.active} / {tenantSubscription.totalAllowedUsers}
+              {/* The live list once loaded: the session's count is a login-time
+                  snapshot and goes stale as users are added or deactivated. */}
+              Plan Staff Seats: {usersLoaded ? stats.active : (tenantSubscription.activeUsers ?? stats.active)} / {tenantSubscription.totalAllowedUsers}
             </span>
             <span className="text-muted">
               ({tenantSubscription.maxUsers} included

@@ -14,7 +14,7 @@ from django.utils import timezone
 from apps.accounts.models import Client, User
 from apps.accounts.plans import is_integration_allowed_for_client
 from apps.core.numbering import allocate_number
-from apps.core.tenancy import tenant_context
+from apps.core.tenancy import bypass_rls_context, tenant_context
 from apps.core.validators import validate_email_format, validate_phone_number
 from apps.crm.models import Lead, LeadSourceIntegration, LeadWebhookEvent, Source, Stage
 from apps.crm.services import run_stage_automation
@@ -52,16 +52,85 @@ def clean_email_safe(raw_email: Optional[str]) -> Optional[str]:
 
 def resolve_integration(provider_key: str, external_account_id: Optional[str]) -> Optional[LeadSourceIntegration]:
     """
-    Finds an active integration by provider and external account id (e.g. Meta Page ID).
+    Finds the active integration that owns an external account (e.g. Meta Page ID).
+
+    Inbound webhooks carry no tenant, so this looks across tenants (bypassing
+    RLS). An account must belong to exactly one tenant: if more than one tenant
+    has it connected, the lead is refused rather than handed to whichever row
+    the database returns first.
     """
     if not external_account_id:
         return None
-    return LeadSourceIntegration.objects.filter(
-        provider=provider_key,
-        external_account_id=str(external_account_id),
-        is_active=True,
-        deleted_at__isnull=True,
-    ).select_related("client").first()
+    with bypass_rls_context():
+        rows = list(
+            LeadSourceIntegration.objects.filter(
+                provider=provider_key,
+                external_account_id=str(external_account_id),
+                is_active=True,
+                deleted_at__isnull=True,
+            ).select_related("client")[:2]
+        )
+    if not rows:
+        return None
+    if len({row.client_id for row in rows}) > 1:
+        logger.error(
+            "Refusing to route %s lead for external_account_id=%s: the account is "
+            "connected in more than one tenant",
+            provider_key,
+            external_account_id,
+        )
+        return None
+    return rows[0]
+
+
+def find_account_owner_elsewhere(
+    provider_key: str,
+    external_account_id: Optional[str],
+    client_id,
+) -> Optional[LeadSourceIntegration]:
+    """Another tenant's live integration for the same provider account, if any.
+
+    Inactive rows count too: re-activating one later must not create a
+    second owner. An empty account id is never a conflict (token-routed
+    providers leave it blank).
+    """
+    account = str(external_account_id or "").strip()
+    if not account:
+        return None
+    with bypass_rls_context():
+        return (
+            LeadSourceIntegration.objects.filter(
+                provider=provider_key,
+                external_account_id=account,
+                deleted_at__isnull=True,
+            )
+            .exclude(client_id=client_id)
+            .first()
+        )
+
+
+def ensure_account_not_claimed(provider_key: str, external_account_id: Optional[str], client_id) -> None:
+    """Raise 409 when another tenant already connected this provider account."""
+    from django.db import connection
+
+    from apps.core.exceptions import Conflict
+
+    account = str(external_account_id or "").strip()
+    if account and connection.vendor == "postgresql" and connection.in_atomic_block:
+        # Two tenants connecting the same account at once would both pass the
+        # check below; serialise them on the account until commit.
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "select pg_advisory_xact_lock(hashtext(%s))",
+                [f"lead-integration:{provider_key}:{account}"],
+            )
+    if find_account_owner_elsewhere(provider_key, external_account_id, client_id):
+        raise Conflict(
+            "This account is already connected to another workspace. "
+            "Disconnect it there first, or contact support.",
+            code="INTEGRATION_ACCOUNT_IN_USE",
+            detail=f"{provider_key} account '{external_account_id}' belongs to another tenant.",
+        )
 
 
 def record_inbound_event(
