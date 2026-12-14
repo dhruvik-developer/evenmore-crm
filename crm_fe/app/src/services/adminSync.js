@@ -19,7 +19,7 @@ export const ADMIN_RESOURCES = {
       name: u.name,
       email: u.email || undefined,
       phone: u.phone || undefined,
-      roleId: u.roleId || undefined,
+      roleId: u.roleId !== undefined ? (u.roleId || null) : undefined,
       department: u.department || undefined,
       partyId: u.partyId !== undefined ? (u.partyId || null) : undefined,
       location: u.location || undefined,

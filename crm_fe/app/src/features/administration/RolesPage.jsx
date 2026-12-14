@@ -74,6 +74,10 @@ export function RolesPage() {
   // `/admin/users/` query), so the two screens never disagree (BUG-055).
   // Summing the roles' user counts left out users with no role.
   const [userStats, setUserStats] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [savingUserId, setSavingUserId] = useState(null);
 
   // The server refuses role changes without `manage_roles`; the screen only
   // follows suit so nobody fills in a form that cannot be saved.
@@ -83,6 +87,16 @@ export function RolesPage() {
     currentUser?.isSuperuser ||
     currentUser?.isAdmin ||
     grantedPermissions.includes('manage_roles')
+  );
+  const canViewUsers = Boolean(
+    currentUser?.isSuperuser ||
+    currentUser?.isAdmin ||
+    grantedPermissions.includes('view_staff')
+  );
+  const canEditUsers = Boolean(
+    currentUser?.isSuperuser ||
+    currentUser?.isAdmin ||
+    grantedPermissions.includes('edit_staff')
   );
 
   useEffect(() => {
@@ -106,8 +120,15 @@ export function RolesPage() {
     pullUserStats().then((body) => {
       if (!cancelled && body && typeof body === 'object') setUserStats(body);
     });
+    if (canViewUsers) {
+      adminSync.pull('users').then((rows) => {
+        if (!cancelled && Array.isArray(rows)) {
+          setUsers(rows.filter((u) => !u.isCustomer));
+        }
+      });
+    }
     return () => { cancelled = true; };
-  }, [reloadKey]);
+  }, [reloadKey, canViewUsers]);
 
   const [roleSearchQuery, setRoleSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -127,6 +148,11 @@ export function RolesPage() {
     setIsDeactivateModalOpen(false);
     setRoleToDeactivate(null);
   });
+  const assignDialog = useDialogA11y(isAssignModalOpen, () => {
+    if (savingUserId) return;
+    setIsAssignModalOpen(false);
+    setEmployeeSearch('');
+  });
 
   const [editingRoleName, setEditingRoleName] = useState('');
   const [editingDescription, setEditingDescription] = useState('');
@@ -145,6 +171,28 @@ export function RolesPage() {
   const activeRole = useMemo(() => {
     return roles.find((r) => r.id === selectedRoleId) || roles[0] || null;
   }, [roles, selectedRoleId]);
+
+  const usersByRoleId = useMemo(() => {
+    const map = {};
+    for (const u of users) {
+      if (!u.roleId) continue;
+      if (!map[u.roleId]) map[u.roleId] = [];
+      map[u.roleId].push(u);
+    }
+    return map;
+  }, [users]);
+
+  const activeRoleUsers = useMemo(() => {
+    return activeRole ? (usersByRoleId[activeRole.id] || []) : [];
+  }, [activeRole, usersByRoleId]);
+
+  const filteredModalUsers = useMemo(() => {
+    const q = lower(employeeSearch).trim();
+    if (!q) return users;
+    return users.filter(
+      (u) => lower(u.name).includes(q) || lower(u.email).includes(q) || lower(u.role).includes(q)
+    );
+  }, [users, employeeSearch]);
 
   // Opening a role (or its saved copy coming back) starts the editor from
   // exactly what the server holds.
@@ -362,6 +410,35 @@ export function RolesPage() {
     }
   };
 
+  const handleSetUserRole = async (targetUser, nextRoleId) => {
+    if (!canEditUsers || savingUserId) return;
+    setSavingUserId(targetUser.id);
+    try {
+      const updated = await adminSync.update('users', targetUser.id, { roleId: nextRoleId });
+      if (!updated) return;
+      setUsers((prev) => prev.map((u) => (u.id === targetUser.id ? updated : u)));
+      adminSync.pull('roles').then((rows) => {
+        if (Array.isArray(rows)) setRoles(rows);
+      });
+      if (targetUser.id === currentUser?.id) {
+        try {
+          const me = await fetchMe();
+          if (me.user) useAppStore.getState().setCurrentUser(me.user);
+        } catch {
+          // ignore session refresh failure
+        }
+      }
+      const actionLabel = nextRoleId
+        ? `Assigned ${updated.name || targetUser.email} to "${activeRole?.name || 'role'}".`
+        : `Removed ${updated.name || targetUser.email} from "${activeRole?.name || 'role'}".`;
+      showNotification(actionLabel);
+    } catch (err) {
+      showNotification(`Could not update employee role — ${describeError(err)}`);
+    } finally {
+      setSavingUserId(null);
+    }
+  };
+
   const handleCreateNewRole = async (name, description, copyFromId) => {
     if (!name.trim()) return;
     const source = roles.find((r) => r.id === copyFromId);
@@ -521,6 +598,12 @@ export function RolesPage() {
                         <span className="whitespace-nowrap tabular-nums">{r.userCount} {r.userCount === 1 ? 'user' : 'users'} · {(r.permissions || []).length} permissions</span>
                         {r.isSystem && <span className="text-[11px] font-semibold uppercase text-slate-400">System</span>}
                       </p>
+                      {(usersByRoleId[r.id]?.length > 0) && (
+                        <p className="text-[11px] text-slate-500 truncate mt-0.5" title={usersByRoleId[r.id].map((u) => u.name || u.email).join(', ')}>
+                          {usersByRoleId[r.id].slice(0, 3).map((u) => u.name || u.email).join(', ')}
+                          {usersByRoleId[r.id].length > 3 ? ` +${usersByRoleId[r.id].length - 3} more` : ''}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -751,6 +834,62 @@ export function RolesPage() {
             </div>
           </div>
 
+          {canViewUsers && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Users size={15} className="text-slate-500" />
+                  <h4 className="text-xs font-bold text-slate-800">
+                    Assigned Employees ({activeRoleUsers.length})
+                  </h4>
+                </div>
+                {canEditUsers && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEmployeeSearch('');
+                      setIsAssignModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                  >
+                    <Edit2 size={12} className="text-blue-600" />
+                    <span>Edit Employees</span>
+                  </button>
+                )}
+              </div>
+
+              {activeRoleUsers.length === 0 ? (
+                <p className="text-xs text-slate-400">No employees assigned to this role yet.</p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {activeRoleUsers.map((u) => (
+                    <span
+                      key={u.id}
+                      className="inline-flex items-center gap-1.5 pl-2.5 pr-2 py-1 rounded-lg bg-white border border-slate-200 text-xs text-slate-700 shadow-2xs"
+                    >
+                      <span className="font-semibold text-slate-800">{u.name || u.email}</span>
+                      {u.email && u.name && (
+                        <span className="text-[11px] text-slate-400 hidden sm:inline">({u.email})</span>
+                      )}
+                      {canEditUsers && (
+                        <button
+                          type="button"
+                          disabled={savingUserId === u.id}
+                          onClick={() => handleSetUserRole(u, null)}
+                          title={`Remove ${u.name || u.email} from ${activeRole.name}`}
+                          aria-label={`Remove ${u.name || u.email} from ${activeRole.name}`}
+                          className="ml-0.5 p-0.5 rounded hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {catalogueLoaded ? (
             <PermissionPicker
               modules={catalogue}
@@ -824,6 +963,98 @@ export function RolesPage() {
         </div>
       )}
 
+      {isAssignModalOpen && activeRole && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+        >
+          <div
+            ref={assignDialog.ref}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={assignDialog.titleId}
+            tabIndex={-1}
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[80vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 id={assignDialog.titleId} className="text-base font-bold text-slate-900">
+                  Manage Employees — {activeRole.name}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Assign or remove employees for this role.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+                aria-label="Close"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="relative my-3">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={employeeSearch}
+                onChange={(e) => setEmployeeSearch(e.target.value)}
+                placeholder="Search employees by name, email, or role..."
+                className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-slate-100 flex-1 min-h-0 pr-1">
+              {filteredModalUsers.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-400">No employees match your search.</p>
+              ) : (
+                filteredModalUsers.map((u) => {
+                  const inThisRole = String(u.roleId) === String(activeRole.id);
+                  const isSavingThis = savingUserId === u.id;
+                  return (
+                    <div key={u.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 truncate">
+                          {u.name || u.email}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {u.email}{u.role && !inThisRole ? ` · Current: ${u.role}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(savingUserId)}
+                        onClick={() => handleSetUserRole(u, inThisRole ? null : activeRole.id)}
+                        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                          inThisRole
+                            ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100'
+                        }`}
+                      >
+                        {isSavingThis ? 'Saving…' : inThisRole ? 'Remove' : 'Assign'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end pt-3 mt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {isDeactivateModalOpen && roleToDeactivate && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
           <div {...deactivateDialog.dialogProps} className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-slate-100 max-h-[95vh] overflow-y-auto">
@@ -869,6 +1100,98 @@ export function RolesPage() {
               >
                 <PowerOff size={14} />
                 <span>{isDeactivating ? 'Deactivating…' : 'Yes, Deactivate Role'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isAssignModalOpen && activeRole && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+        >
+          <div
+            ref={assignDialog.ref}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={assignDialog.titleId}
+            tabIndex={-1}
+            className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg p-6 shadow-2xl animate-in fade-in zoom-in-95 duration-200 flex flex-col max-h-[80vh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-slate-100">
+              <div>
+                <h3 id={assignDialog.titleId} className="text-base font-bold text-slate-900">
+                  Manage Employees — {activeRole.name}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Assign or remove employees for this role.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+                aria-label="Close"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="relative my-3">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={employeeSearch}
+                onChange={(e) => setEmployeeSearch(e.target.value)}
+                placeholder="Search employees by name, email, or role..."
+                className="w-full pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </div>
+
+            <div className="overflow-y-auto divide-y divide-slate-100 flex-1 min-h-0 pr-1">
+              {filteredModalUsers.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-400">No employees match your search.</p>
+              ) : (
+                filteredModalUsers.map((u) => {
+                  const inThisRole = String(u.roleId) === String(activeRole.id);
+                  const isSavingThis = savingUserId === u.id;
+                  return (
+                    <div key={u.id} className="py-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-slate-800 truncate">
+                          {u.name || u.email}
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">
+                          {u.email}{u.role && !inThisRole ? ` · Current: ${u.role}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={Boolean(savingUserId)}
+                        onClick={() => handleSetUserRole(u, inThisRole ? null : activeRole.id)}
+                        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                          inThisRole
+                            ? 'bg-rose-50 text-rose-600 border border-rose-200 hover:bg-rose-100'
+                            : 'bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100'
+                        }`}
+                      >
+                        {isSavingThis ? 'Saving…' : inThisRole ? 'Remove' : 'Assign'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end pt-3 mt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => { if (!savingUserId) { setIsAssignModalOpen(false); setEmployeeSearch(''); } }}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                Done
               </button>
             </div>
           </div>
