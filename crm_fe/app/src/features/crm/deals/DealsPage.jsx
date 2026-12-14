@@ -1,4 +1,8 @@
 import DealDetailView from './DealDetailView';
+import { QuotationDocument } from '../../../components/common/QuotationDocument';
+import { useLeadDetailStore } from '../../../stores/leadDetailStore';
+import { pushDealActivity } from '../../../services/crmSync';
+import { isServerId } from '../../../services/resourceSync';
 import { PageLoadingSkeleton } from '../../../components/common/PageLoadingSkeleton';
 import { hasPlanFeature } from '../../../utils/navAccess';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
@@ -40,7 +44,6 @@ import {
   SlidersHorizontal,
   Printer,
   Info,
-  ShoppingCart,
   AlertCircle,
 } from 'lucide-react';
 
@@ -177,12 +180,11 @@ function formatStageSummary(totalAmount, count) {
 
 export default function DealsPage() {
   const {
-    updateEstimate,
-    addQuotation,
-    addSalesOrder,
+    companyProfile,
     customers = [],
     items: catalogItems = [],
   } = useERP() || {};
+  const [previewQuotation, setPreviewQuotation] = useState(null);
   const estimates = [];
   const salesOrders = [];
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
@@ -769,85 +771,81 @@ export default function DealsPage() {
     }
   };
 
-  const handleCreateErpQuotation = (deal) => {
-    if (!addQuotation) {
-      showNotification('Quotation creation is not available in your ERP plan.');
-      return;
-    }
-    const matchedCustomer = (customers || []).find((c) => 
+  const handleCreateErpQuotation = async (deal) => {
+    const matchedCustomer = (customers || []).find((c) =>
       c.name?.toLowerCase() === deal.client?.toLowerCase() ||
       c.company?.toLowerCase() === deal.client?.toLowerCase()
     ) || (customers || [])[0];
 
-    const dealAmount = Number(deal.price) || 0;
-    const items = [
-      {
-        id: `item-${Date.now()}-1`,
-        name: deal.product || deal.name || 'Custom Product / Service',
-        description: `Generated from CRM Deal: ${deal.name}`,
-        qty: 1,
-        rate: dealAmount,
-        amount: dealAmount,
-      }
-    ];
+    const dealAmount = Number(getEffectiveDealPrice(deal)) || 0;
+    const rawItems = Array.isArray(deal.products) && deal.products.length > 0
+      ? deal.products.map((it, idx) => {
+          const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+          const rate = Number(it.rate ?? it.price ?? 0) || 0;
+          return {
+            id: it.id || `item-${Date.now()}-${idx + 1}`,
+            name: it.name || it.product || deal.name || 'Product / Service',
+            description: it.details || it.description || '',
+            qty,
+            rate,
+            amount: qty * rate,
+          };
+        })
+      : [
+          {
+            id: `item-${Date.now()}-1`,
+            name: deal.product || deal.name || 'Custom Product / Service',
+            description: `Generated from CRM Deal: ${deal.name}`,
+            qty: 1,
+            rate: dealAmount,
+            amount: dealAmount,
+          },
+        ];
+    const totalAmount = rawItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0) || dealAmount;
+    const quoteNumber = `QUO-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+    const customerName = deal.client || matchedCustomer?.name || 'Customer';
+    const notes = `Created from CRM Deal: ${deal.name} (${deal.stage || 'Draft'})`;
 
-    const quote = addQuotation({
+    const quote = {
+      id: `quo-${Date.now()}`,
+      quoteNumber,
+      quotationNumber: quoteNumber,
       customerId: matchedCustomer?.id,
-      customer: deal.client || matchedCustomer?.name || '',
+      customer: customerName,
       dealId: String(deal.id || ''),
-      dealName: deal.name || '',
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+      dealReference: deal.dealNumber || deal.id,
+      date: new Date().toISOString().slice(0, 10),
       validUntil: '30 Days',
-      amount: dealAmount,
+      amount: totalAmount,
+      total: totalAmount,
       status: 'Draft',
-      items,
-      notes: `Created from CRM Deal: ${deal.name} (${deal.stage || 'Draft'})`,
-    });
+      items: rawItems,
+      notes,
+    };
 
-    setOpenMenuDealId(null);
-    showNotification(`Quotation ${quote?.quoteNumber || ''} created!`);
-  };
-
-  const handleCreateErpSalesOrder = (deal) => {
-    if (!addSalesOrder) {
-      showNotification('Sales Order creation is not available in your ERP plan.');
-      return;
-    }
-    const matchedCustomer = (customers || []).find((c) => 
-      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
-      c.company?.toLowerCase() === deal.client?.toLowerCase()
-    ) || (customers || [])[0];
-
-    const dealAmount = Number(deal.price) || 0;
-    const items = [
-      {
-        id: `item-${Date.now()}-1`,
-        name: deal.product || deal.name || 'Custom Product / Service',
-        description: `Generated from CRM Deal: ${deal.name}`,
-        qty: 1,
-        orderedQty: 1,
-        rate: dealAmount,
-        amount: dealAmount,
+    if (isServerId(deal.leadId)) {
+      try {
+        await useLeadDetailStore.getState().add(deal.leadId, 'quotations', {
+          quotationNumber: quoteNumber,
+          customer: customerName,
+          validUntil: '30 Days',
+          amount: totalAmount,
+          status: 'Draft',
+          sourceType: 'generated',
+          items: rawItems,
+          notes,
+        });
+      } catch (err) {
+        console.warn('[CRM Deals] Quotation save to lead failed:', err);
       }
-    ];
-
-    const order = addSalesOrder({
-      customerId: matchedCustomer?.id,
-      customer: deal.client || matchedCustomer?.name || '',
-      dealId: String(deal.id || ''),
-      dealName: deal.name || '',
-      amount: dealAmount,
-      stage: deal.stage === 'Won' ? 'Confirmed' : 'Draft',
-      status: deal.stage === 'Won' ? 'Confirmed' : 'Draft',
-      items,
-      notes: `Created from CRM Deal: ${deal.name}`,
-    });
+    }
+    if (isServerId(deal.id)) {
+      pushDealActivity(deal.id, { type: 'quotation-created', title: `Quotation ${quoteNumber} generated` }).catch(() => {});
+    }
 
     setOpenMenuDealId(null);
-    showNotification(`Sales Order ${order?.orderNumber || ''} created in ERP!`);
-    if (order?.id) {
-      navigate('/sales/orders');
-    }
+    setPreviewQuotation(quote);
+    showNotification(`Quotation ${quoteNumber} generated!`);
   };
 
   const toggleExpandColumn = (st) => {
@@ -1322,7 +1320,7 @@ export default function DealsPage() {
                                   {hasPartiesProducts && (
                                     <>
                                       <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
-                                        ERP Documents
+                                        Documents
                                       </div>
                                       <button
                                         type="button"
@@ -1330,15 +1328,7 @@ export default function DealsPage() {
                                         className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                                       >
                                         <FileText size={12} className="text-blue-600" />
-                                        <span>Create Quotation</span>
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCreateErpSalesOrder(deal)}
-                                        className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
-                                      >
-                                        <ShoppingCart size={12} className="text-emerald-600" />
-                                        <span>Create Sales Order</span>
+                                        <span>Generate Quotation</span>
                                       </button>
                                     </>
                                   )}
@@ -1518,26 +1508,15 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         {hasPartiesProducts && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleCreateErpQuotation(deal)}
-                              className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
-                              title="Create Quotation in ERP"
-                              aria-label={`Create quotation for ${deal.name}`}
-                            >
-                              <FileText size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCreateErpSalesOrder(deal)}
-                              className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
-                              title="Create Sales Order in ERP"
-                              aria-label={`Create sales order for ${deal.name}`}
-                            >
-                              <ShoppingCart size={13} />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            onClick={() => handleCreateErpQuotation(deal)}
+                            className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                            title="Generate Quotation"
+                            aria-label={`Generate quotation for ${deal.name}`}
+                          >
+                            <FileText size={13} />
+                          </button>
                         )}
                         <button
                           onClick={() => handleOpenDealDetail(deal)}
@@ -1775,6 +1754,26 @@ export default function DealsPage() {
         onCancel={() => setStageFormModalContext(null)}
         onSubmit={handleStageFormSubmit}
       />
+      <Modal
+        isOpen={Boolean(previewQuotation)}
+        onClose={() => setPreviewQuotation(null)}
+        title={previewQuotation ? `Quotation — ${previewQuotation.quoteNumber}` : 'Quotation'}
+        size="xl"
+        footer={
+          <>
+            <button type="button" className="btn-outline" onClick={() => setPreviewQuotation(null)}>
+              Close
+            </button>
+            <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => window.print()}>
+              <Printer size={14} /> Print / Save PDF
+            </button>
+          </>
+        }
+      >
+        {previewQuotation && (
+          <QuotationDocument quotation={previewQuotation} company={companyProfile} />
+        )}
+      </Modal>
       {confirmDialogEl}
     </div>
   );

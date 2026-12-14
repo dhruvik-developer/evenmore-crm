@@ -79,13 +79,6 @@ export default function LeadCardGridView({
               {/* Card Header */}
               <div className="flex items-start justify-between gap-2.5 pb-3 border-b border-slate-100">
                 <div className="flex items-center gap-3 min-w-0">
-                  <input
-                    type="checkbox"
-                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer transition-colors"
-                    checked={isSelected}
-                    onChange={() => onToggleOne?.(row.id)}
-                    aria-label={`Select ${row.name}`}
-                  />
                   <div className="relative shrink-0">
                     <LeadAvatar lead={row} className="h-9 w-9 text-xs rounded-xl shadow-xs" />
                   </div>

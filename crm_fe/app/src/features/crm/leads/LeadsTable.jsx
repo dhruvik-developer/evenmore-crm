@@ -100,18 +100,6 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
         <table className="leads-table screenshot-table crm-leads-list">
           <thead>
             <tr>
-              <th className="col-check">
-                <input
-                  type="checkbox"
-                  className="row-check"
-                  checked={allChecked}
-                  // Replaced: also called onRequestDeleteAll(rows), which opened the
-                  // delete dialog on every tick. Selecting only selects now; Delete
-                  // lives in the selection bar above the table.
-                  onChange={() => onToggleAll?.()}
-                  aria-label="Select all"
-                />
-              </th>
               <th>Lead ID</th>
               <th>Lead Name</th>
               <th>Company</th>
@@ -130,15 +118,6 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
             {rows.map((row) => {
               return (
                 <tr key={row.id}>
-                  <td className="lead-row-actions">
-                    <input
-                      type="checkbox"
-                      className="row-check"
-                      checked={selected.includes(row.id)}
-                      onChange={() => onToggleOne?.(row.id)}
-                      aria-label={`Select ${row.name}`}
-                    />
-                  </td>
                   <td className="nowrap">
                     {row.leadNumber ? (
                       <button
