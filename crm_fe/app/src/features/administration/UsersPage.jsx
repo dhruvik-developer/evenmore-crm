@@ -322,6 +322,7 @@ export function UsersPage() {
   // it, the screen just doesn't offer an editor that can only fail.
   const currentUser = useAppStore((s) => s.currentUser);
   const planFeatures = useAppStore((s) => s.planFeatures);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
   const isAdmin = isTenantAdmin(currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
   const hasAdminPlan = Boolean(currentUser?.isSuperuser || isFeatureEnabled('/administration/users', planFeatures));
@@ -908,6 +909,27 @@ export function UsersPage() {
         <KpiCard label={stats.inactive === 1 ? 'Inactive User' : 'Inactive Users'} value={stats.inactive} icon={UserX} tone="rose" loading={!usersLoaded} />
         <KpiCard label={stats.admins === 1 ? 'Administrator' : 'Administrators'} value={stats.admins} icon={Shield} tone="purple" loading={!usersLoaded} />
       </div>
+
+      {tenantSubscription && tenantSubscription.totalAllowedUsers > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-soft border border-border text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-text">
+              Plan Staff Seats: {tenantSubscription.activeUsers ?? stats.active} / {tenantSubscription.totalAllowedUsers}
+            </span>
+            <span className="text-muted">
+              ({tenantSubscription.maxUsers} included
+              {tenantSubscription.extraUsers > 0 ? ` + ${tenantSubscription.extraUsers} extra` : ''})
+            </span>
+          </div>
+          <div className="font-semibold text-primary">
+            {tenantSubscription.extraUsersMonthlyCost > 0
+              ? `Extra Staff Payment: +₹${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
+              : tenantSubscription.pricePerExtraUser > 0
+              ? `Additional staff: ₹${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
+              : ''}
+          </div>
+        </div>
+      )}
 
       {/* ── Search & Filter Bar ────────────────────────────────── */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-3">

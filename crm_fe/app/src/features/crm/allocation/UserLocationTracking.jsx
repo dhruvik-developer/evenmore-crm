@@ -192,6 +192,8 @@ export default function UserLocationTracking() {
   const [updatedAt, setUpdatedAt] = useState(nowLabel);
 
   const [toastMessage, setToastMessage] = useState(null);
+  const isToday = date === todayISO();
+  const isLiveActive = live && isToday;
   const [activeCallStaff, setActiveCallStaff] = useState(null);
   const [activeMessageStaff, setActiveMessageStaff] = useState(null);
   const [messageText, setMessageText] = useState('');
@@ -214,12 +216,12 @@ export default function UserLocationTracking() {
   }, [loadLocations]);
 
   useEffect(() => {
-    if (!live) return undefined;
+    if (!isLiveActive) return undefined;
     const t = setInterval(() => {
       loadLocations();
     }, 10000);
     return () => clearInterval(t);
-  }, [live, loadLocations]);
+  }, [isLiveActive, loadLocations]);
 
   useEffect(() => {
     if (!historyModalStaff) {
@@ -333,6 +335,7 @@ export default function UserLocationTracking() {
   }
 
   function handleShareMyLocation() {
+    if (!isToday) return;
     if (!navigator.geolocation) {
       showToast('Geolocation is not supported by this browser.');
       return;
@@ -404,17 +407,20 @@ export default function UserLocationTracking() {
           <button
             type="button"
             onClick={handleShareMyLocation}
-            disabled={sharingLocation}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-lg text-xs font-bold transition cursor-pointer"
+            disabled={!isToday || sharingLocation}
+            title={!isToday ? 'Location sharing is only available for today' : undefined}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition cursor-pointer"
           >
             <LocateFixed size={14} /> {sharingLocation ? 'Locating...' : 'Share My Location'}
           </button>
           <button
             type="button"
-            onClick={() => setLive((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${live ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
+            onClick={() => { if (isToday) setLive((v) => !v); }}
+            disabled={!isToday}
+            title={!isToday ? 'Live tracking is only available for today' : undefined}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isLiveActive ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
           >
-            <Radio size={14} /> {live ? 'Live Tracking' : 'Start Live'}
+            <Radio size={14} /> {isLiveActive ? 'Live Tracking' : 'Start Live'}
           </button>
           <button
             type="button"
@@ -465,7 +471,7 @@ export default function UserLocationTracking() {
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-0 px-4 py-3 border-b border-slate-100">
               <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${live ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} /> Live Employee Locations</h3>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5"><span className={`w-2 h-2 rounded-full ${isLiveActive ? 'bg-emerald-500 animate-pulse' : 'bg-slate-300'}`} /> Live Employee Locations</h3>
                 <p className="text-[11px] text-slate-400 mt-0.5">Real-time tracking. Last updated: {updatedAt}</p>
               </div>
               <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg text-[11px] font-bold">

@@ -603,13 +603,16 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         rows = TaskAllocationAudit.objects.filter(client_id=request.client_id).filter(
             Q(lead=lead) | Q(task__lead=lead)
         )
-        if not access.sees_all(request.user):
-            # Lead-level rows stay; task rows only for tasks the caller can
-            # see in the task list (assigned to or created by them).
+        scope = access.task_scope(request.user)
+        if scope is None:
+            # Lead-level rows stay; task rows hidden when user has no task visibility.
+            rows = rows.filter(task__isnull=True)
+        elif scope == "own":
+            # Lead-level rows stay; task rows only for tasks assigned to the caller.
             rows = rows.filter(
                 Q(task__isnull=True)
                 | Q(task__in=Task.objects.filter(
-                    access.task_q(request.user), client_id=request.client_id
+                    access.own_task_q(request.user), client_id=request.client_id
                 ))
             )
         return Response(envelope(allocation.history_rows(rows)))
@@ -639,7 +642,10 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             rows.append({"type": "email", "id": str(email.id),
                          "at": email.sent_at or email.created_at,
                          "title": email.subject, "body": email.body, "actor": None})
-        tasks = list(lead.tasks.filter(deleted_at__isnull=True).select_related("assignee"))
+        visible_tasks = access.filter_visible_tasks(
+            lead.tasks.filter(deleted_at__isnull=True), request.user
+        )
+        tasks = list(visible_tasks.select_related("assignee"))
         for task in tasks:
             rows.append({"type": "task", "id": str(task.id), "at": task.created_at,
                          "title": task.title, "body": task.description,
@@ -652,11 +658,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
                          "body": None, "actor": entry.actor_name,
                          "from": entry.from_value, "to": entry.to_value})
         # Task completions are audited on the task, not the lead -- and only
-        # for tasks the caller can see in the task list (access.task_q).
-        visible = lead.tasks.filter(deleted_at__isnull=True)
-        if not access.sees_all(request.user):
-            visible = visible.filter(access.task_q(request.user))
-        task_ids = list(visible.values_list("id", flat=True))
+        # for tasks the caller can see in the task list.
+        task_ids = list(visible_tasks.values_list("id", flat=True))
         if task_ids:
             for entry in AuditLog.objects.filter(
                 client_id=request.client_id, entity_type="CrmTask",
@@ -1501,9 +1504,7 @@ class TaskAllocationViewSet(TenantModelViewSet):
                 "You don't have permission to view CRM tasks.", code=access.VIEW_OWN_TASKS
             )
         if scope == "own":
-            queryset = queryset.filter(
-                Q(assignee=self.request.user) | Q(assigned_by=self.request.user)
-            )
+            queryset = queryset.filter(assignee=self.request.user)
         if self.request.method not in SAFE_METHODS and not access.is_admin(self.request.user):
             # Seeing every allocation never means changing every allocation.
             queryset = queryset.filter(
@@ -1864,7 +1865,14 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
     def tasks(self, request, pk=None):
         deal = self.get_object()
         if request.method == "GET":
-            rows = deal.tasks.filter(deleted_at__isnull=True)
+            scope = access.task_scope(request.user)
+            if scope is None:
+                raise PermissionDenied(
+                    "You don't have permission to view CRM tasks.", code=access.VIEW_OWN_TASKS
+                )
+            rows = access.filter_visible_tasks(
+                deal.tasks.filter(deleted_at__isnull=True), request.user
+            )
             return Response(envelope(TaskSerializer(rows, many=True).data))
 
         serializer = TaskSerializer(data=request.data, context=self.get_serializer_context())
@@ -2636,9 +2644,12 @@ class CrmDashboardView(APIView):
                             value=money_sum("value")
                         )["value"]
                     ),
-                    "openTasks": Task.objects.filter(
-                        client_id=client_id, deleted_at__isnull=True
-                    ).exclude(status="Completed").count(),
+                    "openTasks": access.filter_visible_tasks(
+                        Task.objects.filter(
+                            client_id=client_id, deleted_at__isnull=True
+                        ).exclude(status="Completed"),
+                        request.user,
+                    ).count(),
                 },
                 "funnel": [
                     {
@@ -2937,9 +2948,7 @@ class CalendarFeedView(APIView):
                 deadline__isnull=False,
             ).select_related("assignee", "assigned_by")
             if scope == "own":
-                alloc_qs = alloc_qs.filter(
-                    Q(assignee=request.user) | Q(assigned_by=request.user)
-                )
+                alloc_qs = alloc_qs.filter(assignee=request.user)
             if start:
                 alloc_qs = alloc_qs.filter(deadline__date__gte=start)
             if end:

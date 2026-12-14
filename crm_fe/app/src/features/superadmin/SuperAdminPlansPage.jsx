@@ -22,6 +22,7 @@ const EMPTY_FORM = {
   priceYearly: 9990,
   currency: 'INR',
   maxUsers: 5,
+  pricePerExtraUser: 299,
   maxLeads: 1000,
   maxStorageMb: 1024,
   isActive: true,
@@ -111,6 +112,7 @@ export default function SuperAdminPlansPage() {
       priceYearly: Number(plan.priceYearly || 0),
       currency: plan.currency || 'INR',
       maxUsers: Number(plan.maxUsers ?? 5),
+      pricePerExtraUser: Number(plan.pricePerExtraUser ?? 0),
       maxLeads: Number(plan.maxLeads ?? 1000),
       maxStorageMb: Number(plan.maxStorageMb ?? 1024),
       isActive: plan.isActive !== false,
@@ -316,7 +318,12 @@ export default function SuperAdminPlansPage() {
                       <div className="text-xs font-bold text-text">
                         {plan.maxUsers === 0 ? 'Unlimited' : plan.maxUsers}
                       </div>
-                      <div className="text-[10px] text-muted">Users</div>
+                      <div className="text-[10px] text-muted">
+                        Users
+                        {plan.maxUsers > 0 && Number(plan.pricePerExtraUser || 0) > 0
+                          ? ` (+₹${Number(plan.pricePerExtraUser).toLocaleString('en-IN')}/extra)`
+                          : ''}
+                      </div>
                     </div>
                     <div className="bg-soft rounded-xl p-2.5 text-center">
                       <Layers size={14} className="text-primary mx-auto mb-1" />
@@ -461,7 +468,7 @@ export default function SuperAdminPlansPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 bg-soft p-4 rounded-2xl border border-border">
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3 bg-soft p-4 rounded-2xl border border-border">
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
                     Monthly Price
@@ -496,6 +503,21 @@ export default function SuperAdminPlansPage() {
                     value={form.maxUsers}
                     onChange={(e) => setForm({ ...form, maxUsers: Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                    Extra Staff (₹/mo)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={Number(form.maxUsers) === 0}
+                    value={Number(form.maxUsers) === 0 ? 0 : form.pricePerExtraUser}
+                    onChange={(e) =>
+                      setForm({ ...form, pricePerExtraUser: Number(e.target.value) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-50"
                   />
                 </div>
                 <div>

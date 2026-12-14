@@ -229,6 +229,7 @@ def ensure_default_plans():
             "price_yearly": Decimal("9990.00"),
             "currency": "INR",
             "max_users": 5,
+            "price_per_extra_user": Decimal("299.00"),
             "max_leads": 1000,
             "max_storage_mb": 1024,
             "features": starter_features,
@@ -246,6 +247,7 @@ def ensure_default_plans():
             "price_yearly": Decimal("29990.00"),
             "currency": "INR",
             "max_users": 25,
+            "price_per_extra_user": Decimal("199.00"),
             "max_leads": 15000,
             "max_storage_mb": 10240,
             "features": growth_features,
@@ -263,6 +265,7 @@ def ensure_default_plans():
             "price_yearly": Decimal("79990.00"),
             "currency": "INR",
             "max_users": 0,
+            "price_per_extra_user": Decimal("0.00"),
             "max_leads": 0,
             "max_storage_mb": 102400,
             "features": enterprise_features,
@@ -475,6 +478,12 @@ def get_subscription_state(client_or_id, *, include_requests=True):
             "remainingDays": None,
             "isExpired": False,
             "isInExtraTime": False,
+            "maxUsers": 0,
+            "extraUsers": 0,
+            "totalAllowedUsers": 0,
+            "activeUsers": 0,
+            "pricePerExtraUser": 0.0,
+            "extraUsersMonthlyCost": 0.0,
             "pendingRenewalRequest": None,
             "lastRenewalRequest": None,
         }
@@ -506,6 +515,7 @@ def get_subscription_state(client_or_id, *, include_requests=True):
                 pending_req = next((r for r in reqs if r.status == "pending"), None)
 
     if not sub:
+        seat_summary = get_user_seat_summary(client or client_id)
         return {
             "hasSubscription": False,
             "planId": None,
@@ -522,6 +532,7 @@ def get_subscription_state(client_or_id, *, include_requests=True):
             "remainingDays": None,
             "isExpired": False,
             "isInExtraTime": False,
+            **seat_summary,
             "pendingRenewalRequest": serialize_renewal_request(pending_req),
             "lastRenewalRequest": serialize_renewal_request(last_req),
         }
@@ -563,6 +574,7 @@ def get_subscription_state(client_or_id, *, include_requests=True):
     else:
         eff_status = sub.status
 
+    seat_summary = get_user_seat_summary(client or client_id)
     return {
         "hasSubscription": True,
         "planId": str(sub.plan_id) if sub.plan_id else None,
@@ -579,55 +591,102 @@ def get_subscription_state(client_or_id, *, include_requests=True):
         "remainingDays": remaining_days,
         "isExpired": is_expired,
         "isInExtraTime": is_in_extra_time,
+        **seat_summary,
         "pendingRenewalRequest": serialize_renewal_request(pending_req),
         "lastRenewalRequest": serialize_renewal_request(last_req),
     }
 
 
-def check_user_seat_limit(client):
-    """Check whether the tenant can add one more user under its plan's max_users.
-
-    Returns (allowed, reason). When allowed is False, the caller should refuse
-    the user creation/invitation with a structured error.
-    """
+def get_user_seat_summary(client_or_id):
+    """Return user-seat quota, extra seats, active user count, and extra seat cost."""
     from django.db.models import Q
     from apps.core.tenancy import bypass_rls_context
     from .models import Client, Plan, Subscription, User
 
-    if client is None:
-        return True, ""
+    default_summary = {
+        "maxUsers": 0,
+        "extraUsers": 0,
+        "totalAllowedUsers": 0,
+        "activeUsers": 0,
+        "pricePerExtraUser": 0.0,
+        "extraUsersMonthlyCost": 0.0,
+    }
+    if client_or_id is None:
+        return default_summary
 
+    client_id = getattr(client_or_id, "id", client_or_id)
     with bypass_rls_context():
         client = (
-            client if isinstance(client, Client) else Client.objects.filter(pk=client).first()
+            client_or_id
+            if isinstance(client_or_id, Client)
+            else Client.objects.filter(pk=client_id).first()
         )
         if client is None:
-            return True, ""
+            return default_summary
 
         plan = None
+        extra_users = 0
         sub = Subscription.objects.filter(client_id=client.id).select_related("plan").first()
-        if sub and sub.plan:
-            plan = sub.plan
-        elif getattr(client, "plan", None):
+        if sub:
+            extra_users = int(getattr(sub, "extra_users", 0) or 0)
+            if sub.plan:
+                plan = sub.plan
+        if plan is None and getattr(client, "plan", None):
             plan = Plan.objects.filter(
                 Q(code__iexact=str(client.plan).strip()) | Q(name__iexact=str(client.plan).strip())
             ).first()
 
-    if plan is None:
-        return True, ""
-
-    max_users = int(getattr(plan, "max_users", 0) or 0)
-    if max_users <= 0:
-        return True, ""  # Unlimited
-
-    with bypass_rls_context():
         active_users = User.objects.filter(
             client_id=client.id, deleted_at__isnull=True, status="Active"
         ).count()
 
-    if active_users >= max_users:
+    if plan is None:
+        return {**default_summary, "activeUsers": active_users}
+
+    max_users = int(getattr(plan, "max_users", 0) or 0)
+    price_per_extra = float(getattr(plan, "price_per_extra_user", 0) or 0)
+    if max_users <= 0:
+        return {
+            "maxUsers": 0,
+            "extraUsers": 0,
+            "totalAllowedUsers": 0,
+            "activeUsers": active_users,
+            "pricePerExtraUser": price_per_extra,
+            "extraUsersMonthlyCost": 0.0,
+        }
+
+    total_allowed = max_users + max(0, extra_users)
+    extra_cost = round(max(0, extra_users) * price_per_extra, 2)
+    return {
+        "maxUsers": max_users,
+        "extraUsers": max(0, extra_users),
+        "totalAllowedUsers": total_allowed,
+        "activeUsers": active_users,
+        "pricePerExtraUser": price_per_extra,
+        "extraUsersMonthlyCost": extra_cost,
+    }
+
+
+def check_user_seat_limit(client):
+    """Check whether the tenant can add one more user under its plan's max_users + extra_users.
+
+    Returns (allowed, reason). When allowed is False, the caller should refuse
+    the user creation/invitation with a structured error.
+    """
+    summary = get_user_seat_summary(client)
+    total_allowed = summary["totalAllowedUsers"]
+    if total_allowed <= 0:
+        return True, ""  # Unlimited
+
+    active_users = summary["activeUsers"]
+    if active_users >= total_allowed:
+        included = summary["maxUsers"]
+        extra = summary["extraUsers"]
+        rate = summary["pricePerExtraUser"]
+        rate_hint = f" (₹{rate:,.0f}/extra staff/mo)" if rate > 0 else ""
         return False, (
-            f"User seat limit reached ({active_users}/{max_users}). "
-            "Upgrade your plan to add more users."
+            f"User seat limit reached ({active_users}/{total_allowed}: "
+            f"{included} included + {extra} extra). "
+            f"Add extra staff seats{rate_hint} or upgrade your plan to add more users."
         )
     return True, ""

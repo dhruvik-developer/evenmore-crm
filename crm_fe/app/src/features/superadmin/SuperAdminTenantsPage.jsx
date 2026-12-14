@@ -104,6 +104,7 @@ export default function SuperAdminTenantsPage() {
     subscription_status: 'active',
     duration_days: 30,
     custom_price: '',
+    extra_users: 0,
     admin_name: '',
     admin_email: '',
     admin_password: '',
@@ -118,6 +119,7 @@ export default function SuperAdminTenantsPage() {
     status: 'active',
     duration_days: 30,
     custom_price: '',
+    extra_users: 0,
     extra_features: {},
     notes: '',
   });
@@ -133,6 +135,7 @@ export default function SuperAdminTenantsPage() {
     phone: '',
     department: '',
     roleId: '',
+    add_extra_seat: false,
   });
   const [addingEmployee, setAddingEmployee] = useState(false);
   const [addEmployeeError, setAddEmployeeError] = useState('');
@@ -454,6 +457,7 @@ export default function SuperAdminTenantsPage() {
         admin_email: createForm.admin_email.trim(),
         fy_start_month: Number(createForm.fy_start_month || 4),
         custom_price: createForm.custom_price === '' ? null : Number(createForm.custom_price),
+        extra_users: Number(createForm.extra_users || 0),
         duration_days: Number(createForm.duration_days || 30),
       };
       const created = await superadminService.createTenant(payload);
@@ -474,6 +478,7 @@ export default function SuperAdminTenantsPage() {
         is_demo: false,
         notes: '',
         custom_price: '',
+        extra_users: 0,
         allowed_integrations: [],
         admin_name: '',
         admin_email: '',
@@ -521,6 +526,7 @@ export default function SuperAdminTenantsPage() {
       status: sub?.status || 'active',
       duration_days: sub?.billingCycle === 'yearly' ? 365 : 30,
       custom_price: sub?.customPrice ?? '',
+      extra_users: sub?.extraUsers ?? 0,
       extra_features: sub?.extraFeatures ? { ...sub.extraFeatures } : {},
       notes: sub?.notes || '',
     });
@@ -542,6 +548,7 @@ export default function SuperAdminTenantsPage() {
       await superadminService.assignPlan(planModalTenant.id, {
         ...planForm,
         extra_features: cleanedExtra,
+        extra_users: Number(planForm.extra_users || 0),
         custom_price: planForm.custom_price === '' ? null : Number(planForm.custom_price),
         duration_days: Number(planForm.duration_days || 30),
       });
@@ -577,7 +584,7 @@ export default function SuperAdminTenantsPage() {
       const roles = rolesRes.results || rolesRes.data || rolesRes || [];
       setAddEmployeeOpen(false);
       setAddEmployeeError('');
-      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '' });
+      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '', add_extra_seat: false });
       setUsersModal({
         open: true,
         tenant,
@@ -609,11 +616,37 @@ export default function SuperAdminTenantsPage() {
       if (addEmployeeForm.password.trim()) {
         payload.password = addEmployeeForm.password.trim();
       }
+      if (addEmployeeForm.add_extra_seat) {
+        payload.add_extra_seat = true;
+      }
       await superadminService.createTenantUser(usersModal.tenant.id, payload);
-      const usersRes = await superadminService.listTenantUsers(usersModal.tenant.id);
+      const [usersRes] = await Promise.all([
+        superadminService.listTenantUsers(usersModal.tenant.id),
+        loadData(),
+      ]);
       const users = usersRes.results || usersRes.data || usersRes || [];
-      setUsersModal((prev) => ({ ...prev, users: Array.isArray(users) ? users : [] }));
-      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '' });
+      setUsersModal((prev) => ({
+        ...prev,
+        users: Array.isArray(users) ? users : [],
+        tenant:
+          addEmployeeForm.add_extra_seat && prev.tenant?.subscription
+            ? {
+                ...prev.tenant,
+                subscription: {
+                  ...prev.tenant.subscription,
+                  extraUsers: Number(prev.tenant.subscription.extraUsers || 0) + 1,
+                  totalAllowedUsers:
+                    prev.tenant.subscription.maxUsers > 0
+                      ? Number(prev.tenant.subscription.totalAllowedUsers || prev.tenant.subscription.maxUsers) + 1
+                      : 0,
+                  extraUsersMonthlyCost:
+                    Number(prev.tenant.subscription.extraUsersMonthlyCost || 0) +
+                    Number(prev.tenant.subscription.pricePerExtraUser || 0),
+                },
+              }
+            : prev.tenant,
+      }));
+      setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '', add_extra_seat: false });
       setAddEmployeeOpen(false);
     } catch (err) {
       setAddEmployeeError(err?.message || 'Failed to add employee.');
@@ -1098,11 +1131,28 @@ export default function SuperAdminTenantsPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 font-semibold text-text">
-                        {sub
-                          ? `₹${Number(sub.effectiveMonthlyPrice || 0).toLocaleString('en-IN')}`
-                          : '—'}
+                        <div>
+                          {sub
+                            ? `₹${Number(sub.effectiveMonthlyPrice || 0).toLocaleString('en-IN')}`
+                            : '—'}
+                        </div>
+                        {sub && Number(sub.extraUsersMonthlyCost || 0) > 0 && sub.customPrice == null && (
+                          <div className="text-[10px] font-medium text-muted">
+                            incl. +₹{Number(sub.extraUsersMonthlyCost).toLocaleString('en-IN')} ({sub.extraUsers} extra)
+                          </div>
+                        )}
                       </td>
-                      <td className="py-3.5 px-4 text-text-secondary">{t.userCount ?? 0}</td>
+                      <td className="py-3.5 px-4 text-text-secondary">
+                        <span>{t.userCount ?? 0}</span>
+                        {sub?.totalAllowedUsers > 0 && (
+                          <span className="text-xs text-muted"> / {sub.totalAllowedUsers}</span>
+                        )}
+                        {sub?.extraUsers > 0 && (
+                          <div className="text-[10px] font-semibold text-primary">
+                            +{sub.extraUsers} extra seat{sub.extraUsers > 1 ? 's' : ''}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3.5 px-4 text-xs text-muted">
                         <div>
                           {sub?.effectiveEnd
@@ -1553,7 +1603,7 @@ export default function SuperAdminTenantsPage() {
                     </select>
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
                       Duration (Days)
@@ -1566,6 +1616,30 @@ export default function SuperAdminTenantsPage() {
                         setCreateForm({ ...createForm, duration_days: e.target.value })
                       }
                       className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                      Extra Staff Seats
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      disabled={
+                        Number(plans.find((p) => p.id === createForm.plan_id)?.maxUsers ?? 0) === 0
+                      }
+                      value={
+                        Number(plans.find((p) => p.id === createForm.plan_id)?.maxUsers ?? 0) === 0
+                          ? 0
+                          : createForm.extra_users
+                      }
+                      onChange={(e) =>
+                        setCreateForm({
+                          ...createForm,
+                          extra_users: Math.max(0, Number(e.target.value || 0)),
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-50"
                     />
                   </div>
                   <div>
@@ -1584,6 +1658,50 @@ export default function SuperAdminTenantsPage() {
                     />
                   </div>
                 </div>
+                {(() => {
+                  const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
+                  if (!selectedPlan) return null;
+                  const includedUsers = Number(selectedPlan.maxUsers ?? 0);
+                  const extraUsers = includedUsers === 0 ? 0 : Number(createForm.extra_users || 0);
+                  const ratePerExtra = Number(selectedPlan.pricePerExtraUser || 0);
+                  const extraSeatCost = extraUsers * ratePerExtra;
+                  const baseMonthly =
+                    createForm.billing_cycle === 'yearly'
+                      ? Math.round((Number(selectedPlan.priceYearly || 0) / 12) * 100) / 100
+                      : Number(selectedPlan.priceMonthly || 0);
+                  const totalMonthly =
+                    createForm.custom_price !== '' && createForm.custom_price != null
+                      ? Number(createForm.custom_price)
+                      : baseMonthly + extraSeatCost;
+                  return (
+                    <div className="p-3 rounded-xl bg-card border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-text">
+                          Staff Seats:{' '}
+                          {includedUsers === 0
+                            ? 'Unlimited'
+                            : `${includedUsers + extraUsers} (${includedUsers} included${
+                                extraUsers > 0 ? ` + ${extraUsers} extra` : ''
+                              })`}
+                        </span>
+                        {includedUsers > 0 && ratePerExtra > 0 && (
+                          <div className="text-[11px] text-muted mt-0.5">
+                            Extra staff rate: ₹{ratePerExtra.toLocaleString('en-IN')}/user/mo
+                            {extraSeatCost > 0
+                              ? ` • Extra payment: +₹${extraSeatCost.toLocaleString('en-IN')}/mo`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[11px] text-muted">Effective Monthly</div>
+                        <div className="text-sm font-extrabold text-primary">
+                          ₹{totalMonthly.toLocaleString('en-IN')}/mo
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
                 {(() => {
                   const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
                   if (!selectedPlan) return null;
@@ -1896,10 +2014,10 @@ export default function SuperAdminTenantsPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
-                    Extend / Duration (Days)
+                    Duration (Days)
                   </label>
                   <input
                     type="number"
@@ -1909,6 +2027,30 @@ export default function SuperAdminTenantsPage() {
                       setPlanForm({ ...planForm, duration_days: e.target.value })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-text-secondary mb-1">
+                    Extra Staff Seats
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={
+                      Number(plans.find((p) => p.id === planForm.plan_id)?.maxUsers ?? 0) === 0
+                    }
+                    value={
+                      Number(plans.find((p) => p.id === planForm.plan_id)?.maxUsers ?? 0) === 0
+                        ? 0
+                        : planForm.extra_users
+                    }
+                    onChange={(e) =>
+                      setPlanForm({
+                        ...planForm,
+                        extra_users: Math.max(0, Number(e.target.value || 0)),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -1948,8 +2090,42 @@ export default function SuperAdminTenantsPage() {
                   planForm.billing_cycle === 'yearly'
                     ? Math.round((Number(selectedPlan.priceYearly || 0) / 12) * 100) / 100
                     : Number(selectedPlan.priceMonthly || 0);
+                const includedUsers = Number(selectedPlan.maxUsers ?? 0);
+                const extraUsers = includedUsers === 0 ? 0 : Number(planForm.extra_users || 0);
+                const ratePerExtra = Number(selectedPlan.pricePerExtraUser || 0);
+                const extraSeatCost = extraUsers * ratePerExtra;
+                const effectiveTotal =
+                  planForm.custom_price !== '' && planForm.custom_price != null
+                    ? Number(planForm.custom_price)
+                    : baseMonthly + addonTotal + extraSeatCost;
                 return (
                   <div className="space-y-3">
+                    <div className="bg-soft border border-border rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-bold text-text">
+                          Staff Seats:{' '}
+                          {includedUsers === 0
+                            ? 'Unlimited'
+                            : `${includedUsers + extraUsers} (${includedUsers} included${
+                                extraUsers > 0 ? ` + ${extraUsers} extra` : ''
+                              })`}
+                        </div>
+                        {includedUsers > 0 && ratePerExtra > 0 && (
+                          <div className="text-[11px] text-muted mt-0.5">
+                            Extra staff: ₹{ratePerExtra.toLocaleString('en-IN')}/user/mo
+                            {extraSeatCost > 0
+                              ? ` • +₹${extraSeatCost.toLocaleString('en-IN')}/mo`
+                              : ''}
+                          </div>
+                        )}
+                      </div>
+                      <div className="text-right">
+                        <div className="text-[11px] text-muted">Total Monthly</div>
+                        <div className="text-sm font-extrabold text-primary">
+                          ₹{effectiveTotal.toLocaleString('en-IN')}/mo
+                        </div>
+                      </div>
+                    </div>
                     <div className="bg-soft border border-border rounded-xl p-3">
                       <div className="text-[11px] font-bold text-text-secondary mb-1.5">
                         Included Modules ({enabledMods.length}):
@@ -2068,6 +2244,37 @@ export default function SuperAdminTenantsPage() {
               </div>
             </div>
             <div className="p-6 overflow-y-auto space-y-3">
+              {(() => {
+                const tSub = usersModal.tenant?.subscription;
+                const maxU = Number(tSub?.maxUsers ?? 0);
+                const extraU = Number(tSub?.extraUsers ?? 0);
+                const totalAllowed = Number(tSub?.totalAllowedUsers ?? 0);
+                const activeCount = usersModal.users.filter((u) => u.status === 'Active').length;
+                const rate = Number(tSub?.pricePerExtraUser ?? 0);
+                const extraCost = Number(tSub?.extraUsersMonthlyCost ?? 0);
+                if (!tSub) return null;
+                return (
+                  <div className="p-3 rounded-xl bg-soft border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-text">
+                        Staff Seats: {activeCount} / {totalAllowed === 0 ? 'Unlimited' : totalAllowed}
+                      </span>
+                      {maxU > 0 && (
+                        <span className="text-muted ml-1.5">
+                          ({maxU} included{extraU > 0 ? ` + ${extraU} extra` : ''})
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-semibold text-primary">
+                      {extraCost > 0
+                        ? `Extra Staff Payment: +₹${extraCost.toLocaleString('en-IN')}/mo`
+                        : maxU > 0 && rate > 0
+                        ? `Extra seat rate: ₹${rate.toLocaleString('en-IN')}/user/mo`
+                        : ''}
+                    </div>
+                  </div>
+                );
+              })()}
               {addEmployeeOpen && (
                 <form
                   onSubmit={handleAddTenantEmployee}
@@ -2145,6 +2352,38 @@ export default function SuperAdminTenantsPage() {
                       className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
                     />
                   </div>
+                  {(() => {
+                    const tSub = usersModal.tenant?.subscription;
+                    const totalAllowed = Number(tSub?.totalAllowedUsers ?? 0);
+                    const activeCount = usersModal.users.filter((u) => u.status === 'Active').length;
+                    const rate = Number(tSub?.pricePerExtraUser ?? 0);
+                    const atLimit = totalAllowed > 0 && activeCount >= totalAllowed;
+                    if (!atLimit) return null;
+                    return (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-2">
+                        <div className="font-semibold text-amber-700 dark:text-amber-300">
+                          Plan seat limit reached ({activeCount}/{totalAllowed}). Adding a new staff
+                          member will add +1 extra staff seat
+                          {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo)` : ''}.
+                        </div>
+                        <label className="flex items-center gap-2 font-semibold text-text cursor-pointer">
+                          <input
+                            type="checkbox"
+                            required
+                            checked={Boolean(addEmployeeForm.add_extra_seat)}
+                            onChange={(e) =>
+                              setAddEmployeeForm((f) => ({ ...f, add_extra_seat: e.target.checked }))
+                            }
+                            className="rounded border-border text-primary focus:ring-primary"
+                          />
+                          <span>
+                            Confirm +1 extra staff seat
+                            {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo extra payment)` : ''}
+                          </span>
+                        </label>
+                      </div>
+                    );
+                  })()}
                   <div className="flex justify-end">
                     <button
                       type="submit"
@@ -2703,7 +2942,39 @@ export default function SuperAdminTenantsPage() {
                         </div>
                       </div>
 
-                      <div className="flex justify-end">
+                      {(() => {
+                    const tSub = usersModal.tenant?.subscription;
+                    const totalAllowed = Number(tSub?.totalAllowedUsers ?? 0);
+                    const activeCount = usersModal.users.filter((u) => u.status === 'Active').length;
+                    const rate = Number(tSub?.pricePerExtraUser ?? 0);
+                    const atLimit = totalAllowed > 0 && activeCount >= totalAllowed;
+                    if (!atLimit) return null;
+                    return (
+                      <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-2">
+                        <div className="font-semibold text-amber-700 dark:text-amber-300">
+                          Plan seat limit reached ({activeCount}/{totalAllowed}). Adding a new staff
+                          member will add +1 extra staff seat
+                          {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo)` : ''}.
+                        </div>
+                        <label className="flex items-center gap-2 font-semibold text-text cursor-pointer">
+                          <input
+                            type="checkbox"
+                            required
+                            checked={Boolean(addEmployeeForm.add_extra_seat)}
+                            onChange={(e) =>
+                              setAddEmployeeForm((f) => ({ ...f, add_extra_seat: e.target.checked }))
+                            }
+                            className="rounded border-border text-primary focus:ring-primary"
+                          />
+                          <span>
+                            Confirm +1 extra staff seat
+                            {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo extra payment)` : ''}
+                          </span>
+                        </label>
+                      </div>
+                    );
+                  })()}
+                  <div className="flex justify-end">
                         <button
                           type="submit"
                           disabled={changingDetailPassword}

@@ -1341,17 +1341,26 @@ export default function DealsPage() {
 
                                   <div className="my-1 border-t border-slate-100" />
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDealToDelete(deal);
-                                      setOpenMenuDealId(null);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Trash2 size={13} className="text-rose-500" />
-                                    <span>Delete Deal</span>
-                                  </button>
+                                  {deal.stage !== 'Lost' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStageDrop(deal.id, 'Lost')}
+                                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <XCircle size={13} className="text-rose-500" />
+                                      <span>Mark as Lost</span>
+                                    </button>
+                                  )}
+                                  {deal.stage === 'Lost' && isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStageDrop(deal.id, 'Open')}
+                                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <RotateCcw size={13} className="text-emerald-600" />
+                                      <span>{deal.leadId ? 'Reopen Lead' : 'Reopen Deal'}</span>
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1534,12 +1543,36 @@ export default function DealsPage() {
                         >
                           <Edit2 size={13} />
                         </button>
+                      <div className="flex items-center justify-end gap-1.5">
+                        {hasPartiesProducts && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateErpQuotation(deal)}
+                              className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                              title="Create Quotation in ERP"
+                              aria-label={`Create quotation for ${deal.name}`}
+                            >
+                              <FileText size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleCreateErpSalesOrder(deal)}
+                              className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
+                              title="Create Sales Order in ERP"
+                              aria-label={`Create sales order for ${deal.name}`}
+                            >
+                              <ShoppingCart size={13} />
+                            </button>
+                          </>
+                        )}
                         <button
-                          onClick={() => setDealToDelete(deal)}
-                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 cursor-pointer"
-                          title="Delete"
+                          onClick={() => handleOpenDealDetail(deal)}
+                          className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 cursor-pointer"
+                          title="View Deal"
+                          aria-label={`View deal ${deal.name}`}
                         >
-                          <Trash2 size={13} />
+                          <Edit2 size={13} />
                         </button>
                       </div>
                     </td>

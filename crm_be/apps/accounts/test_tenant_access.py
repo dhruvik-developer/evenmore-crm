@@ -200,3 +200,102 @@ class PlanTierEnforcementTests(TenantAccessBase):
         self.assertFalse(me.json()["tenant"]["features"]["calling_pools"])
         self.assertEqual(api.get(f"{API}/crm/contracts/").status_code, 200)
         self.assert_plan_blocked(api.get(f"{API}/crm/calling-pools/"))
+
+    def test_extra_staff_seats_and_extra_payment(self):
+        """Plan max_users + Subscription.extra_users enforces seat limits & extra payment."""
+        User.objects.create_superuser(
+            email="super-seat@access.test", password=PASSWORD, name="Super Seat"
+        )
+        sa_login = APIClient().post(
+            f"{API}/auth/login/",
+            {"email": "super-seat@access.test", "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(sa_login.status_code, 200)
+        sa = APIClient()
+        sa.credentials(HTTP_AUTHORIZATION=f"Bearer {sa_login.json()['access']}")
+
+        plan_resp = sa.post(
+            f"{API}/superadmin/plans/",
+            {
+                "code": "two-seat-test",
+                "name": "Two Seat Plan",
+                "priceMonthly": "1000.00",
+                "priceYearly": "10000.00",
+                "maxUsers": 2,
+                "pricePerExtraUser": "299.00",
+                "maxLeads": 500,
+                "maxStorageMb": 1024,
+                "features": {"leads_deals": True, "administration": True},
+            },
+            format="json",
+        )
+        self.assertEqual(plan_resp.status_code, 201, plan_resp.content)
+        plan_id = plan_resp.json()["id"]
+
+        tenant_resp = sa.post(
+            f"{API}/superadmin/clients/",
+            {
+                "name": "Extra Seat Tenant",
+                "plan_id": plan_id,
+                "extra_users": 1,
+                "admin_name": "Tenant Admin",
+                "admin_email": "admin-seat-test@example.com",
+                "admin_password": "Password123!",
+            },
+            format="json",
+        )
+        self.assertEqual(tenant_resp.status_code, 201, tenant_resp.content)
+        tenant_data = tenant_resp.json()
+        tenant_id = tenant_data["id"]
+        sub = tenant_data["subscription"]
+        self.assertEqual(sub["maxUsers"], 2)
+        self.assertEqual(sub["extraUsers"], 1)
+        self.assertEqual(sub["totalAllowedUsers"], 3)
+        self.assertEqual(sub["extraUsersMonthlyCost"], 299.0)
+        self.assertEqual(sub["effectiveMonthlyPrice"], 1299.0)
+
+        # Admin is user #1; add user #2 and #3 (within 2 + 1 = 3 allowed)
+        for idx in (2, 3):
+            u_resp = sa.post(
+                f"{API}/superadmin/clients/{tenant_id}/users/",
+                {
+                    "name": f"Staff {idx}",
+                    "email": f"staff{idx}-seat-test@example.com",
+                    "password": "Password123!",
+                },
+                format="json",
+            )
+            self.assertEqual(u_resp.status_code, 201, u_resp.content)
+
+        # User #4 without add_extra_seat should be blocked
+        blocked = sa.post(
+            f"{API}/superadmin/clients/{tenant_id}/users/",
+            {
+                "name": "Staff 4",
+                "email": "staff4-seat-test@example.com",
+                "password": "Password123!",
+            },
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 403, blocked.content)
+        self.assertEqual(blocked.json().get("code"), "USER_SEAT_LIMIT")
+
+        # User #4 with add_extra_seat=True increments extra_users and succeeds
+        added = sa.post(
+            f"{API}/superadmin/clients/{tenant_id}/users/",
+            {
+                "name": "Staff 4",
+                "email": "staff4-seat-test@example.com",
+                "password": "Password123!",
+                "add_extra_seat": True,
+            },
+            format="json",
+        )
+        self.assertEqual(added.status_code, 201, added.content)
+
+        refreshed = sa.get(f"{API}/superadmin/clients/{tenant_id}/").json()["subscription"]
+        self.assertEqual(refreshed["extraUsers"], 2)
+        self.assertEqual(refreshed["totalAllowedUsers"], 4)
+        self.assertEqual(refreshed["extraUsersMonthlyCost"], 598.0)
+        self.assertEqual(refreshed["effectiveMonthlyPrice"], 1598.0)

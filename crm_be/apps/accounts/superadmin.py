@@ -50,6 +50,9 @@ class PlanSerializer(serializers.ModelSerializer):
     priceMonthly = serializers.DecimalField(source="price_monthly", max_digits=12, decimal_places=2)
     priceYearly = serializers.DecimalField(source="price_yearly", max_digits=12, decimal_places=2)
     maxUsers = serializers.IntegerField(source="max_users")
+    pricePerExtraUser = serializers.DecimalField(
+        source="price_per_extra_user", max_digits=12, decimal_places=2, required=False
+    )
     maxLeads = serializers.IntegerField(source="max_leads")
     maxStorageMb = serializers.IntegerField(source="max_storage_mb")
     featurePrices = serializers.JSONField(source="feature_prices", required=False)
@@ -73,6 +76,7 @@ class PlanSerializer(serializers.ModelSerializer):
             "priceYearly",
             "currency",
             "maxUsers",
+            "pricePerExtraUser",
             "maxLeads",
             "maxStorageMb",
             "features",
@@ -103,6 +107,11 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
     extraTimeUntil = serializers.DateTimeField(source="extra_time_until", allow_null=True, required=False)
     extraTimeNote = serializers.CharField(source="extra_time_note", allow_blank=True, required=False)
+    extraUsers = serializers.IntegerField(source="extra_users", required=False)
+    maxUsers = serializers.SerializerMethodField()
+    totalAllowedUsers = serializers.SerializerMethodField()
+    pricePerExtraUser = serializers.SerializerMethodField()
+    extraUsersMonthlyCost = serializers.SerializerMethodField()
     extraFeatures = serializers.JSONField(source="extra_features", required=False)
     remainingDays = serializers.SerializerMethodField()
     isExpired = serializers.SerializerMethodField()
@@ -134,6 +143,11 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "remainingDays",
             "isExpired",
             "isInExtraTime",
+            "extraUsers",
+            "maxUsers",
+            "totalAllowedUsers",
+            "pricePerExtraUser",
+            "extraUsersMonthlyCost",
             "extraFeatures",
             "allowedIntegrations",
             "notes",
@@ -161,6 +175,24 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     def get_effectiveStatus(self, sub):
         return self._state(sub)["status"]
 
+    def get_maxUsers(self, sub):
+        return int(getattr(sub.plan, "max_users", 0) or 0) if sub.plan_id else 0
+
+    def get_totalAllowedUsers(self, sub):
+        max_u = self.get_maxUsers(sub)
+        if max_u <= 0:
+            return 0
+        return max_u + int(getattr(sub, "extra_users", 0) or 0)
+
+    def get_pricePerExtraUser(self, sub):
+        return float(getattr(sub.plan, "price_per_extra_user", 0) or 0) if sub.plan_id else 0.0
+
+    def get_extraUsersMonthlyCost(self, sub):
+        if self.get_maxUsers(sub) <= 0:
+            return 0.0
+        extra_u = int(getattr(sub, "extra_users", 0) or 0)
+        return round(extra_u * self.get_pricePerExtraUser(sub), 2)
+
     def get_effectiveMonthlyPrice(self, sub):
         if sub.custom_price is not None:
             return float(sub.custom_price)
@@ -180,7 +212,8 @@ class SubscriptionSerializer(serializers.ModelSerializer):
                     addon_total += float(
                         plan_prices.get(key, DEFAULT_FEATURE_PRICES.get(key, 0))
                     )
-        return round(base + addon_total, 2)
+        seat_addon = self.get_extraUsersMonthlyCost(sub)
+        return round(base + addon_total + seat_addon, 2)
 
 
 class SuperAdminClientDetailSerializer(ClientSerializer):
@@ -213,6 +246,7 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
     custom_price = serializers.DecimalField(
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
+    extra_users = serializers.IntegerField(min_value=0, required=False, default=0)
     status = serializers.ChoiceField(choices=Client.STATUSES, required=False, default="Active")
     timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
     currency = serializers.CharField(max_length=3, required=False, default="INR")
@@ -300,6 +334,7 @@ class AssignPlanSerializer(serializers.Serializer):
     custom_price = serializers.DecimalField(
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
+    extra_users = serializers.IntegerField(min_value=0, required=False, default=0)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
     extra_features = serializers.DictField(
         child=serializers.BooleanField(), required=False, default=dict
@@ -378,6 +413,7 @@ def provision_tenant(validated_data):
                     status=sub_status,
                     billing_cycle=billing_cycle,
                     custom_price=validated_data.get("custom_price"),
+                    extra_users=int(validated_data.get("extra_users") or 0),
                     trial_ends_at=period_end if sub_status == "trialing" else None,
                     current_period_start=now,
                     current_period_end=period_end,
@@ -452,10 +488,13 @@ class SuperAdminDashboardView(APIView):
                         active_subs += 1
                         if sub.custom_price is not None:
                             mrr += sub.custom_price
-                        elif sub.billing_cycle == "yearly":
-                            mrr += sub.plan.price_yearly / Decimal("12")
                         else:
-                            mrr += sub.plan.price_monthly
+                            if sub.billing_cycle == "yearly":
+                                mrr += sub.plan.price_yearly / Decimal("12")
+                            else:
+                                mrr += sub.plan.price_monthly
+                            if sub.plan.max_users and sub.plan.max_users > 0 and sub.extra_users:
+                                mrr += Decimal(sub.extra_users) * (sub.plan.price_per_extra_user or Decimal("0"))
                     elif eff_status == "trialing":
                         trialing_subs += 1
 
@@ -731,6 +770,8 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             "extra_time_note": "",
             "notes": data.get("notes", ""),
         }
+        if "extra_users" in request.data:
+            sub_defaults["extra_users"] = int(data.get("extra_users") or 0)
         if "extra_features" in request.data:
             valid_keys = {item["key"] for item in SAAS_FEATURE_CATALOGUE}
             raw_extra = data.get("extra_features") or {}
@@ -835,6 +876,16 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             data = UserSerializer(users, many=True).data
             return Response(envelope(data))
 
+        from .plans import check_user_seat_limit
+
+        add_extra_seat = str(
+            request.data.get("add_extra_seat") or request.data.get("addExtraSeat") or ""
+        ).lower() in ("true", "1", "yes") or request.data.get("add_extra_seat") is True or request.data.get("addExtraSeat") is True
+
+        allowed, reason = check_user_seat_limit(client)
+        if not allowed and not add_extra_seat:
+            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
+
         with tenant_context(client.id, push_to_db=True):
             data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data or {})
             if not data.get("roleId"):
@@ -847,6 +898,14 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             serializer = UserSerializer(data=data, context={"request": request, "client_id": client.id})
             serializer.is_valid(raise_exception=True)
             with transaction.atomic():
+                if not allowed and add_extra_seat:
+                    with bypass_rls_context():
+                        sub = Subscription.objects.filter(client=client).select_related("plan").first()
+                        if sub and sub.plan and sub.plan.max_users > 0:
+                            sub.extra_users = int(sub.extra_users or 0) + 1
+                            sub.save(update_fields=["extra_users", "updated_at"])
+                        else:
+                            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
                 user = serializer.save(client=client, created_by=request.user)
                 try:
                     from apps.hrms import user_link

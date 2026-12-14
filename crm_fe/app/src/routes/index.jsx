@@ -241,7 +241,7 @@ const router = createBrowserRouter([
       { path: 'hrms/leave', element: <Page component={LeavePage} /> },
 
       // ── Administration & Settings ─────────────────────────
-      { path: 'administration', element: <Navigate to="/administration/settings" replace /> },
+      { path: 'administration', element: <Navigate to="/administration/users" replace /> },
       { path: 'administration/users', element: <Page component={UsersPage} /> },
       { path: 'administration/roles', element: <Page component={RolesPage} /> },
       { path: 'administration/clients', element: <Navigate to="/administration/users" replace /> },
