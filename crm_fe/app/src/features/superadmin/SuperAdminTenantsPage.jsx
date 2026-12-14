@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Plus,
   Search,
@@ -45,13 +45,14 @@ const STATUS_BADGE = {
 
 export default function SuperAdminTenantsPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tenants, setTenants] = useState([]);
   const [plans, setPlans] = useState([]);
   const [featureCatalogue, setFeatureCatalogue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [statusFilter, setStatusFilter] = useState(() => searchParams.get('status') || '');
   const [totalTenants, setTotalTenants] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -158,6 +159,20 @@ export default function SuperAdminTenantsPage() {
   });
   const [savingRole, setSavingRole] = useState(false);
   const [roleError, setRoleError] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key !== 'Escape') return;
+      if (extraTimeModalTenant) setExtraTimeModalTenant(null);
+      else if (planModalTenant) setPlanModalTenant(null);
+      else if (usersModal.open) setUsersModal({ open: false, tenant: null, users: [], roles: [] });
+      else if (rolesModal.open) setRolesModal({ open: false, tenant: null, roles: [], selectedRoleId: null, loading: false });
+      else if (detailTenant) setDetailTenant(null);
+      else if (createOpen) setCreateOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [extraTimeModalTenant, planModalTenant, usersModal.open, rolesModal.open, detailTenant, createOpen]);
 
   const loadData = async (overrides = {}) => {
     const targetPage = overrides.page ?? page;
@@ -753,6 +768,11 @@ export default function SuperAdminTenantsPage() {
     try {
       const res = await superadminService.switchTenantToken(tenant.id);
       if (res?.access) {
+        try {
+          sessionStorage.removeItem('evenmore_auth_token');
+          sessionStorage.removeItem('evenmore_refresh_token');
+          localStorage.removeItem('evenmore_company_profile');
+        } catch {}
         localStorage.setItem('evenmore_auth_token', res.access);
         if (res.refresh) localStorage.setItem('evenmore_refresh_token', res.refresh);
         useAppStore.getState().setTenant?.(res.client);
@@ -981,12 +1001,16 @@ export default function SuperAdminTenantsPage() {
         <select
           value={statusFilter}
           onChange={(e) => {
-            setStatusFilter(e.target.value);
+            const next = e.target.value;
+            setStatusFilter(next);
             setPage(1);
+            if (next) setSearchParams({ status: next }, { replace: true });
+            else setSearchParams({}, { replace: true });
           }}
           className="px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
         >
           <option value="">All Statuses</option>
+          <option value="attention">Need Attention (Expired / Suspended)</option>
           <option value="Active">Active</option>
           <option value="Suspended">Suspended</option>
           <option value="Cancelled">Cancelled</option>
@@ -1013,13 +1037,13 @@ export default function SuperAdminTenantsPage() {
           <table className="w-full text-left border-collapse">
             <thead>
               <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
-                <th className="py-3.5 px-5">Tenant / Customer</th>
-                <th className="py-3.5 px-4">Plan</th>
-                <th className="py-3.5 px-4">Subscription</th>
-                <th className="py-3.5 px-4">MRR</th>
-                <th className="py-3.5 px-4">Users</th>
-                <th className="py-3.5 px-4">Expires</th>
-                <th className="py-3.5 px-5 text-right">Actions</th>
+                <th className="py-3.5 px-3">Tenant / Customer</th>
+                <th className="py-3.5 px-3">Plan</th>
+                <th className="py-3.5 px-3">Subscription</th>
+                <th className="py-3.5 px-3">MRR</th>
+                <th className="py-3.5 px-3">Users</th>
+                <th className="py-3.5 px-3">Expires</th>
+                <th className="py-3.5 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border-subtle text-sm">
@@ -1043,7 +1067,7 @@ export default function SuperAdminTenantsPage() {
                     STATUS_BADGE[subStatus] || 'bg-soft text-muted border-border';
                   return (
                     <tr key={t.id} className="hover:bg-table-row-hover transition-colors">
-                      <td className="py-3.5 px-5">
+                      <td className="py-3.5 px-3">
                         <button
                           type="button"
                           onClick={() => openTenantDetail(t)}
@@ -1087,7 +1111,11 @@ export default function SuperAdminTenantsPage() {
                             ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN')
                             : '—'}
                         </div>
-                        {sub?.isExpired ? (
+                        {t.status === 'Suspended' || subStatus === 'suspended' ? (
+                          <div className="text-[11px] font-bold text-danger-text">Suspended</div>
+                        ) : t.status === 'Cancelled' || subStatus === 'cancelled' ? (
+                          <div className="text-[11px] font-bold text-muted">Cancelled</div>
+                        ) : sub?.isExpired ? (
                           <div className="text-[11px] font-bold text-danger-text">Expired (0d left)</div>
                         ) : sub?.isInExtraTime ? (
                           <div className="text-[11px] font-bold text-warning-text">
@@ -1097,8 +1125,8 @@ export default function SuperAdminTenantsPage() {
                           <div className="text-[11px] text-muted">{sub.remainingDays}d left</div>
                         ) : null}
                       </td>
-                      <td className="py-3.5 px-5">
-                        <div className="flex items-center justify-end gap-1.5 shrink-0">
+                      <td className="py-3.5 px-3">
+                        <div className="flex items-center justify-end gap-1 shrink-0">
                           <button
                             type="button"
                             onClick={() => openExtraTimeModal(t)}

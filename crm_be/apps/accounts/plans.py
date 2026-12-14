@@ -308,7 +308,7 @@ def resolve_client_features(client):
     return {
         item["key"]: bool(
             extra_features.get(item["key"])
-            or plan_features.get(item["key"], item.get("core", False))
+            or plan_features.get(item["key"], False)
         )
         for item in SAAS_FEATURE_CATALOGUE
     }

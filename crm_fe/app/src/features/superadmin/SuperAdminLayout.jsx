@@ -62,6 +62,10 @@ export default function SuperAdminLayout() {
   const activeItem =
     NAV_ITEMS.find((item) => location.pathname.startsWith(item.to)) || NAV_ITEMS[0];
 
+  useEffect(() => {
+    document.title = `${activeItem.label} · SuperAdmin · Evenmore CRM`;
+  }, [activeItem.label]);
+
   const initials = (currentUser?.name || 'Admin')
     .split(' ')
     .map((p) => p[0])

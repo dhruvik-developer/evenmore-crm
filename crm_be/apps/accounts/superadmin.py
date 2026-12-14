@@ -613,7 +613,17 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                 | Q(contact_email__icontains=search)
             )
         status_filter = (self.request.query_params.get("status") or "").strip()
-        if status_filter:
+        if status_filter == "attention":
+            now = timezone.now()
+            qs = qs.filter(
+                Q(status__in=["Suspended", "Cancelled"])
+                | Q(subscription__status__in=["expired", "past_due", "suspended", "cancelled"])
+                | Q(
+                    subscription__current_period_end__lte=now,
+                    subscription__extra_time_until__isnull=True,
+                )
+            ).distinct()
+        elif status_filter:
             qs = qs.filter(status=status_filter)
         plan_filter = (self.request.query_params.get("plan") or "").strip()
         if plan_filter:
@@ -987,15 +997,24 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="switch-token")
     def switch_token(self, request, pk=None):
         """Mint a JWT pair scoped to the target tenant for this superuser."""
+        import hashlib
+        from django.conf import settings as django_settings
+        from apps.core.audit import request_ip
+
         client = self.get_object()
-        session = (
-            UserSession.objects.filter(
-                user=request.user, revoked_at__isnull=True
+        with bypass_rls_context():
+            session = UserSession.objects.create(
+                user=request.user,
+                client=client,
+                refresh_token_hash=hashlib.sha256(f"pending:{request.user.id}:{timezone.now().timestamp()}".encode()).hexdigest(),
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+                ip=request_ip(request),
+                device_label="SuperAdmin Workspace Switch",
+                expires_at=timezone.now() + django_settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"],
             )
-            .order_by("-issued_at")
-            .first()
-        )
-        tokens = build_tokens(request.user, session=session, client_id=client.id)
+            tokens = build_tokens(request.user, session=session, client_id=client.id)
+            session.refresh_token_hash = hashlib.sha256(tokens["refresh"].encode()).hexdigest()
+            session.save(update_fields=["refresh_token_hash"])
         return Response(
             {
                 **tokens,
@@ -1118,6 +1137,22 @@ class SuperAdminLeadListView(APIView):
                 page_size = 200
                 page_qs = qs[:200]
 
+            from django.db.models import Sum
+
+            tenant_summary = [
+                {
+                    "clientId": str(row["client_id"]),
+                    "clientName": row["client__name"] or "Unknown Tenant",
+                    "totalCount": row["total_count"],
+                    "totalAmount": float(row["total_amount"] or 0),
+                }
+                for row in (
+                    qs.values("client_id", "client__name")
+                    .annotate(total_count=Count("id"), total_amount=Sum("amount"))
+                    .order_by("client__name")
+                )
+            ]
+
             results = [
                 {
                     "id": str(lead.id),
@@ -1135,14 +1170,14 @@ class SuperAdminLeadListView(APIView):
                 }
                 for lead in page_qs
             ]
-            return Response(
-                envelope(
-                    results,
-                    count=total_count,
-                    page=page,
-                    page_size=page_size,
-                )
+            payload = envelope(
+                results,
+                count=total_count,
+                page=page,
+                page_size=page_size,
             )
+            payload["tenantSummary"] = tenant_summary
+            return Response(payload)
 
 
 class SuperAdminAccessControlView(APIView):

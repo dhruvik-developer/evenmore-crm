@@ -118,7 +118,7 @@ export default function SuperAdminDashboardPage() {
           </KpiCard>
         </div>
 
-        <div onClick={() => navigate('/superadmin/tenants')} className="cursor-pointer">
+        <div onClick={() => navigate('/superadmin/tenants?status=Active')} className="cursor-pointer">
           <KpiCard
             label="Active Subscriptions"
             value={kpis.activeSubscriptions}
@@ -172,7 +172,7 @@ export default function SuperAdminDashboardPage() {
           <span className="text-[11px] text-muted">Within 30 days</span>
         </KpiCard>
 
-        <div onClick={() => navigate('/superadmin/tenants')} className="cursor-pointer">
+        <div onClick={() => navigate('/superadmin/tenants?status=attention')} className="cursor-pointer">
           <KpiCard
             label="Need Attention"
             value={kpis.needAttention}

@@ -122,8 +122,16 @@ export default function DashboardView() {
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const tasks = useCrmStore((s) => s.tasks);
+  const crmStatus = useCrmStore((s) => s.status);
+  const hydrateCrm = useCrmStore((s) => s.hydrate);
   const createLead = useCrmStore((s) => s.createLead);
   const completeCrmTask = useCrmStore((s) => s.completeTask);
+
+  useEffect(() => {
+    if (!crmStatus?.loaded && !crmStatus?.loading) {
+      hydrateCrm?.();
+    }
+  }, [crmStatus?.loaded, crmStatus?.loading, hydrateCrm]);
   const firstStageId = useCrmStore((s) => (
     [...s.stages]
       .filter((stage) => stage.isActive !== false)
@@ -183,12 +191,13 @@ export default function DashboardView() {
   const weekAgoISO = toISODate(new Date(Date.now() - 7 * 86400000));
   const leadsThisWeek = leads.filter((l) => toISODate(l.createdOn) >= weekAgoISO).length;
   const dealsTotal = crmKpis.pipelineValue;
+  const isInitialLoading = Boolean(crmStatus?.loading && !crmStatus?.loaded);
   const kpis = [
-    { label: "Active Leads", value: String(crmKpis.activeLeads), icon: Users, bg: "#eef4ff", fg: "#2f6fed", note: totalLeads + " total leads" },
-    { label: "New Leads", value: String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: leadsThisWeek + " added this week" },
-    { label: "Pending Tasks", value: String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: crmKpis.overdueTasks + " overdue" },
-    { label: "Deals in Pipeline", value: String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: formatShortINR(dealsTotal) },
-    { label: "Expected Revenue", value: formatCurrency(crmKpis.revenueExpected), icon: IndianRupee, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
+    { label: "Active Leads", value: isInitialLoading ? "—" : String(crmKpis.activeLeads), icon: Users, bg: "#eef4ff", fg: "#2f6fed", note: isInitialLoading ? "Loading..." : totalLeads + " total leads" },
+    { label: "New Leads", value: isInitialLoading ? "—" : String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: isInitialLoading ? "Loading..." : leadsThisWeek + " added this week" },
+    { label: "Pending Tasks", value: isInitialLoading ? "—" : String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: isInitialLoading ? "Loading..." : crmKpis.overdueTasks + " overdue" },
+    { label: "Deals in Pipeline", value: isInitialLoading ? "—" : String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: isInitialLoading ? "Loading..." : formatShortINR(dealsTotal) },
+    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: IndianRupee, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
   ];
   const activePipelineStages = useMemo(() => {
     const dynamic = crmDealStages.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);

@@ -82,6 +82,15 @@ export default function ForgotPasswordModal({
     }
   }, [step]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !isLoading) onClose();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isLoading, onClose]);
+
   if (!isOpen) return null;
 
   const fullOtp = otpDigits.join('');
@@ -250,12 +259,18 @@ export default function ForgotPasswordModal({
         if (e.target === e.currentTarget && !isLoading) onClose();
       }}
     >
-      <div className="w-full max-w-md bg-[var(--card)] border border-[var(--border)] rounded-3xl p-6 sm:p-7 shadow-2xl relative">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Forgot Password"
+        className="w-full max-w-md bg-[var(--card)] border border-[var(--border)] rounded-3xl p-6 sm:p-7 shadow-2xl relative"
+      >
         {/* Close Button */}
         <button
           type="button"
           onClick={onClose}
           disabled={isLoading}
+          aria-label="Close modal"
           className="absolute top-5 right-5 text-[var(--muted)] hover:text-[var(--text)] p-1.5 rounded-xl hover:bg-[var(--soft)] transition cursor-pointer"
         >
           <X size={18} />
@@ -356,7 +371,7 @@ export default function ForgotPasswordModal({
             </div>
 
             <p className="text-xs text-[var(--muted)] mt-1 mb-4 leading-relaxed">
-              We sent a 6-digit code to{' '}
+              Enter the 6-digit verification code for{' '}
               <strong className="text-[var(--text)] font-semibold">{email}</strong>.
             </p>
 
@@ -436,6 +451,7 @@ export default function ForgotPasswordModal({
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? 'Hide new password' : 'Show new password'}
                     className="absolute right-3 text-[var(--muted)] hover:text-[var(--text)] p-0.5 rounded cursor-pointer"
                   >
                     {showPassword ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -461,6 +477,7 @@ export default function ForgotPasswordModal({
                   <button
                     type="button"
                     onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                    aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'}
                     className="absolute right-3 text-[var(--muted)] hover:text-[var(--text)] p-0.5 rounded cursor-pointer"
                   >
                     {showConfirmPassword ? <EyeOff size={14} /> : <Eye size={14} />}

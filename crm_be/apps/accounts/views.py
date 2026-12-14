@@ -108,7 +108,13 @@ def _me_payload(user, request=None):
         permissions = sorted(Permission.objects.values_list("id", flat=True))
     else:
         permissions = sorted(user.effective_permissions())
-    client = getattr(request, "client", None) or user.client
+    client = getattr(request, "client", None)
+    if client is None and request is not None:
+        req_client_id = getattr(request, "client_id", None)
+        if req_client_id and str(req_client_id) != str(user.client_id):
+            with bypass_rls_context():
+                client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+    client = client or user.client
     return {
         "user": MeUserSerializer(user).data,
         "permissions": permissions,
@@ -442,10 +448,11 @@ class RefreshView(APIView):
         if user.client.status != "Active" and not user.is_superuser:
             raise NotAuthenticated("This workspace is not active.", code="TENANT_INACTIVE")
 
-        set_current_client_id(user.client_id)
+        effective_client_id = token.get("client_id") or user.client_id
+        set_current_client_id(effective_client_id)
         session.last_seen_at = timezone.now()
         session.save(update_fields=["last_seen_at"])
-        return Response({"access": build_tokens(user, session=session)["access"]})
+        return Response({"access": build_tokens(user, session=session, client_id=effective_client_id)["access"]})
 
 class LogoutView(APIView):
     #: The caller's own account: open to customer-portal logins too.

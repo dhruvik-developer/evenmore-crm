@@ -286,6 +286,7 @@ export function SuperAdminUsersPage() {
 
 export function SuperAdminLeadsPage() {
   const [leads, setLeads] = useState([]);
+  const [tenantSummary, setTenantSummary] = useState([]);
   const [totalLeads, setTotalLeads] = useState(0);
   const [tenants, setTenants] = useState([]);
   const [search, setSearch] = useState('');
@@ -323,6 +324,7 @@ export function SuperAdminLeadsPage() {
       const list = res?.results || res?.data || res || [];
       const arr = Array.isArray(list) ? list : [];
       setLeads(arr);
+      setTenantSummary(Array.isArray(res?.tenantSummary) ? res.tenantSummary : []);
       setTotalLeads(typeof res?.count === 'number' ? res.count : arr.length);
       if (resetGroupPagination) {
         setTenantPagination({});
@@ -345,23 +347,29 @@ export function SuperAdminLeadsPage() {
   }, []);
 
   const tenantGroups = useMemo(() => {
+    const summaryMap = new Map(tenantSummary.map((s) => [s.clientId, s]));
     const map = new Map();
     for (const lead of leads) {
       const key = lead.clientId || lead.clientName || 'unknown';
       if (!map.has(key)) {
+        const s = summaryMap.get(key);
         map.set(key, {
           key,
-          clientName: lead.clientName || 'Unknown Tenant',
+          clientName: lead.clientName || s?.clientName || 'Unknown Tenant',
           leads: [],
-          totalAmount: 0,
+          totalCount: s?.totalCount ?? null,
+          totalAmount: s?.totalAmount ?? 0,
+          hasServerSummary: Boolean(s),
         });
       }
       const group = map.get(key);
       group.leads.push(lead);
-      group.totalAmount += Number(lead.amount || 0);
+      if (!group.hasServerSummary) {
+        group.totalAmount += Number(lead.amount || 0);
+      }
     }
     return Array.from(map.values()).sort((a, b) => a.clientName.localeCompare(b.clientName));
-  }, [leads]);
+  }, [leads, tenantSummary]);
 
   const getTenantPager = (key) => tenantPagination[key] || { page: 1, pageSize: 5 };
 
@@ -545,7 +553,8 @@ export function SuperAdminLeadsPage() {
                       {group.clientName}
                     </span>
                     <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-soft text-primary-text shrink-0 whitespace-nowrap">
-                      {group.leads.length} {group.leads.length === 1 ? 'lead' : 'leads'}
+                      {group.totalCount ?? group.leads.length}{' '}
+                      {(group.totalCount ?? group.leads.length) === 1 ? 'lead' : 'leads'}
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-text-secondary shrink-0 pl-6 sm:pl-0">

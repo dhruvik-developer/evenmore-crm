@@ -270,6 +270,15 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
     };
   }, [photoPreview]);
 
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") handleClose();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  });
+
   if (!isOpen) return null;
 
   function handlePhotoChange(event) {
