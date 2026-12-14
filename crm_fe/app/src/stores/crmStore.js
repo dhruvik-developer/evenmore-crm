@@ -73,6 +73,13 @@ const EMPTY = {
   contracts: [],
 };
 
+function canSeeAllCrmTasks() {
+  const { user, permissions } = useAppStore.getState();
+  if (user?.isSuperuser || user?.is_superuser) return true;
+  const perms = permissions || [];
+  return perms.includes('*') || perms.includes('view_all_crm_tasks');
+}
+
 /** Local placeholder id for an optimistic row, replaced by the server's. */
 function tempId(prefix) {
   return `${prefix}-local-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
@@ -316,8 +323,26 @@ const useCrmStoreBase = create((set, get) => ({
 
   // ── tasks ─────────────────────────────────────────────────────────────────
 
-  createTask: (task) => get().createRecord('tasks', task),
-  updateTask: (id, updates) => get().updateRecord('tasks', id, updates),
+  createTask: async (task) => {
+    const saved = await get().createRecord('tasks', task);
+    if (saved?.id && !canSeeAllCrmTasks()) {
+      const uid = useAppStore.getState().user?.id;
+      if (!uid || String(saved.assigneeId) !== String(uid)) {
+        set((s) => ({ tasks: (s.tasks || []).filter((t) => t.id !== saved.id) }));
+      }
+    }
+    return saved;
+  },
+  updateTask: async (id, updates) => {
+    const saved = await get().updateRecord('tasks', id, updates);
+    if (saved?.id && !canSeeAllCrmTasks()) {
+      const uid = useAppStore.getState().user?.id;
+      if (!uid || String(saved.assigneeId) !== String(uid)) {
+        set((s) => ({ tasks: (s.tasks || []).filter((t) => String(t.id) !== String(id)) }));
+      }
+    }
+    return saved;
+  },
   deleteTask: (id) => get().deleteRecord('tasks', id),
 
   completeTask: async (id, payload = {}) => {

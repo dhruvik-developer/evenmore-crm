@@ -102,6 +102,16 @@ def own_task_q(user, prefix=""):
     return Q(**{f"{prefix}assignee": user})
 
 
+def filter_visible_tasks(queryset, user, prefix=""):
+    """Restrict a Task queryset to what ``user`` may see based on ``task_scope``."""
+    scope = task_scope(user)
+    if scope == "all":
+        return queryset
+    if scope == "own":
+        return queryset.filter(own_task_q(user, prefix=prefix))
+    return queryset.none()
+
+
 def sees_all_projects(user):
     return sees_all(user) or has_permission(user, PROJECT_MANAGERS)
 

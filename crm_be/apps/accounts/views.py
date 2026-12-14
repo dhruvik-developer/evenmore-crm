@@ -1510,6 +1510,8 @@ class TenantSubscriptionRenewRequestView(APIView):
                     "price_monthly",
                     "price_yearly",
                     "currency",
+                    "max_users",
+                    "price_per_extra_user",
                 )
             )
         formatted_plans = [
@@ -1521,6 +1523,8 @@ class TenantSubscriptionRenewRequestView(APIView):
                 "priceMonthly": float(p["price_monthly"]),
                 "priceYearly": float(p["price_yearly"]),
                 "currency": p["currency"],
+                "maxUsers": p["max_users"],
+                "pricePerExtraUser": float(p["price_per_extra_user"] or 0),
             }
             for p in plans
         ]
