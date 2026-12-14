@@ -138,13 +138,8 @@ const NAV = [
     icon: UserCheck,
     children: [
       { label: 'Staff', to: '/staff' },
-      {
-        label: 'Attendance',
-        children: [
-          { label: 'Attendance Report', to: '/hrms/attendance/report' },
-          { label: 'Daily Attendance', to: '/hrms/attendance/daily' },
-        ],
-      },
+      { label: 'Daily Attendance', to: '/hrms/attendance/daily' },
+      { label: 'Attendance Report', to: '/hrms/attendance/report' },
       { label: 'Leave', to: '/hrms/leave' },
     ],
   },
@@ -553,8 +548,8 @@ export default function Sidebar() {
 
         {/* Search Bar Above Navigation */}
         <div className="px-1 pb-2.5 pt-0.5">
-          <div className="relative flex items-center bg-white/5 border border-white/10 rounded-xl focus-within:border-blue-400/60 focus-within:bg-white/10 transition-all">
-            <Search size={14} className="ml-2.5 text-slate-400 shrink-0 pointer-events-none" />
+          <div className="relative flex items-center bg-white/[0.09] border border-white/16 rounded-xl focus-within:border-blue-400/80 focus-within:bg-white/[0.14] transition-all">
+            <Search size={14} className="ml-2.5 text-slate-300 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search tabs & menus..."
