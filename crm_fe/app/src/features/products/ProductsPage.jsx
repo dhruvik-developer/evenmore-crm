@@ -14,6 +14,7 @@ import {
 import { PageHeader } from '../../components/common/PageHeader';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { Pagination } from '../../components/ui/Pagination';
 import { inventoryService } from '../../services/domainServices';
 import { useAppStore } from '../../stores/appStore';
 import { canUse } from '../../utils/navAccess';
@@ -36,6 +37,10 @@ export function ProductsPage() {
   // Filters
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
   const [search, setSearch] = useState('');
+
+  // Pagination
+  const [productPage, setProductPage] = useState(1);
+  const [productPageSize, setProductPageSize] = useState(10);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -116,6 +121,11 @@ export function ProductsPage() {
       );
     });
   }, [products, selectedCategoryId, search, categoryMap]);
+
+  const pagedProducts = useMemo(() => {
+    const start = (productPage - 1) * productPageSize;
+    return filteredProducts.slice(start, start + productPageSize);
+  }, [filteredProducts, productPage, productPageSize]);
 
   // ── Category CRUD ─────────────────────────────────────────────
   const openNewCategory = () => {
@@ -452,6 +462,7 @@ export function ProductsPage() {
             No products found. Click <strong>Add Product</strong> to create one.
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-soft/70 border-b border-border text-muted uppercase tracking-wider text-[11px]">
@@ -465,7 +476,7 @@ export function ProductsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filteredProducts.map((prod) => {
+                {pagedProducts.map((prod) => {
                   const active = isProductActive(prod);
                   const cid = String(prod.categoryId || prod.category_id || '');
                   const catName = categoryMap.get(cid)?.name || prod.category || 'Uncategorized';
@@ -519,6 +530,22 @@ export function ProductsPage() {
               </tbody>
             </table>
           </div>
+          {filteredProducts.length > 0 && (
+            <div className="border-t border-border bg-card px-3 py-2">
+              <Pagination
+                total={filteredProducts.length}
+                page={productPage}
+                pageSize={productPageSize}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(newSize) => {
+                  setProductPageSize(newSize);
+                  setProductPage(1);
+                }}
+                onChange={setProductPage}
+              />
+            </div>
+          )}
+          </>
         )}
       </div>
 

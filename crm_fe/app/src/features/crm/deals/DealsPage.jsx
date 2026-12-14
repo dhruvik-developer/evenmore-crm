@@ -27,7 +27,6 @@ import {
   Send,
   FileText,
   Edit2,
-  Trash2,
   Phone,
   Tag,
   Globe,
@@ -231,6 +230,7 @@ export default function DealsPage() {
     store.refresh('stages').catch(() => {});
     if (hasStageTasks) store.refresh('stageTasks').catch(() => {});
     if (hasPublicForms) store.refresh('forms').catch(() => {});
+    store.refresh('tasks').catch(() => {});
     return () => { mounted = false; };
   }, [hasStageTasks, hasPublicForms]);
 
@@ -265,7 +265,6 @@ export default function DealsPage() {
   const [openMenuDealId, setOpenMenuDealId] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState(null);
-  const [dealToDelete, setDealToDelete] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
   const [dragOverStage, setDragOverStage] = useState(null);
   const [formState, setFormState] = useState(EMPTY_DEAL_FORM);
@@ -529,10 +528,6 @@ export default function DealsPage() {
   };
 
   const handleOpenEditModal = (deal) => {
-    if (!linkedDealId) {
-      handleOpenDealDetail(deal);
-      return;
-    }
     setEditingDeal(deal);
     setFormState({
       name: deal.name,
@@ -602,30 +597,21 @@ export default function DealsPage() {
             : d
         )
       );
-      useCrmStore.getState().updateRecord('deals', editingDeal.id, updatedFields).catch(console.warn);
+      useCrmStore.getState().updateRecord('deals', editingDeal.id, updatedFields).catch((err) => {
+        setFormError(err?.message || 'Failed to update deal on server.');
+      });
       showNotification(`Deal "${formState.name.trim()}" updated successfully!`);
     } else {
       const newDeal = { ...buildDeal(formState), ownerId: ownerIdFor(formState.assignedUser) };
       setDeals((prev) => [newDeal, ...prev]);
       useCrmStore.getState().createRecord('deals', newDeal).catch((err) => {
-        console.warn('[CRM Deals] Server save error:', err);
+        setFormError(err?.message || 'Failed to save deal on server.');
       });
       showNotification(`New deal "${newDeal.name}" added!`);
     }
 
     setIsCreateModalOpen(false);
     setEditingDeal(null);
-  };
-
-  const handleDeleteDeal = () => {
-    if (!dealToDelete) return;
-    const targetId = dealToDelete.id;
-    setDeals((prev) => prev.filter((d) => d.id !== targetId));
-    useCrmStore.getState().deleteRecord('deals', targetId).catch((err) => {
-      console.warn('[CRM Deals] Server delete error:', err);
-    });
-    showNotification(`Deal "${dealToDelete.name}" deleted.`);
-    setDealToDelete(null);
   };
 
   // A lost deal (and its lead) is reopened by an admin only; the server
@@ -774,6 +760,10 @@ export default function DealsPage() {
   };
 
   const handleCreateErpQuotation = (deal) => {
+    if (!addQuotation) {
+      showNotification('Quotation creation is not available in your ERP plan.');
+      return;
+    }
     const matchedCustomer = (customers || []).find((c) => 
       c.name?.toLowerCase() === deal.client?.toLowerCase() ||
       c.company?.toLowerCase() === deal.client?.toLowerCase()
@@ -791,7 +781,7 @@ export default function DealsPage() {
       }
     ];
 
-    const quote = addQuotation?.({
+    const quote = addQuotation({
       customerId: matchedCustomer?.id,
       customer: deal.client || matchedCustomer?.name || '',
       dealId: String(deal.id || ''),
@@ -809,6 +799,10 @@ export default function DealsPage() {
   };
 
   const handleCreateErpSalesOrder = (deal) => {
+    if (!addSalesOrder) {
+      showNotification('Sales Order creation is not available in your ERP plan.');
+      return;
+    }
     const matchedCustomer = (customers || []).find((c) => 
       c.name?.toLowerCase() === deal.client?.toLowerCase() ||
       c.company?.toLowerCase() === deal.client?.toLowerCase()
@@ -827,7 +821,7 @@ export default function DealsPage() {
       }
     ];
 
-    const order = addSalesOrder?.({
+    const order = addSalesOrder({
       customerId: matchedCustomer?.id,
       customer: deal.client || matchedCustomer?.name || '',
       dealId: String(deal.id || ''),
@@ -868,7 +862,7 @@ export default function DealsPage() {
         if (!linkedDeal && (!crmStatus.loaded || crmStatus.loading || dealsRefreshing)) {
           return <PageLoadingSkeleton />;
         }
-        return <DealDetailView key={linkedDealId} deal={linkedDeal} onEdit={handleOpenEditModal} onNotify={showNotification} onDelete={setDealToDelete} onUpdate={(patch) => {
+        return <DealDetailView key={linkedDealId} deal={linkedDeal} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={(patch) => {
         const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
         setDeals(updated);
         saveDeals(updated);
@@ -1543,37 +1537,6 @@ export default function DealsPage() {
                         >
                           <Edit2 size={13} />
                         </button>
-                      <div className="flex items-center justify-end gap-1.5">
-                        {hasPartiesProducts && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleCreateErpQuotation(deal)}
-                              className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
-                              title="Create Quotation in ERP"
-                              aria-label={`Create quotation for ${deal.name}`}
-                            >
-                              <FileText size={13} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleCreateErpSalesOrder(deal)}
-                              className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
-                              title="Create Sales Order in ERP"
-                              aria-label={`Create sales order for ${deal.name}`}
-                            >
-                              <ShoppingCart size={13} />
-                            </button>
-                          </>
-                        )}
-                        <button
-                          onClick={() => handleOpenDealDetail(deal)}
-                          className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 cursor-pointer"
-                          title="View Deal"
-                          aria-label={`View deal ${deal.name}`}
-                        >
-                          <Edit2 size={13} />
-                        </button>
                       </div>
                     </td>
                   </tr>
@@ -1789,40 +1752,6 @@ export default function DealsPage() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {dealToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 max-h-[95vh] overflow-y-auto shadow-2xl border border-slate-100">
-            <div className="flex items-center gap-3 text-rose-600 mb-3">
-              <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center">
-                <AlertTriangle size={20} />
-              </div>
-              <h3 className="text-base font-bold text-slate-900">Delete Deal?</h3>
-            </div>
-
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to delete <strong>{dealToDelete.name}</strong>? This action will remove this deal from the sales pipeline.
-            </p>
-
-            <div className="flex items-center justify-end gap-2 mt-6 pt-3 border-t border-slate-100 text-xs">
-              <button
-                type="button"
-                onClick={() => setDealToDelete(null)}
-                className="btn-outline"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteDeal}
-                className="btn-danger"
-              >
-                Yes, Delete Deal
-              </button>
-            </div>
           </div>
         </div>
       )}

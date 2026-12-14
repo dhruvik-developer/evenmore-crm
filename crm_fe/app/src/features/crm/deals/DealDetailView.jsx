@@ -29,7 +29,7 @@ const EMPTY_LEADS = [];
 
 function Empty({ children }) { return <p className="deal-detail-empty">{children}</p>; }
 
-export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDuplicate, onDelete }) {
+export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDuplicate }) {
   const navigate = useNavigate();
   const planFeatures = useAppStore((state) => state.planFeatures);
   const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
@@ -80,6 +80,14 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
   const toggleNavigation = useAppStore((state) => state.toggleMobileSidebar);
   const storeTasks = useCrmStore((state) => state.tasks);
   useEffect(() => { setTasks(loadCrmTasks()); }, [storeTasks]);
+  // Ensure tasks and related CRM data are loaded when a deal detail is opened
+  // so the Tasks / Quotations / Documents / Products tabs are not empty.
+  useEffect(() => {
+    if (deal?.id) {
+      useCrmStore.getState().refresh('tasks').catch(() => {});
+      useCrmStore.getState().refresh('deals').catch(() => {});
+    }
+  }, [deal?.id]);
   // The activity feed is its own endpoint (`/crm/deals/{id}/activities/`).
   const dealId = deal?.id;
   const [activities, setActivities] = useState([]);
@@ -365,12 +373,9 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
 
   return <div className="crm-deal-detail">
     <DealProjectHandoff deal={deal} onNotify={onNotify} renderTrigger={({ open, project, referenceError }) => {
-      const projectAction = hasProjects
-        ? (project ? <Link className="btn-primary btn-sm" to={`/crm/projects/${encodeURIComponent(project.id)}`}><FolderPlus size={15} />View Project</Link> : <button className="btn-primary btn-sm" disabled={deal.stage !== 'Won' || Boolean(referenceError)} title={deal.stage !== 'Won' ? 'Save this deal as Won to create a project' : undefined} onClick={open}><FolderPlus size={15} />Create Project</button>)
-        : null;
       const related = <><dl className="deal-info-list"><div><dt>Source Lead</dt><dd>{deal.leadId != null ? <Link to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>{sourceLead?.leadNumber || deal.leadNumber || deal.leadId}</Link> : 'No source lead linked'}</dd></div>{hasProjects && <div><dt>Project</dt><dd>{project ? <Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>{project.projectNumber} <span className="deal-stage">{project.status}</span></Link> : 'Not created'}</dd></div>}<div><dt>Created On</dt><dd>{date(deal.createdAt)}</dd></div></dl>{hasProjects && referenceError && <p role="alert" className="text-rose-600 text-xs">{referenceError}</p>}{hasProjects && project && <><div className="deal-linked-note"><Link2 size={20} /><div><strong>Project Linked</strong><p>This deal has been converted to a project.</p><Link to={`/crm/projects/${encodeURIComponent(project.id)}`}>Open {project.projectNumber} <ArrowRight size={12} /></Link></div></div><div className="deal-handoff-complete"><CheckCircle2 size={22} /><div><strong>Project hand-off complete</strong><p>Project created and deal linked. Customer, owner and available team information transferred.</p></div></div></>}</>;
       return <>
-        <header className="deal-detail-header"><nav aria-label="Breadcrumb"><Link to="/crm/deals">CRM</Link><span> / </span><Link to="/crm/deals">Deals</Link><span> / {deal.dealNumber || deal.id}</span></nav><div className="deal-detail-heading"><div><p className="deal-eyebrow">Deal Detail</p><h1>{deal.name}</h1><div className="deal-detail-subtitle"><span>{deal.dealNumber || deal.id}</span><span className="deal-stage" data-won={deal.stage === 'Won'}>{deal.stage}</span>{deal.stage === 'Won' && <Trophy size={18} className="text-amber-500" />}<span>{customerName}</span></div></div><div className="deal-header-actions"><Link to="/crm/deals" className="btn-outline btn-sm"><ArrowLeft size={14} />Back to Deals</Link><button className="btn-outline btn-sm" onClick={() => onEdit(deal)}><Pencil size={14} />Edit</button>{projectAction}<details className="deal-more"><summary className="btn-outline btn-sm"><MoreHorizontal size={15} />More</summary><div><Link to="/crm/deals"><ArrowLeft size={14} />Back to Deals</Link><button disabled={Boolean(project) || Boolean(referenceError)} title={project ? 'Linked projects must retain their source deal' : undefined} onClick={() => onDelete(deal)}>Delete Deal</button></div></details></div></div></header>
+        <header className="deal-detail-header"><nav aria-label="Breadcrumb"><Link to="/crm/deals">CRM</Link><span> / </span><Link to="/crm/deals">Deals</Link><span> / {deal.dealNumber || deal.id}</span></nav><div className="deal-detail-heading"><div><p className="deal-eyebrow">Deal Detail</p><h1>{deal.name}</h1><div className="deal-detail-subtitle"><span>{deal.dealNumber || deal.id}</span><span className="deal-stage" data-won={deal.stage === 'Won'}>{deal.stage}</span>{deal.stage === 'Won' && <Trophy size={18} className="text-amber-500" />}<span>{customerName}</span></div></div><div className="deal-header-actions"><Link to="/crm/deals" className="btn-outline btn-sm"><ArrowLeft size={14} />Back to Deals</Link><button className="btn-outline btn-sm" onClick={() => onEdit(deal)}><Pencil size={14} />Edit</button><details className="deal-more"><summary className="btn-outline btn-sm"><MoreHorizontal size={15} />More</summary><div><Link to="/crm/deals"><ArrowLeft size={14} />Back to Deals</Link></div></details></div></div></header>
         {/* BUG-034: an open deal whose contract has lapsed is flagged, not left looking covered. */}
         {hasContracts && (deal.expiredContracts || []).length > 0 && (
           <div role="alert" className="mx-0 my-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-800">

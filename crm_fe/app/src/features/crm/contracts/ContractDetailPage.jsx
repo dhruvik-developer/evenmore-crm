@@ -625,7 +625,7 @@ export default function ContractDetailPage() {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button type="button" className="btn-primary btn-sm" onClick={() => openSigModal('client', 'draw')}><PenTool size={14} /> E-Sign</button>
             <button type="button" className="btn-outline btn-sm" onClick={() => { setTargetEmail(deal?.email || ''); setEmailModalOpen(true); }}><Mail size={14} /> Email</button>
-            <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" onClick={() => { setTargetWorkflowStatus('Accepted'); setWorkflowModalOpen(true); }}><Check size={14} /> Accept</button>
+            <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" disabled={/^(accepted|declined|cancelled|closed)$/i.test(contract.workflowStatus || contract.workflow_status || contract.status || '')} onClick={() => { setTargetWorkflowStatus('Accepted'); setWorkflowModalOpen(true); }}><Check size={14} /> Accept</button>
             <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" onClick={() => { setTargetWorkflowStatus('Declined'); setWorkflowModalOpen(true); }}><XCircle size={14} /> Decline</button>
             <button
               type="button"

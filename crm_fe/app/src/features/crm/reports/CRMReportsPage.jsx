@@ -233,6 +233,16 @@ export default function CRMReportsPage() {
     };
   }, []);
 
+  // Ensure CRM data is hydrated so reports don't stall on an empty loading
+  // skeleton when navigated to directly without visiting the dashboard first.
+  const hydrateCrm = useCrmStore((s) => s.hydrate);
+  const crmStatusForHydrate = useCrmStore((s) => s.status);
+  useEffect(() => {
+    if (!crmStatusForHydrate.loaded && !crmStatusForHydrate.loading) {
+      hydrateCrm?.().catch(() => {});
+    }
+  }, [hydrateCrm, crmStatusForHydrate]);
+
   useEffect(() => {
     if (activeTab !== 'attribution') return;
     let isMounted = true;
