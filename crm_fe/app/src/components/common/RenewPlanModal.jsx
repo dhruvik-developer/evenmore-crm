@@ -30,7 +30,11 @@ export default function RenewPlanModal({ isOpen, onClose }) {
         }
         const availPlans = Array.isArray(res?.plans) ? res.plans : [];
         setPlans(availPlans);
-        setPlanId(sub?.planId || availPlans[0]?.id || '');
+        const matchedPlan =
+          availPlans.find((p) => String(p.id) === String(sub?.planId)) ||
+          availPlans.find((p) => String(p.name || '').toLowerCase() === String(sub?.planName || '').toLowerCase()) ||
+          availPlans[0];
+        setPlanId(matchedPlan?.id ? String(matchedPlan.id) : '');
         setBillingCycle(sub?.billingCycle || 'monthly');
       })
       .catch((err) => {
@@ -50,7 +54,7 @@ export default function RenewPlanModal({ isOpen, onClose }) {
   const sub = tenantSubscription || {};
   const pending = sub.pendingRenewalRequest;
   const lastReq = sub.lastRenewalRequest;
-  const selectedPlan = plans.find((p) => p.id === planId);
+  const selectedPlan = plans.find((p) => String(p.id) === String(planId));
 
   const handleSubmit = async (e) => {
     e.preventDefault();

@@ -218,9 +218,11 @@ export default function Topbar() {
           placeholder="Search records, contacts, deals..."
           aria-label={`Search records, contacts, deals (${SEARCH_SHORTCUT})`}
           value={globalSearch}
-          onChange={(e) => setGlobalSearch(e.target.value)}
+          onChange={(e) => {
+            setGlobalSearch(e.target.value);
+            setCommandPaletteOpen(true);
+          }}
           onClick={() => setCommandPaletteOpen(true)}
-          readOnly
           className="w-full bg-transparent text-xs focus:outline-none cursor-pointer text-text"
         />
         <kbd className="hidden sm:inline-flex items-center gap-0.5 whitespace-nowrap shrink-0 px-1.5 py-0.5 text-[11px] font-mono rounded" style={{ background: 'var(--card)', border: '1px solid var(--border)', color: 'var(--muted)' }}>

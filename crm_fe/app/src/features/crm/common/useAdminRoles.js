@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { adminSync } from '../../../services/adminSync';
 import { useAppStore } from '../../../stores/appStore';
+import { isFeatureEnabled } from '../../../utils/navAccess';
 import { CRM_ROLES } from './crmRoles';
 
 // One read of /admin/roles/ shared by every dropdown on the page load.
@@ -8,8 +9,9 @@ let cached = null;
 let inflight = null;
 
 function canReadAdminRoles() {
-  const { currentUser, permissions = [] } = useAppStore.getState();
+  const { currentUser, permissions = [], planFeatures } = useAppStore.getState();
   if (currentUser?.isSuperuser) return true;
+  if (!isFeatureEnabled('/administration/roles', planFeatures)) return false;
   return permissions.includes('view_roles') || permissions.includes('manage_roles') || permissions.includes('menu_admin');
 }
 

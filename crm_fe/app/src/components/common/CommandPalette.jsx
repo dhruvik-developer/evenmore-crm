@@ -37,9 +37,22 @@ const CommandPaletteInner = ({ isOpen, onClose }) => {
     // Parties, purchase documents, leads and tasks come from `/search/`.
     const erp = useERP();
     const { items } = isOpen ? erp : NO_RECORDS;
-    const [query, setQuery] = useState('');
+    const globalSearchText = useAppStore((s) => s.globalSearch);
+    const setGlobalSearchText = useAppStore((s) => s.setGlobalSearch);
+    const [query, setQuery] = useState(() => globalSearchText || '');
     const [serverResults, setServerResults] = useState([]);
     const [serverLoading, setServerLoading] = useState(false);
+
+    useEffect(() => {
+        if (isOpen && globalSearchText) {
+            setQuery(globalSearchText);
+        }
+    }, [isOpen, globalSearchText]);
+
+    const handleClose = () => {
+        setGlobalSearchText?.('');
+        onClose?.();
+    };
     // Server search, debounced; a newer query aborts the one in flight.
     useEffect(() => {
         const q = query.trim();

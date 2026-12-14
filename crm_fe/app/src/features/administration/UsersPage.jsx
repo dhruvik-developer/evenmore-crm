@@ -15,7 +15,7 @@ import {
   describeError,
 } from '../../services/adminSync';
 import { useAppStore } from '../../stores/appStore';
-import { isTenantAdmin } from '../../utils/navAccess';
+import { isTenantAdmin, isFeatureEnabled } from '../../utils/navAccess';
 import { PermissionPicker, permissionLabels } from './PermissionPicker';
 import { validateEmail, validatePhone } from '../../utils/validators';
 import { useERP } from '../../context/ERPContext';
@@ -321,22 +321,25 @@ export function UsersPage() {
   // Only `manage_roles` may change per-user permissions; the server enforces
   // it, the screen just doesn't offer an editor that can only fail.
   const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const isAdmin = isTenantAdmin(currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
-  const canReadAdminUsers = Boolean(
+  const hasAdminPlan = Boolean(currentUser?.isSuperuser || isFeatureEnabled('/administration/users', planFeatures));
+  const hasRolesPlan = Boolean(currentUser?.isSuperuser || isFeatureEnabled('/administration/roles', planFeatures));
+  const canReadAdminUsers = hasAdminPlan && Boolean(
     currentUser?.isSuperuser ||
     isAdmin ||
     grantedPermissions.includes('view_users') ||
     grantedPermissions.includes('manage_users')
   );
-  const canReadAdminRoles = Boolean(
+  const canReadAdminRoles = hasRolesPlan && Boolean(
     currentUser?.isSuperuser ||
     isAdmin ||
     grantedPermissions.includes('view_roles') ||
     grantedPermissions.includes('manage_roles')
   );
-  const canManageRoles = isAdmin && grantedPermissions.includes('manage_roles');
-  const canCreateStaff = Boolean(
+  const canManageRoles = hasRolesPlan && isAdmin && grantedPermissions.includes('manage_roles');
+  const canCreateStaff = hasAdminPlan && Boolean(
     currentUser?.isSuperuser ||
     isAdmin ||
     grantedPermissions.includes('create_staff')
@@ -874,7 +877,7 @@ export function UsersPage() {
 
         <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">
           {isAdmin && <AdministrationGuideButton entity="user" />}
-          {canCreateStaff && (
+          {canCreateStaff && !usersError && (
             <button
               onClick={openCreateModal}
               className="inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs hover:shadow transition-all duration-150 active:scale-[0.99] cursor-pointer"
@@ -1035,7 +1038,7 @@ export function UsersPage() {
             <div className="bg-white border border-rose-200 rounded-2xl p-12 text-center" role="alert">
               <UserX size={44} className="mx-auto text-rose-300 mb-3" />
               <h3 className="text-base font-bold text-slate-700">Users could not be loaded</h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">The server did not answer. Check your connection and try again.</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">Could not load users. Check your permissions or connection and try again.</p>
               <button
                 type="button"
                 onClick={() => { setUsersLoaded(false); setUsersReloadKey((k) => k + 1); }}

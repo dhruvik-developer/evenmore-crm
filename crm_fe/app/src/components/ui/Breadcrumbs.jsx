@@ -84,7 +84,12 @@ const ROUTE_TRAILS = {
 /** The trail for the current route, when it is one of ROUTE_TRAILS. */
 export function RouteBreadcrumbs() {
   const { pathname } = useLocation();
-  const items = ROUTE_TRAILS[pathname.replace(/\/+$/, '') || '/'];
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!canOpenPath(clean, permissions, currentUser, planFeatures)) return null;
+  const items = ROUTE_TRAILS[clean];
   return items ? <Breadcrumbs items={items} /> : null;
 }
 

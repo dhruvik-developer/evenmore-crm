@@ -134,7 +134,7 @@ export default function MainLayout() {
       <NotificationsProvider>
         <div className="main-col">
           <Topbar />
-          <main className={`content${isErpRoute ? ' erp-scope' : ''}`}>
+          <main className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
             {isPlanExpired ? (
               <PlanExpiredGate />
             ) : (
@@ -167,7 +167,10 @@ export default function MainLayout() {
       {/* Global Command Palette */}
       <CommandPalette
         isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
+        onClose={() => {
+          setCommandPaletteOpen(false);
+          useAppStore.getState().setGlobalSearch?.('');
+        }}
       />
 
       {/* App-wide confirm / notice dialogs (appConfirm / appAlert) */}

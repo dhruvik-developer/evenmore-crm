@@ -30,11 +30,11 @@ const GUIDE_MODULES = [
       },
       {
         heading: 'Global Navigation & Quick Actions',
-        content: 'Use the Command Palette (Ctrl+K or Topbar Search) and the left sidebar to jump directly to CRM Dashboard, CRM Reports, Leads, Tasks, Deals, Contracts, Parties, Product Inventory, and Administration.'
+        content: 'Use the Command Palette (Ctrl+K or Topbar Search) and the left sidebar to jump directly to CRM Dashboard, CRM Reports, Leads, Tasks, Deals, Parties, Product Inventory, and any plan-enabled modules such as Contracts or Administration.'
       },
       {
         heading: 'Dashboard, Reports & Regional Settings',
-        content: 'Monitor pipeline health on the CRM Dashboard and analyze conversion metrics in CRM Reports. Configure your company profile, currency, and workspace preferences under Administration > System Settings.'
+        content: 'Monitor pipeline health on the CRM Dashboard and analyze conversion metrics in CRM Reports. Admins with access can configure company profile, currency, and workspace preferences under Administration > System Settings.'
       }
     ],
     tips: [
@@ -484,7 +484,7 @@ export const UserGuideModal = ({ isOpen, onClose }) => {
         <div className="px-4 sm:px-6 py-3 border-t border-border bg-soft/50 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted">
           <div className="flex items-center gap-2">
             <HelpCircle size={14} className="text-primary" />
-            <span>Need dedicated operational assistance? Contact our 24/7 help desk.</span>
+            <span>Need dedicated operational assistance? Contact our support team (Mon–Sat, 9 AM – 7 PM IST).</span>
           </div>
           <button
             type="button"

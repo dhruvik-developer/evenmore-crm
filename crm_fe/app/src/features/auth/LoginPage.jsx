@@ -99,6 +99,18 @@ export default function LoginPage() {
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [legalDoc, setLegalDoc] = useState(null);
 
+  useEffect(() => {
+    if (!isHelpOpen && !legalDoc) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (legalDoc) setLegalDoc(null);
+        if (isHelpOpen) setIsHelpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHelpOpen, legalDoc]);
+
   // Dynamic IT Helpdesk support info configured from System Settings
   const [helpdeskInfo, setHelpdeskInfo] = useState(() => {
     try {
@@ -627,6 +639,9 @@ export default function LoginPage() {
       {/* IT Helpdesk Modal */}
       {legalDoc && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"
           onClick={(e) => { if (e.target === e.currentTarget) setLegalDoc(null); }}
         >
@@ -654,6 +669,9 @@ export default function LoginPage() {
 
       {isHelpOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="IT Helpdesk"
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"
           onClick={(e) => { if (e.target === e.currentTarget) setIsHelpOpen(false); }}
         >

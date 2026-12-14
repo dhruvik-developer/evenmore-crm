@@ -21,8 +21,31 @@ const DEAL_STAGES = ["Draft", "Sent", "Open", "Revised", "Declined", "Won", "Los
 const CLOSED_DEAL_STAGES = ["Won", "Lost", "Declined"];
 const SOURCE_COLORS = ["#2f6fed", "#7c3aed", "#f59e0b", "#10b981", "#ec4899", "#06b6d4", "#64748b"];
 const AVATAR_COLORS = ["#2f6fed", "#7c3aed", "#059669", "#ea580c", "#db2777", "#0891b2", "#4f46e5"];
-const PIPELINE_BG = ["#eef4ff", "#f5f0ff", "#fff7e8", "#e0e7ff", "#ffedd5", "#ecfdf5", "#fef2f2"];
-const PIPELINE_FG = ["#2f6fed", "#7c3aed", "#b45309", "#4338ca", "#c2410c", "#059669", "#dc2626"];
+// Pipeline stage cards: light-mode pastel surfaces + dark text, dark-mode
+// translucent surfaces + bright text. Picked by the saved theme so the card
+// reads clearly on both a light page and a dark page.
+const PIPELINE_STAGES_LIGHT = [
+  { bg: "#eef4ff", fg: "#1d4ed8" },
+  { bg: "#f5f0ff", fg: "#6d28d9" },
+  { bg: "#fef3c7", fg: "#b45309" },
+  { bg: "#e0e7ff", fg: "#4338ca" },
+  { bg: "#ffedd5", fg: "#c2410c" },
+  { bg: "#ecfdf5", fg: "#059669" },
+  { bg: "#fef2f2", fg: "#b91c1c" }
+];
+const PIPELINE_STAGES_DARK = [
+  { bg: "rgba(29,78,216,0.16)", fg: "#60a5fa" },
+  { bg: "rgba(109,40,217,0.16)", fg: "#a78bfa" },
+  { bg: "rgba(180,83,9,0.16)", fg: "#fbbf24" },
+  { bg: "rgba(67,56,202,0.16)", fg: "#818cf8" },
+  { bg: "rgba(194,65,12,0.16)", fg: "#f97316" },
+  { bg: "rgba(5,150,105,0.16)", fg: "#34d399" },
+  { bg: "rgba(185,28,28,0.16)", fg: "#f87171" }
+];
+function pipelineStageStyle(index, theme) {
+  const palette = theme === "dark" ? PIPELINE_STAGES_DARK : PIPELINE_STAGES_LIGHT;
+  return palette[index % palette.length];
+}
 /** Lower-cased text, safe on a field the server left unset. */
 function text(value) {
   return String(value ?? '').toLowerCase();
@@ -89,6 +112,7 @@ export default function DashboardView() {
   const currentUser = useAppStore((s) => s.currentUser);
   const permissions = useAppStore((s) => s.permissions) || [];
   const planFeatures = useAppStore((s) => s.planFeatures);
+  const theme = useAppStore((s) => s.theme) || "light";
   const canCreateLead = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin || canUse('create_lead', permissions));
   const canOpenCalendar = canOpenPath('/crm/calendar', permissions, currentUser, planFeatures);
   const canOpenTasks = canOpenPath('/crm/tasks', permissions, currentUser, planFeatures);
@@ -176,8 +200,8 @@ export default function DashboardView() {
     label: stage,
     value: deals.filter((d) => d.stage === stage).length,
     total: deals.filter((d) => d.stage === stage).reduce((a, d) => a + (Number(d.value) || Number(d.price) || 0), 0),
-    bg: PIPELINE_BG[i % PIPELINE_BG.length],
-    fg: PIPELINE_FG[i % PIPELINE_FG.length]
+    bg: pipelineStageStyle(i, theme).bg,
+    fg: pipelineStageStyle(i, theme).fg
   }));
   const sourceGroups = useMemo(() => {
     const m = new Map();
@@ -200,7 +224,7 @@ export default function DashboardView() {
     return { ...s, path: describeArc(90, 90, 62, a0, a1 >= 360 ? 359.9 : a1) };
   });
   const bucket = (t) => {
-    if (normaliseTaskStatus(t.status) === "Completed") return "Upcoming";
+    if (normaliseTaskStatus(t.status) === "Completed") return "Completed";
     if (isTaskOverdue(t, todayISO)) return "Overdue";
     if (taskDueISO(t) === todayISO) return "Today";
     return "Upcoming";
@@ -295,7 +319,7 @@ export default function DashboardView() {
           <div className="flex flex-wrap gap-3.5 items-center justify-center sm:justify-start mt-2">
             <div style={{ position: "relative", width: 150, height: 150, flexShrink: 0 }}>
               <svg viewBox="0 0 180 180" style={{ width: "100%", height: "100%" }}>
-                <circle cx="90" cy="90" r="62" fill="none" stroke="#eef2f7" strokeWidth="22" />
+                <circle cx="90" cy="90" r="62" fill="none" stroke={theme === "dark" ? "#1f2937" : "#eef2f7"} strokeWidth="22" />
                 {donut.map((d) => (
                   <path key={d.name} d={d.path} stroke={d.color} strokeWidth="22" strokeLinecap="round" fill="none" />
                 ))}

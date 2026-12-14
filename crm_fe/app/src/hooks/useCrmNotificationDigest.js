@@ -278,7 +278,7 @@ function buildWorkflowNotifications({ leadRows, crmTasks }) {
   if (unassignedAutoTasks.length > 0) {
     notifications.push({
       id: 'unassigned-auto-tasks',
-      title: `${unassignedAutoTasks.length} automated task${unassignedAutoTasks.length > 1 ? 's' : ''} need employee assignment`,
+      title: `${unassignedAutoTasks.length} automated task${unassignedAutoTasks.length > 1 ? 's need' : ' needs'} employee assignment`,
       desc: `"${unassignedAutoTasks[0]?.title || 'Task'}" for ${unassignedAutoTasks[0]?.lead || 'a lead'} is unassigned.`,
       time: 'Action needed',
       tone: 'warning',

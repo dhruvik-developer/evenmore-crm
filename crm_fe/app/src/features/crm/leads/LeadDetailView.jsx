@@ -61,7 +61,7 @@ import NotesDrawer from './NotesDrawer';
 import { exportToCSV } from '../../../services/exportUtils';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useDialogA11y } from '../../../hooks/useDialogA11y';
-import { formatActivityTime } from '../../../utils/dateUtils';
+import { formatActivityTime, formatDisplayDate, formatDisplayDateTime } from '../../../utils/dateUtils';
 import { generateProductSku } from './leadSubResources';
 import { resolveFileUrl } from '../../../services/api';
 import { inventoryService } from '../../../services/domainServices';
@@ -1587,7 +1587,11 @@ function LeadTasksTab({ lead, onCountsChange, onActivity }) {
             <p className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
               <span className={`px-2 py-0.5 rounded font-bold ${priorityCls(task.priority)}`}>{task.priority}</span>
               <span className="text-slate-400">·</span>
-              <span className="text-[#1d4a79] font-medium">{task.dueAt}</span>
+              <span className="text-[#1d4a79] font-medium">
+                {task.dueAt && String(task.dueAt).includes('T')
+                  ? formatDisplayDateTime(task.dueAt)
+                  : formatDisplayDate(task.dueAt)}
+              </span>
               {task.assignee && (
                 <>
                   <span className="text-slate-400">·</span>
@@ -2530,7 +2534,22 @@ function GeneralTab({ lead, activities = [] }) {
     ['Zip Code', lead.zipCode || '—'],
   ];
 
+  const { showToast } = useERP() || {};
   const recentActivities = (activities || []).slice(0, 4);
+  const handleViewOnMap = () => {
+    const query = [lead.address, lead.city, lead.state, lead.zipCode, lead.country]
+      .filter((part) => Boolean(part && String(part).trim()))
+      .join(', ');
+    if (!query) {
+      showToast?.('No address details available for this lead.');
+      return;
+    }
+    window.open(
+      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
+      '_blank',
+      'noopener,noreferrer'
+    );
+  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
@@ -2565,7 +2584,8 @@ function GeneralTab({ lead, activities = [] }) {
             <div className="w-10 h-10 rounded-full bg-rose-500/15 -mt-6 mb-3" />
             <button
               type="button"
-              className="btn-outline btn-sm"
+              onClick={handleViewOnMap}
+              className="btn-outline btn-sm cursor-pointer"
             >
               View on Map
             </button>

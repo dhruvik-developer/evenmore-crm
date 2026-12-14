@@ -17,6 +17,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
+import { PageLoadingSkeleton } from '../../../components/common/PageLoadingSkeleton';
 import { Pagination } from '../../../components/ui/Pagination';
 import { exportToCSV } from '../../../services/exportUtils';
 import { getLeadStageOrder, DEFAULT_STAGE_ORDER, loadLeadRows } from '../../../services/taskCompletionService';
@@ -261,6 +262,7 @@ export default function CRMReportsPage() {
   }
 
   // Reports run over exactly what the CRM screens are showing.
+  const crmStatus = useCrmStore((s) => s.status);
   const leads = useCrmStore((s) => s.leads);
   const tasks = useCrmStore((s) => s.tasks);
   const deals = useCrmStore((s) => s.deals);
@@ -433,6 +435,10 @@ export default function CRMReportsPage() {
         ))}
       </div>
     );
+  }
+
+  if (!crmStatus.loaded) {
+    return <PageLoadingSkeleton />;
   }
 
   return (

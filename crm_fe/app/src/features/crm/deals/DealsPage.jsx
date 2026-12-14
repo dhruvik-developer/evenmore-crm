@@ -1,4 +1,5 @@
 import DealDetailView from './DealDetailView';
+import { PageLoadingSkeleton } from '../../../components/common/PageLoadingSkeleton';
 import { hasPlanFeature } from '../../../utils/navAccess';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 import CrmKpiCard from '../common/CrmKpiCard';
@@ -172,7 +173,7 @@ function formatStageSummary(totalAmount, count) {
   } else {
     formatted = `₹ ${n.toLocaleString('en-IN')}`;
   }
-  return `${count} deals • ${formatted}`;
+  return `${count} ${count === 1 ? 'deal' : 'deals'} • ${formatted}`;
 }
 
 export default function DealsPage() {
@@ -189,6 +190,9 @@ export default function DealsPage() {
   const navigate = useNavigate();
   const storeDeals = useCrmStore((s) => s.deals);
   const storeStages = useCrmStore((s) => s.stages);
+  const storeDealStages = useCrmStore((s) => s.dealStages);
+  const crmStatus = useCrmStore((s) => s.status);
+  const [dealsRefreshing, setDealsRefreshing] = useState(true);
   const storeStageTasks = useCrmStore((s) => s.stageTasks);
   const storeForms = useCrmStore((s) => s.forms);
   const teamMembers = useCrmStore((s) => s.teamMembers);
@@ -201,7 +205,7 @@ export default function DealsPage() {
   const [deals, setDeals] = useState([]);
 
   const STAGES = useMemo(() => {
-    const active = (storeStages || [])
+    const active = (storeDealStages || [])
       .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
       .slice()
       .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)));
@@ -209,17 +213,22 @@ export default function DealsPage() {
       return uniqueLabels(active.map((s) => s.name));
     }
     return DEFAULT_DEAL_STAGES;
-  }, [storeStages]);
+  }, [storeDealStages]);
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
   // sent or accepted, a lead marked lost), so the pipeline re-reads on open.
   useEffect(() => {
     const store = useCrmStore.getState();
-    store.refresh('deals').catch(() => {});
+    let mounted = true;
+    store.refresh('deals')
+      .catch(() => {})
+      .finally(() => { if (mounted) setDealsRefreshing(false); });
+    store.refresh('dealStages').catch(() => {});
     store.refresh('stages').catch(() => {});
     if (hasStageTasks) store.refresh('stageTasks').catch(() => {});
     if (hasPublicForms) store.refresh('forms').catch(() => {});
+    return () => { mounted = false; };
   }, [hasStageTasks, hasPublicForms]);
 
   // Each handler below writes its own change to `/crm/deals/`. There is no
@@ -844,14 +853,19 @@ export default function DealsPage() {
   return (
     <div className="text-text space-y-4">
       {toastMessage && createPortal(
-        <div className="fixed top-6 right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
+        <div className="fixed top-20 right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
         </div>,
         document.body
       )}
 
-      {linkedDealId ? <DealDetailView key={linkedDealId} deal={deals.find((item) => String(item.id) === linkedDealId)} onEdit={handleOpenEditModal} onNotify={showNotification} onDelete={setDealToDelete} onUpdate={(patch) => {
+      {linkedDealId ? (() => {
+        const linkedDeal = deals.find((item) => String(item.id) === linkedDealId);
+        if (!linkedDeal && (!crmStatus.loaded || crmStatus.loading || dealsRefreshing)) {
+          return <PageLoadingSkeleton />;
+        }
+        return <DealDetailView key={linkedDealId} deal={linkedDeal} onEdit={handleOpenEditModal} onNotify={showNotification} onDelete={setDealToDelete} onUpdate={(patch) => {
         const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
         setDeals(updated);
         saveDeals(updated);
@@ -862,7 +876,8 @@ export default function DealsPage() {
         saveDeals(updated);
         setSearchParams({ deal: copy.id });
         showNotification('Deal duplicated as a new draft.');
-      }} /> : <>
+      }} />;
+      })() : <>
       <PageHeader
         title="Manage Deals"
         breadcrumb={[{ label: 'Dashboard', path: '/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Deals' }]}
@@ -1195,7 +1210,7 @@ export default function DealsPage() {
                 </div>
 
                 {/* Deal Cards Container */}
-                <div className="space-y-3 min-h-[120px]">
+                <div className="space-y-3 min-h-[180px]">
                   {items.length === 0 ? (
                     <div
                       className="border border-dashed rounded-xl p-6 text-center"
@@ -1218,14 +1233,8 @@ export default function DealsPage() {
                         <div
                           key={deal.id}
                           draggable={true}
-                          tabIndex={0}
-                          role="link"
-                          aria-label={`View deal ${deal.name}`}
                           onClick={(event) => {
                             if (!event.target.closest('a, button, .deal-action-menu-container')) handleOpenDealDetail(deal);
-                          }}
-                          onKeyDown={(event) => {
-                            if (event.target === event.currentTarget && event.key === 'Enter') handleOpenDealDetail(deal);
                           }}
                           onDragStart={(e) => {
                             e.dataTransfer.setData('text/plain', String(deal.id));

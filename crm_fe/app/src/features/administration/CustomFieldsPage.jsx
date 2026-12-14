@@ -46,6 +46,7 @@ export default function CustomFieldsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // New field form state
   const [newField, setNewField] = useState({
@@ -79,6 +80,7 @@ export default function CustomFieldsPage() {
 
   const handleLabelChange = (label) => {
     const autoKey = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    setFormError('');
     setNewField((prev) => ({
       ...prev,
       field_label: label,
@@ -88,10 +90,13 @@ export default function CustomFieldsPage() {
 
   const handleCreateField = async (e) => {
     e.preventDefault();
-    if (!newField.field_label || !newField.field_name) {
-      showToast('Field label and key name are required', 'error');
+    if (!newField.field_label.trim() || !newField.field_name.trim()) {
+      const msg = 'Field Label and API Key are required.';
+      setFormError(msg);
+      showToast(msg, 'error');
       return;
     }
+    setFormError('');
 
     setSubmitting(true);
     try {
@@ -341,7 +346,12 @@ export default function CustomFieldsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateField} className="mt-4 space-y-4">
+            <form onSubmit={handleCreateField} noValidate className="mt-4 space-y-4">
+              {formError && (
+                <div role="alert" className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
                   Target Entity
@@ -381,7 +391,10 @@ export default function CustomFieldsPage() {
                   type="text"
                   placeholder="e.g. gst_exemption_cert"
                   value={newField.field_name}
-                  onChange={(e) => setNewField({ ...newField, field_name: e.target.value })}
+                  onChange={(e) => {
+                    setFormError('');
+                    setNewField({ ...newField, field_name: e.target.value });
+                  }}
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary/20"
                   required
                 />
