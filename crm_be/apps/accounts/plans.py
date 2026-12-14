@@ -180,10 +180,12 @@ DEFAULT_FEATURE_PRICES = {
 
 
 def ensure_default_plans():
-    """Seed Starter, Growth, and Enterprise plans if no plans exist yet."""
-    if Plan.objects.exists():
-        return
+    """Seed or update Starter, Growth, and Enterprise plans.
 
+    Creates the default plans when none exist, and updates feature/quota
+    fields on existing plans so that code changes to ``plans.py`` are
+    reflected in the database rather than silently ignored.
+    """
     starter_features = {
         "leads_deals": True,
         "tasks_reminders": True,
@@ -218,51 +220,57 @@ def ensure_default_plans():
     }
     enterprise_features = {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
-    Plan.objects.create(
+    Plan.objects.update_or_create(
         code="starter",
-        name="Starter",
-        description="Essential CRM for solo founders and small sales teams.",
-        price_monthly=Decimal("999.00"),
-        price_yearly=Decimal("9990.00"),
-        currency="INR",
-        max_users=5,
-        max_leads=1000,
-        max_storage_mb=1024,
-        features=starter_features,
-        feature_prices=DEFAULT_FEATURE_PRICES,
-        is_active=True,
-        sort_order=1,
+        defaults={
+            "name": "Starter",
+            "description": "Essential CRM for solo founders and small sales teams.",
+            "price_monthly": Decimal("999.00"),
+            "price_yearly": Decimal("9990.00"),
+            "currency": "INR",
+            "max_users": 5,
+            "max_leads": 1000,
+            "max_storage_mb": 1024,
+            "features": starter_features,
+            "feature_prices": DEFAULT_FEATURE_PRICES,
+            "is_active": True,
+            "sort_order": 1,
+        },
     )
-    Plan.objects.create(
+    Plan.objects.update_or_create(
         code="growth",
-        name="Growth",
-        description="Full sales pipeline, calling pools, contracts, projects & forms.",
-        price_monthly=Decimal("2999.00"),
-        price_yearly=Decimal("29990.00"),
-        currency="INR",
-        max_users=25,
-        max_leads=15000,
-        max_storage_mb=10240,
-        features=growth_features,
-        feature_prices=DEFAULT_FEATURE_PRICES,
-        is_active=True,
-        sort_order=2,
+        defaults={
+            "name": "Growth",
+            "description": "Full sales pipeline, calling pools, contracts, projects & forms.",
+            "price_monthly": Decimal("2999.00"),
+            "price_yearly": Decimal("29990.00"),
+            "currency": "INR",
+            "max_users": 25,
+            "max_leads": 15000,
+            "max_storage_mb": 10240,
+            "features": growth_features,
+            "feature_prices": DEFAULT_FEATURE_PRICES,
+            "is_active": True,
+            "sort_order": 2,
+        },
     )
-    Plan.objects.create(
+    Plan.objects.update_or_create(
         code="enterprise",
-        name="Enterprise",
-        description="Unlimited scale with webhooks, omnichannel, audit logs & custom RBAC.",
-        price_monthly=Decimal("7999.00"),
-        price_yearly=Decimal("79990.00"),
-        currency="INR",
-        max_users=0,
-        max_leads=0,
-        max_storage_mb=102400,
-        features=enterprise_features,
-        feature_prices=DEFAULT_FEATURE_PRICES,
-        allowed_integrations=["*"],
-        is_active=True,
-        sort_order=3,
+        defaults={
+            "name": "Enterprise",
+            "description": "Unlimited scale with webhooks, omnichannel, audit logs & custom RBAC.",
+            "price_monthly": Decimal("7999.00"),
+            "price_yearly": Decimal("79990.00"),
+            "currency": "INR",
+            "max_users": 0,
+            "max_leads": 0,
+            "max_storage_mb": 102400,
+            "features": enterprise_features,
+            "feature_prices": DEFAULT_FEATURE_PRICES,
+            "allowed_integrations": ["*"],
+            "is_active": True,
+            "sort_order": 3,
+        },
     )
 
 
@@ -305,13 +313,27 @@ def resolve_client_features(client):
     if plan_features is None:
         return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
-    return {
-        item["key"]: bool(
-            extra_features.get(item["key"])
-            or plan_features.get(item["key"], False)
-        )
-        for item in SAAS_FEATURE_CATALOGUE
-    }
+    result = {}
+    for item in SAAS_FEATURE_CATALOGUE:
+        key = item["key"]
+        is_core = bool(item.get("core", False))
+        if key in plan_features:
+            # Explicitly set in the plan (True or False). An explicit False
+            # stays off even if the key is core.
+            enabled = bool(plan_features[key])
+        elif is_core:
+            # Core feature missing from an older plan record predating newly
+            # added catalogue keys -> default to True.
+            enabled = True
+        else:
+            # Non-core feature missing -> default to False.
+            enabled = False
+        # Extra features (addons assigned via Subscription.extra_features)
+        # can enable a feature beyond what the base plan includes.
+        if extra_features.get(key):
+            enabled = True
+        result[key] = enabled
+    return result
 
 
 def resolve_client_features_by_id(client_id):

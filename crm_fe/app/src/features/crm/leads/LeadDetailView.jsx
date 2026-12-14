@@ -500,6 +500,7 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
   const [channelError, setChannelError] = useState('');
   const [showSendEmail, setShowSendEmail] = useState(false);
   const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [viewingEmail, setViewingEmail] = useState(null);
   const [newSource, setNewSource] = useState(() => ({ source: channelOptions[0] || '', details: '' }));
 
   useEffect(() => {
@@ -1128,6 +1129,55 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
             </div>
           )}
 
+          {viewingEmail && (
+            <div className="fixed inset-0 z-[70] flex items-center justify-center p-2 sm:p-4 bg-slate-900/45 backdrop-blur-sm" onClick={() => setViewingEmail(null)}>
+              <div className="bg-white rounded-2xl shadow-2xl w-full max-w-[560px] max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Mail size={16} className="text-blue-600 shrink-0" />
+                    <h2 className="text-[15px] font-bold text-slate-800 truncate">{viewingEmail.subject || 'Email Details'}</h2>
+                  </div>
+                  <button type="button" onClick={() => setViewingEmail(null)} className="text-slate-400 hover:text-slate-600 p-1" aria-label="Close">
+                    <X size={18} />
+                  </button>
+                </div>
+                <div className="px-5 py-4 space-y-3 text-xs">
+                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 border border-slate-200/80 p-3">
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-400 uppercase">Sent / Received By</p>
+                      <p className="mt-0.5 font-semibold text-slate-800">{viewingEmail.to || viewingEmail.person || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-400 uppercase">Date & Time</p>
+                      <p className="mt-0.5 font-mono text-slate-700">{viewingEmail.date || '—'}</p>
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-semibold text-slate-400 uppercase">Status</p>
+                      <span className={`inline-flex items-center mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                        viewingEmail.status === 'Sent'
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-slate-100 text-slate-700 border border-slate-200'
+                      }`}>
+                        {viewingEmail.status || 'Sent'}
+                      </span>
+                    </div>
+                  </div>
+                  <div>
+                    <p className="text-[11px] font-semibold text-slate-400 uppercase mb-1.5">Message</p>
+                    <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-sm text-slate-700 whitespace-pre-wrap leading-relaxed min-h-[100px]">
+                      {viewingEmail.body || viewingEmail.message || 'No message content.'}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex justify-end px-5 py-3.5 border-t border-slate-100">
+                  <button type="button" onClick={() => setViewingEmail(null)} className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold">
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="table-scroll">
             <table className="data-table text-xs min-w-[640px] lg:min-w-0">
               <thead>
@@ -1172,6 +1222,7 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
                       <div className="flex items-center justify-center gap-1">
                         <button
                           type="button"
+                          onClick={() => setViewingEmail(e)}
                           className="p-1 rounded text-blue-600 hover:bg-blue-50 transition cursor-pointer"
                           title="View Message"
                         >

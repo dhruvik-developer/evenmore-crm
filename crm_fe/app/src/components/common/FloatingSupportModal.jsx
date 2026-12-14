@@ -253,7 +253,7 @@ export function FloatingSupportModal() {
         <button
           type="button"
           onClick={() => setIsOpen(true)}
-          className={`floating-support-btn relative flex items-center justify-center w-9 h-9 rounded-l-full${tucked ? ' translate-x-10 opacity-0 pointer-events-none' : ''} bg-gradient-to-br from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg hover:shadow-xl active:scale-95 transition duration-200 cursor-pointer ring-2 ring-white/40`}
+          className={`floating-support-btn relative flex items-center justify-center w-9 h-9 rounded-full${tucked ? ' translate-x-10 opacity-0 pointer-events-none' : ''} bg-gradient-to-br from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white shadow-lg hover:shadow-xl active:scale-95 transition duration-200 cursor-pointer ring-2 ring-white/40`}
           aria-label="Need help? Contact support"
           tabIndex={tucked ? -1 : undefined}
           title="Need help? Contact support"

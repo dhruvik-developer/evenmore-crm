@@ -210,10 +210,11 @@ export default function DealsPage() {
       .slice()
       .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
       .map((s) => s.name);
-    // Also include any stage found in actual deal data so every deal stage
-    // gets its own kanban column, even if it is not (yet) configured server-side.
+    const baseStages = configured.length > 0 ? configured : DEFAULT_DEAL_STAGES;
+    // Also include any stage found in actual deal data after the standard pipeline
+    // order so custom/legacy deal stages still get a column without scrambling order.
     const fromDeals = uniqueLabels((deals || []).map((d) => d.stage).filter(Boolean));
-    const merged = uniqueLabels([...configured, ...fromDeals, ...DEFAULT_DEAL_STAGES]);
+    const merged = uniqueLabels([...baseStages, ...DEFAULT_DEAL_STAGES, ...fromDeals]);
     return merged.length > 0 ? merged : DEFAULT_DEAL_STAGES;
   }, [storeDealStages, deals]);
 

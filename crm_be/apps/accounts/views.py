@@ -1499,6 +1499,8 @@ class TenantSubscriptionRenewRequestView(APIView):
             ensure_default_plans()
             plans = list(
                 Plan.objects.filter(is_active=True)
+                .exclude(code__istartswith="qa-")
+                .exclude(name__istartswith="QA")
                 .order_by("sort_order", "price_monthly", "name")
                 .values(
                     "id",

@@ -334,6 +334,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
     Delete: DELETE /api/v1/crm/integrations/{id}/ (soft-delete / disconnect)
     """
 
+    required_feature = "webhooks"
     permission_classes = [HasModulePermission]
     permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")], "write": [("manage_integrations", "manage_pipeline")]}
 
