@@ -548,20 +548,20 @@ export default function Sidebar() {
 
         {/* Search Bar Above Navigation */}
         <div className="px-1 pb-2.5 pt-0.5">
-          <div className="relative flex items-center bg-white/[0.09] border border-white/16 rounded-xl focus-within:border-blue-400/80 focus-within:bg-white/[0.14] transition-all">
+          <div className="relative flex items-center bg-white/[0.12] border border-white/20 rounded-xl focus-within:border-blue-400/90 focus-within:bg-white/[0.22] focus-within:ring-1 focus-within:ring-blue-500/35 transition-all">
             <Search size={14} className="ml-2.5 text-slate-300 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search tabs & menus..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent text-xs text-white placeholder:text-slate-400 py-2 pl-2 pr-7 focus:outline-none"
+              className="w-full bg-transparent text-xs text-white placeholder:text-slate-500 py-2 pl-2 pr-7 focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
+                className="absolute right-2 text-slate-300 hover:text-white p-0.5 rounded transition cursor-pointer"
                 title="Clear search"
               >
                 <X size={13} />

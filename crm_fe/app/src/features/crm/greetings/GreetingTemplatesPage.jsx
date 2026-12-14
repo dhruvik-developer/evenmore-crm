@@ -848,7 +848,7 @@ export default function GreetingTemplatesPage() {
               </div>
               <iframe
                 title="Greeting Preview"
-                srcDoc={previewData.bodyHtml}
+                srcDoc={previewData.bodyHtml || previewData.body_html || ''}
                 className="w-full h-96 bg-white rounded-lg border border-slate-200"
               />
             </div>
