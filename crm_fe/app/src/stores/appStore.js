@@ -57,6 +57,9 @@ const useAppStoreBase = create((set) => ({
     try {
       localStorage.setItem(THEME_KEY, safeTheme);
       applyThemeAttributes(safeTheme);
+      if (typeof BroadcastChannel !== 'undefined') {
+        new BroadcastChannel('evenmore_theme').postMessage({ theme: safeTheme });
+      }
     } catch {}
     set({ theme: safeTheme });
   },
@@ -66,6 +69,9 @@ const useAppStoreBase = create((set) => ({
       try {
         localStorage.setItem(THEME_KEY, next);
         applyThemeAttributes(next);
+        if (typeof BroadcastChannel !== 'undefined') {
+          new BroadcastChannel('evenmore_theme').postMessage({ theme: next });
+        }
       } catch {}
       return { theme: next };
     });
@@ -537,3 +543,19 @@ export const useAppStore = lazyStoreForKeys(
 hrmsApi.registerEntityGetters({
   getEmployees: () => useAppStoreBase.getState().employees,
 });
+
+// ── Cross-tab theme sync (P3) ──
+// When another tab changes the theme, this tab applies it too so all open
+// windows stay in sync without a reload.
+if (typeof BroadcastChannel !== 'undefined') {
+  try {
+    const themeChannel = new BroadcastChannel('evenmore_theme');
+    themeChannel.onmessage = (event) => {
+      const { theme } = event.data || {};
+      if (theme && VALID_THEMES.has(theme) && theme !== useAppStoreBase.getState().theme) {
+        applyThemeAttributes(theme);
+        useAppStoreBase.setState({ theme });
+      }
+    };
+  } catch {}
+}

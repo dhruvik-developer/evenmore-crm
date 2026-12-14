@@ -1248,6 +1248,12 @@ body {
   button { cursor: pointer; }
   a { text-decoration: none; color: inherit; }
   img { display: block; max-width: 100%; }
+
+  /* Keyboard focus rings for accessibility */
+  :where(button, input, select, textarea, a):focus-visible {
+    outline: 2px solid var(--focus-ring-color, var(--primary));
+    outline-offset: 2px;
+  }
 }
 
 /* ── App Shell ──────────────────────────────────────────── */

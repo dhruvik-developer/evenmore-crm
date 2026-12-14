@@ -391,9 +391,10 @@ export default function DashboardView() {
               {paginatedTasks.map((t) => {
                 const b = bucket(t);
                 const overdue = b === "Overdue";
-                const pColor = t.priority === "High" || t.priority === "Urgent" ? "#ef4444" : t.priority === "Medium" ? "#f59e0b" : "#10b981";
-                const sBg = t.status === "Completed" ? "#dcfce7" : overdue ? "#fee2e2" : b === "Today" ? "#fef3c7" : "#eef4ff";
-                const sFg = t.status === "Completed" ? "#15803d" : overdue ? "#b91c1c" : b === "Today" ? "#b45309" : "#2f6fed";
+                const isDark = theme === "dark";
+                const pColor = t.priority === "High" || t.priority === "Urgent" ? (isDark ? "#f87171" : "#ef4444") : t.priority === "Medium" ? (isDark ? "#fbbf24" : "#f59e0b") : (isDark ? "#34d399" : "#10b981");
+                const sBg = t.status === "Completed" ? (isDark ? "#064e3b" : "#dcfce7") : overdue ? (isDark ? "#7f1d1d" : "#fee2e2") : b === "Today" ? (isDark ? "#78350f" : "#fef3c7") : (isDark ? "#1e3a8a" : "#eef4ff");
+                const sFg = t.status === "Completed" ? (isDark ? "#86efac" : "#15803d") : overdue ? (isDark ? "#fca5a5" : "#b91c1c") : b === "Today" ? (isDark ? "#fcd34d" : "#b45309") : (isDark ? "#93c5fd" : "#2f6fed");
                 return (
                   <tr key={t.id} style={{ borderTop: "1px solid var(--border-subtle)" }}>
                     <td style={{ padding: "10px 8px", fontWeight: 700, color: "var(--text)" }}>
@@ -403,7 +404,7 @@ export default function DashboardView() {
                         </span> {t.title}
                       </span>
                       {t.status === "Completed" && (t.completionOutcome || t.nextAction || t.completedBy) && (
-                        <span style={{ display: "block", fontSize: 11, color: "#15803d", fontWeight: 700, marginTop: 3 }}>
+                        <span style={{ display: "block", fontSize: 11, color: isDark ? "#86efac" : "#15803d", fontWeight: 700, marginTop: 3 }}>
                           {t.completionOutcome ? "Outcome: " + t.completionOutcome : ""}
                           {t.nextAction ? " · Next: " + (NEXT_ACTION_LABELS[t.nextAction] || t.nextAction) : ""}
                           {t.completedBy ? " · by " + t.completedBy : ""}
@@ -411,7 +412,7 @@ export default function DashboardView() {
                       )}
                     </td>
                     <td style={{ padding: "10px 8px", color: "var(--text-secondary)" }}>{t.lead}<br /><span style={{ color: "var(--muted)", fontSize: 11 }}>{t.company}</span></td>
-                    <td className="whitespace-nowrap tabular-nums" style={{ padding: "10px 8px", color: overdue ? "#dc2626" : "#475569", fontWeight: overdue ? 700 : 400 }}>{t.due}</td>
+                    <td className="whitespace-nowrap tabular-nums" style={{ padding: "10px 8px", color: overdue ? (isDark ? "#fca5a5" : "#dc2626") : "var(--text-secondary)", fontWeight: overdue ? 700 : 400 }}>{t.due}</td>
                     <td style={{ padding: "10px 8px" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: pColor }}>
                         <span style={{ width: 7, height: 7, borderRadius: 99, background: pColor }} /> {t.priority}

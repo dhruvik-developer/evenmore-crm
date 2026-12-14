@@ -134,7 +134,7 @@ export default function MainLayout() {
       <NotificationsProvider>
         <div className="main-col">
           <Topbar />
-          <main className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
+          <main id="main-content" className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
             {isPlanExpired ? (
               <PlanExpiredGate />
             ) : (

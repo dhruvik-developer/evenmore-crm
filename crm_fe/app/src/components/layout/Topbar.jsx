@@ -66,8 +66,8 @@ function notificationModule(n) {
 const QUICK_ACTIONS = [
   // `permission` is the create right the target form needs; the page itself
   // must also be open to the role (navAccess.canOpenPath).
-  { label: 'Create New Lead', path: '/crm/leads', permission: 'create_lead', icon: UserPlus, color: 'text-blue-500 bg-blue-50' },
-  { label: 'Add Product', path: '/products', permission: ['view_inventory', 'manage_items', 'view_crm', 'manage_leads'], icon: Layers, color: 'text-rose-500 bg-rose-50' },
+  { label: 'Create New Lead', path: '/crm/leads', permission: 'create_lead', icon: UserPlus, color: 'text-blue-600 bg-blue-100 dark:text-blue-400 dark:bg-blue-900/30' },
+  { label: 'Add Product', path: '/products', permission: ['view_inventory', 'manage_items', 'view_crm', 'manage_leads'], icon: Layers, color: 'text-rose-600 bg-rose-100 dark:text-rose-400 dark:bg-rose-900/30' },
 ];
 
 export default function Topbar() {

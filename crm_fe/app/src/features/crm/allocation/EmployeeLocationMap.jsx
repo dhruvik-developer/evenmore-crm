@@ -39,9 +39,12 @@ function initials(name) {
 }
 
 function createStaffIcon(staff, isSelected) {
+  const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
   const pillClass = isSelected
     ? 'background:#0f172a;color:#ffffff;border-color:#0f172a;'
-    : 'background:#ffffff;color:#334155;border-color:#e2e8f0;';
+    : isDark
+      ? 'background:#1e293b;color:#f1f5f9;border-color:#334155;'
+      : 'background:#ffffff;color:#334155;border-color:#e2e8f0;';
   const pointerColor = staff.status === 'Online' ? '#10b981' : '#94a3b8';
   const safeColor = escapeHtml(staff.color || '#3b82f6');
   const safeInitials = escapeHtml(initials(staff.name));
@@ -54,7 +57,7 @@ function createStaffIcon(staff, isSelected) {
         <span style="width:20px;height:20px;border-radius:9999px;display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;background:${safeColor};">${safeInitials}</span>
         ${safeShort}
       </span>
-      <span style="font-size:10px;font-family:monospace;color:#475569;background:rgba(255,255,255,0.88);border-radius:4px;padding:0 4px;margin-top:2px;">${safeLastSeen}</span>
+      <span style="font-size:10px;font-family:monospace;color:${isDark ? '#94a3b8' : '#475569'};background:rgba(${isDark ? '30, 41, 59' : '255, 255, 255'},${isDark ? 0.9 : 0.88});border-radius:4px;padding:0 4px;margin-top:2px;">${safeLastSeen}</span>
       <span style="width:0;height:0;border-left:7px solid transparent;border-right:7px solid transparent;border-top:10px solid ${pointerColor};"></span>
     </div>
   `;

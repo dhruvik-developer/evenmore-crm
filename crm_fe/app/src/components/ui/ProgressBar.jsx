@@ -8,10 +8,10 @@ export function ProgressBar({ value = 0, max = 100, color = 'blue', height = 6, 
   const percentage = Math.min(100, Math.max(0, Math.round((value / max) * 100)));
 
   const colorMap = {
-    blue: '#1f6bff',
-    green: '#1bb878',
-    red: '#f43f5e',
-    yellow: '#ef9b06',
+    blue: 'var(--primary)',
+    green: 'var(--success)',
+    red: 'var(--danger)',
+    yellow: 'var(--warning)',
     purple: '#9b51e0',
   };
 
@@ -20,7 +20,7 @@ export function ProgressBar({ value = 0, max = 100, color = 'blue', height = 6, 
   return (
     <div style={{ width: '100%' }}>
       {showLabel && (
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 12, fontWeight: 600, color: '#64748b' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 12, fontWeight: 600, color: 'var(--text-secondary)' }}>
           <span>Progress</span>
           <span>{percentage}%</span>
         </div>
@@ -30,7 +30,7 @@ export function ProgressBar({ value = 0, max = 100, color = 'blue', height = 6, 
           width: '100%',
           height,
           borderRadius: height / 2,
-          background: '#e2e8f0',
+          background: 'var(--border-subtle)',
           overflow: 'hidden',
         }}
       >

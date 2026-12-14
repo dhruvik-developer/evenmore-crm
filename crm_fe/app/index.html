@@ -18,6 +18,26 @@
     <link rel="alternate icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta name="theme-color" content="#10284d" />
+    <script>
+      (function () {
+        try {
+          var key = 'evenmore_theme';
+          var valid = ['light', 'dark', 'midnight', 'emerald'];
+          var saved = localStorage.getItem(key);
+          var theme = saved && valid.includes(saved) ? saved : 'light';
+          document.documentElement.setAttribute('data-theme', theme);
+          if (theme !== 'light') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute('content', theme === 'light' ? '#10284d' : '#0f172a');
+          }
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

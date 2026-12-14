@@ -22,51 +22,51 @@ import { useAdminRoleNames, roleOptionNames } from "../common/useAdminRoles";
 
 const STAGE_THEMES = [
   {
-    headerBg: "bg-[#eff6ff] border-[#dbeafe]",
-    badgeBg: "bg-blue-600 text-white",
-    ribbonBg: "bg-[#2563eb] text-white shadow-xs",
+    headerBg: "bg-[#eff6ff] border-[#dbeafe] dark:bg-blue-900/20 dark:border-blue-500/30",
+    badgeBg: "bg-blue-600 text-white dark:bg-blue-500",
+    ribbonBg: "bg-[#2563eb] text-white shadow-xs dark:bg-blue-600",
     badgeNumber: 1,
   },
   {
-    headerBg: "bg-[#f0fdf4] border-[#bbf7d0]",
-    badgeBg: "bg-emerald-600 text-white",
-    ribbonBg: "bg-[#ccfbf1] text-[#0f766e]",
+    headerBg: "bg-[#f0fdf4] border-[#bbf7d0] dark:emerald-900/20 dark:border-emerald-500/30",
+    badgeBg: "bg-emerald-600 text-white dark:bg-emerald-500",
+    ribbonBg: "bg-[#ccfbf1] text-[#0f766e] dark:bg-emerald-600 dark:text-white",
     badgeNumber: 2,
   },
   {
-    headerBg: "bg-[#fefce8] border-[#fef08a]",
-    badgeBg: "bg-amber-500 text-white",
-    ribbonBg: "bg-[#fef9c3] text-[#a16207]",
+    headerBg: "bg-[#fefce8] border-[#fef08a] dark:bg-amber-900/20 dark:border-amber-500/30",
+    badgeBg: "bg-amber-500 text-white dark:bg-amber-500",
+    ribbonBg: "bg-[#fef9c3] text-[#a16207] dark:bg-amber-600 dark:text-white",
     badgeNumber: 3,
   },
   {
-    headerBg: "bg-[#faf5ff] border-[#f3e8ff]",
-    badgeBg: "bg-purple-600 text-white",
-    ribbonBg: "bg-[#f3e8ff] text-[#7e22ce]",
+    headerBg: "bg-[#faf5ff] border-[#f3e8ff] dark:bg-purple-900/20 dark:border-purple-500/30",
+    badgeBg: "bg-purple-600 text-white dark:bg-purple-500",
+    ribbonBg: "bg-[#f3e8ff] text-[#7e22ce] dark:bg-purple-600 dark:text-white",
     badgeNumber: 4,
   },
   {
-    headerBg: "bg-[#eef2ff] border-[#e0e7ff]",
-    badgeBg: "bg-indigo-600 text-white",
-    ribbonBg: "bg-[#e0e7ff] text-[#4338ca]",
+    headerBg: "bg-[#eef2ff] border-[#e0e7ff] dark:bg-indigo-900/20 dark:border-indigo-500/30",
+    badgeBg: "bg-indigo-600 text-white dark:bg-indigo-500",
+    ribbonBg: "bg-[#e0e7ff] text-[#4338ca] dark:bg-indigo-600 dark:text-white",
     badgeNumber: 5,
   },
   {
-    headerBg: "bg-[#eff6ff] border-[#dbeafe]",
-    badgeBg: "bg-sky-600 text-white",
-    ribbonBg: "bg-[#dbeafe] text-[#1d4ed8]",
+    headerBg: "bg-[#eff6ff] border-[#dbeafe] dark:bg-sky-900/20 dark:border-sky-500/30",
+    badgeBg: "bg-sky-600 text-white dark:bg-sky-500",
+    ribbonBg: "bg-[#dbeafe] text-[#1d4ed8] dark:bg-sky-600 dark:text-white",
     badgeNumber: 6,
   },
   {
-    headerBg: "bg-[#f0fdf4] border-[#dcfce7]",
-    badgeBg: "bg-teal-600 text-white",
-    ribbonBg: "bg-[#dcfce7] text-[#15803d]",
+    headerBg: "bg-[#f0fdf4] border-[#dcfce7] dark:bg-teal-900/20 dark:border-teal-500/30",
+    badgeBg: "bg-teal-600 text-white dark:bg-teal-500",
+    ribbonBg: "bg-[#dcfce7] text-[#15803d] dark:bg-teal-600 dark:text-white",
     badgeNumber: 7,
   },
   {
-    headerBg: "bg-[#fff1f2] border-[#ffe4e6]",
-    badgeBg: "bg-rose-500 text-white",
-    ribbonBg: "bg-[#ffe4e6] text-[#be123c]",
+    headerBg: "bg-[#fff1f2] border-[#ffe4e6] dark:bg-rose-900/20 dark:border-rose-500/30",
+    badgeBg: "bg-rose-500 text-white dark:bg-rose-500",
+    ribbonBg: "bg-[#ffe4e6] text-[#be123c] dark:bg-rose-600 dark:text-white",
     badgeNumber: 8,
   },
 ];
@@ -162,6 +162,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
   const permissions = useAppStore((s) => s.permissions);
   const currentUser = useAppStore((s) => s.currentUser);
   const planFeatures = useAppStore((s) => s.planFeatures);
+  const theme = useAppStore((s) => s.theme) || "light";
   const canManageStages = canOpenPath("/crm/system-setup", permissions, currentUser, planFeatures);
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = canManageStages && searchParams.get("tab") === "stages" ? "stages" : "tasks";
@@ -711,11 +712,11 @@ export default function LeadStageTasks({ leadForms = [] }) {
                 aria-pressed={isOpen}
                 className={`flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer select-none ${
                   isOpen
-                    ? `${theme.ribbonBg} ring-2 ring-slate-900/15 shadow-xs`
+                    ? `${theme.ribbonBg} ring-2 ring-white/10 shadow-xs`
                     : 'bg-card text-text-secondary border border-border hover:bg-soft'
                 }`}
               >
-                <span className={`w-4.5 h-4.5 rounded-full flex items-center justify-center text-[11px] shrink-0 font-bold ${isOpen ? 'bg-white/25' : 'bg-slate-200/80 text-slate-700'}`}>
+                <span className={`w-4.5 h-4.5 rounded-full flex items-center justify-center text-[11px] shrink-0 font-bold ${isOpen ? 'bg-white/25 text-white' : 'bg-soft text-muted'}`}>
                   {idx + 1}
                 </span>
                 <span>{stage.name}</span>
@@ -733,14 +734,14 @@ export default function LeadStageTasks({ leadForms = [] }) {
             return (
               <div
                 key={stage.id}
-                className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden transition"
+                className="bg-card rounded-2xl border border-border shadow-xs overflow-hidden transition"
               >
                 <div
                   onClick={() => toggleStage(stage.id)}
                   className={`flex items-center justify-between gap-2 lg:gap-0 px-4 sm:px-5 py-3 cursor-pointer transition select-none ${theme.headerBg}`}
                 >
                   <div className="flex flex-wrap lg:flex-nowrap items-center gap-2.5 min-w-0 lg:min-w-auto">
-                    <span className="text-slate-600">
+                    <span className="text-muted">
                       {isOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
                     </span>
                     <span
@@ -748,7 +749,7 @@ export default function LeadStageTasks({ leadForms = [] }) {
                     >
                       {idx + 1}
                     </span>
-                    <span className="text-sm font-bold text-slate-900">{stage.name}</span>
+                    <span className="text-sm font-bold text-text">{stage.name}</span>
                     <span className="text-xs text-muted font-normal">
                       {stage.tasks.length} {stage.tasks.length === 1 ? 'Task' : 'Tasks'}
                     </span>

@@ -205,15 +205,17 @@ export default function DealsPage() {
   const [deals, setDeals] = useState([]);
 
   const STAGES = useMemo(() => {
-    const active = (storeDealStages || [])
+    const configured = (storeDealStages || [])
       .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
       .slice()
-      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)));
-    if (active.length > 0) {
-      return uniqueLabels(active.map((s) => s.name));
-    }
-    return DEFAULT_DEAL_STAGES;
-  }, [storeDealStages]);
+      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
+      .map((s) => s.name);
+    // Also include any stage found in actual deal data so every deal stage
+    // gets its own kanban column, even if it is not (yet) configured server-side.
+    const fromDeals = uniqueLabels((deals || []).map((d) => d.stage).filter(Boolean));
+    const merged = uniqueLabels([...configured, ...fromDeals, ...DEFAULT_DEAL_STAGES]);
+    return merged.length > 0 ? merged : DEFAULT_DEAL_STAGES;
+  }, [storeDealStages, deals]);
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
