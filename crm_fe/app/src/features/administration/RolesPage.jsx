@@ -187,10 +187,10 @@ export function RolesPage() {
   }, [activeRole, usersByRoleId]);
 
   const filteredModalUsers = useMemo(() => {
-    const q = lower(employeeSearch).trim();
+    const q = text(employeeSearch).trim();
     if (!q) return users;
     return users.filter(
-      (u) => lower(u.name).includes(q) || lower(u.email).includes(q) || lower(u.role).includes(q)
+      (u) => text(u.name).includes(q) || text(u.email).includes(q) || text(u.role).includes(q)
     );
   }, [users, employeeSearch]);
 

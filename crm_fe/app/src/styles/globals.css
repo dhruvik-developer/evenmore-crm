@@ -5918,7 +5918,9 @@ html.dark select option,
     print-color-adjust: exact !important;
   }
 
-  body:has(.printable-document) * { visibility: hidden !important; }
+  body:has(.printable-document) *:not(.printable-document):not(.printable-document *) {
+    visibility: hidden !important;
+  }
 
   .printable-document, .printable-document * {
     visibility: visible !important;

@@ -2792,12 +2792,15 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
       ? items.find((i) => (product.itemId && String(i.id) === String(product.itemId)) || (i.name && i.name.toLowerCase() === (product.name || '').toLowerCase()))
       : null;
     setIsEditCustomProduct(!hasPartiesProducts || (!matchedItem && !!product.name));
+    const rawPrice = product.unitPrice != null
+      ? String(product.unitPrice)
+      : String(product.price || '').replace(/^Rs\.?\s*/i, '').replace(/[^0-9.]/g, '');
     setEditingProduct({
       id: product.id,
       itemId: product.itemId || matchedItem?.id || '',
       name: product.name || '',
       sku: product.sku || matchedItem?.sku || '',
-      price: String(product.price || '').replace(/[^0-9.]/g, '') || (matchedItem?.sellingPrice ? String(matchedItem.sellingPrice) : ''),
+      price: rawPrice || (matchedItem?.sellingPrice != null ? String(matchedItem.sellingPrice) : ''),
       qty: product.qty || 1,
       status: product.status || 'Active',
       image: product.image || matchedItem?.image || matchedItem?.imageUrl || '',
@@ -2806,10 +2809,10 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
 
   function saveEditProduct() {
     if (!editingProduct) return;
-    if (!editingProduct.name.trim() || !editingProduct.sku.trim() || !editingProduct.price || Number(editingProduct.qty) < 1) return;
+    if (!editingProduct.name.trim() || !editingProduct.sku.trim() || editingProduct.price === '' || editingProduct.price == null || !Number.isFinite(Number(editingProduct.price)) || Number(editingProduct.price) < 0 || Number(editingProduct.qty) < 1) return;
     const changes = {
       id: editingProduct.id,
-      itemId: editingProduct.itemId || undefined,
+      itemId: editingProduct.itemId || null,
       name: editingProduct.name.trim(),
       sku: editingProduct.sku.trim().toUpperCase(),
       price: Number(editingProduct.price),
@@ -3225,7 +3228,15 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                     {hasPartiesProducts && (
                       <button
                         type="button"
-                        onClick={() => setIsEditCustomProduct((prev) => !prev)}
+                        onClick={() => {
+                          setIsEditCustomProduct((prev) => {
+                            const next = !prev;
+                            if (next) {
+                              setEditingProduct((current) => (current ? { ...current, itemId: '' } : current));
+                            }
+                            return next;
+                          });
+                        }}
                         className="text-[11px] text-blue-600 hover:text-blue-700 font-medium cursor-pointer"
                       >
                         {isEditCustomProduct ? '← Choose from inventory' : '+ Enter custom product'}
@@ -3239,6 +3250,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                         const val = event.target.value;
                         if (val === '__custom__') {
                           setIsEditCustomProduct(true);
+                          setEditingProduct((current) => (current ? { ...current, itemId: '' } : current));
                           return;
                         }
                         const item = items.find((i) => String(i.id) === String(val));
@@ -3270,7 +3282,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                     <input
                       type="text"
                       value={editingProduct.name}
-                      onChange={(event) => setEditingProduct((current) => (current ? { ...current, name: event.target.value } : current))}
+                      onChange={(event) => setEditingProduct((current) => (current ? { ...current, name: event.target.value, itemId: '' } : current))}
                       placeholder="Enter product name"
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs font-normal text-slate-700 focus:outline-none focus:border-blue-500"
                       autoFocus
@@ -3333,6 +3345,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                   <input
                     type="number"
                     min="0"
+                    step="any"
                     value={editingProduct.price}
                     onChange={(event) => setEditingProduct((current) => (current ? { ...current, price: event.target.value } : current))}
                     placeholder="Enter price"
@@ -3369,7 +3382,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                   type="button"
                   className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-50"
                   onClick={saveEditProduct}
-                  disabled={!editingProduct.name.trim() || !editingProduct.sku.trim() || !editingProduct.price || Number(editingProduct.qty) < 1}
+                  disabled={!editingProduct.name.trim() || !editingProduct.sku.trim() || editingProduct.price === '' || editingProduct.price == null || Number(editingProduct.price) < 0 || Number(editingProduct.qty) < 1}
                 >
                   Save Changes
                 </button>

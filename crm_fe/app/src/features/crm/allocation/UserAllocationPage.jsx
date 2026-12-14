@@ -1,7 +1,9 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import React, { useMemo, useState } from 'react';
-import { Users, UserPlus, Search, CheckCircle2, Award, Clock, ArrowUpRight, ShieldCheck, Mail, Phone, MapPin, ListChecks } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Users, UserPlus, Search, CheckCircle2, Award, Clock, ArrowUpRight, ShieldCheck, Mail, Phone, MapPin, ListChecks, ChevronRight } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
+import Modal from '../../../components/ui/Modal';
 import { useERP } from '../../../context/ERPContext';
 import { useCrmStore } from '../../../stores/crmStore';
 import { initials } from '../../../services/crmSync';
@@ -34,8 +36,10 @@ export default function UserAllocationPage() {
       const owns = (value, id) => (id != null && person.id != null && String(id) === String(person.id)) || (name && String(value || '').trim() === name);
       const assignedLeads = leads.filter((l) => owns(l.owner, l.ownerId));
       const assignedDeals = deals.filter((d) => owns(d.assignedUser, d.ownerId));
-      const won = assignedDeals.filter((d) => d.stage === 'Won').length;
+      const wonDeals = assignedDeals.filter((d) => d.stage === 'Won');
+      const won = wonDeals.length;
       const closed = assignedDeals.filter((d) => d.stage === 'Won' || d.stage === 'Lost').length;
+      const wonValue = wonDeals.reduce((sum, d) => sum + (Number(d.price) || 0), 0);
       const pipeline = assignedDeals
         .filter((d) => d.stage !== 'Won' && d.stage !== 'Lost' && d.stage !== 'Declined')
         .reduce((sum, d) => sum + (Number(d.price) || 0), 0);
@@ -48,6 +52,8 @@ export default function UserAllocationPage() {
         avatar: person.avatar || '',
         leadsAssigned: assignedLeads.length,
         dealsClosed: won,
+        wonDeals,
+        wonValue,
         conversionRate: `${closed ? ((won / closed) * 100).toFixed(1) : '0.0'}%`,
         activePipeline: pipeline,
         status: person.status || 'Active',
@@ -56,6 +62,7 @@ export default function UserAllocationPage() {
   }, [roster, addedMembers, leads, deals]);
 
   const [search, setSearch] = useState('');
+  const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [newMember, setNewMember] = useState({
     name: '',
@@ -76,6 +83,11 @@ export default function UserAllocationPage() {
       text(m.name).includes(search.toLowerCase()) ||
       text(m.role).includes(search.toLowerCase()) ||
       text(m.email).includes(search.toLowerCase())
+  );
+
+  const selectedMember = useMemo(
+    () => teamMembers.find((m) => m.id === selectedMemberId) || null,
+    [teamMembers, selectedMemberId]
   );
 
   const handleAddMember = (e) => {
@@ -218,7 +230,19 @@ export default function UserAllocationPage() {
                 </tr>
               )}
               {filtered.map((m) => (
-                <tr key={m.id}>
+                <tr
+                  key={m.id}
+                  onClick={() => setSelectedMemberId(m.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setSelectedMemberId(m.id);
+                    }
+                  }}
+                  tabIndex={0}
+                  title={`Click to view closed deals for ${m.name}`}
+                  className="cursor-pointer hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                >
                   <td>
                     <div className="flex items-center gap-2.5">
                       {m.avatar ? (
@@ -239,7 +263,12 @@ export default function UserAllocationPage() {
                     </div>
                   </td>
                   <td className="font-bold font-mono text-center">{m.leadsAssigned}</td>
-                  <td className="font-bold font-mono text-center text-emerald-600">{m.dealsClosed}</td>
+                  <td className="font-bold font-mono text-center">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      {m.dealsClosed}
+                      <ChevronRight size={12} className="text-emerald-600" />
+                    </span>
+                  </td>
                   <td className="font-bold font-mono text-center text-blue-600">{m.conversionRate}</td>
                   <td className="font-bold font-mono">{formatCurrency(m.activePipeline, { noDecimals: true })}</td>
                   <td>
@@ -261,6 +290,73 @@ export default function UserAllocationPage() {
           </table>
         </div>
       </div>
+
+      <Modal
+        isOpen={Boolean(selectedMember)}
+        onClose={() => setSelectedMemberId(null)}
+        title={selectedMember ? `${selectedMember.name} — Closed Deals` : ''}
+        subtitle={
+          selectedMember
+            ? `${selectedMember.role ? `${selectedMember.role} • ` : ''}${selectedMember.dealsClosed} won ${selectedMember.dealsClosed === 1 ? 'deal' : 'deals'} • Total value: ${formatCurrency(selectedMember.wonValue, { noDecimals: true })}`
+            : ''
+        }
+        size="lg"
+        closeOnBackdrop={true}
+        footer={
+          <button type="button" onClick={() => setSelectedMemberId(null)} className="btn-secondary btn-sm">
+            Close
+          </button>
+        }
+      >
+        {selectedMember && selectedMember.wonDeals.length === 0 ? (
+          <div className="py-8 text-center text-xs text-slate-500">
+            No closed deals for {selectedMember.name} yet.
+          </div>
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table text-xs min-w-[560px]">
+              <thead>
+                <tr>
+                  <th>Deal</th>
+                  <th>Client</th>
+                  <th>Product</th>
+                  <th>Stage</th>
+                  <th className="text-right">Value</th>
+                  <th>Date</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(selectedMember?.wonDeals || []).map((deal) => (
+                  <tr key={deal.id}>
+                    <td className="font-bold text-slate-800 dark:text-slate-200">
+                      <Link
+                        to={`/crm/deals?deal=${encodeURIComponent(deal.id)}`}
+                        onClick={() => setSelectedMemberId(null)}
+                        className="text-blue-600 hover:underline"
+                      >
+                        {deal.name || `Deal #${deal.id}`}
+                      </Link>
+                    </td>
+                    <td className="text-slate-600 dark:text-slate-300">{deal.client || '—'}</td>
+                    <td className="text-slate-600 dark:text-slate-300">{deal.product || '—'}</td>
+                    <td>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                        {deal.stage}
+                      </span>
+                    </td>
+                    <td className="text-right font-bold font-mono text-slate-800 dark:text-slate-200">
+                      {formatCurrency(Number(deal.price) || 0, { noDecimals: true })}
+                    </td>
+                    <td className="text-slate-500">
+                      {deal.date || (deal.createdAt ? String(deal.createdAt).slice(0, 10) : '—')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Modal>
       </>
       )}
     </div>

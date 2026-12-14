@@ -217,6 +217,16 @@ export default function DealsPage() {
     return merged.length > 0 ? merged : DEFAULT_DEAL_STAGES;
   }, [storeDealStages, deals]);
 
+  // Kanban pipeline columns are restricted to active stages configured in Stage Tasks.
+  const KANBAN_STAGES = useMemo(() => {
+    const stageTaskStages = (storeStages || [])
+      .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
+      .slice()
+      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
+      .map((s) => s.name);
+    return uniqueLabels(stageTaskStages);
+  }, [storeStages]);
+
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
   // sent or accepted, a lead marked lost), so the pipeline re-reads on open.
@@ -1140,10 +1150,10 @@ export default function DealsPage() {
       {/* Kanban Pipeline / List View */}
       {viewMode === 'kanban' ? (
         <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
-          {STAGES.map((st, idx) => {
+          {KANBAN_STAGES.map((st) => {
             const items = filteredDeals.filter((d) => {
-              const stName = String(d.stage || '').trim();
-              return idx === 0 ? (stName === st || !STAGES.includes(stName)) : stName === st;
+              const stName = String(d.stage || '').trim().toLowerCase();
+              return stName === String(st).trim().toLowerCase();
             });
             const stageStyle = STAGE_STYLES[st] || {
               title: st,
@@ -1295,7 +1305,7 @@ export default function DealsPage() {
                                     Move to
                                   </div>
                                   <div className="grid grid-cols-2 gap-1 px-2 pb-1">
-                                    {STAGES.filter((s) => s !== deal.stage).map((s) => (
+                                    {KANBAN_STAGES.filter((s) => s !== deal.stage).map((s) => (
                                       <button
                                         key={s}
                                         type="button"

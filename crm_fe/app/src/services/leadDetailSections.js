@@ -48,7 +48,7 @@ export const SECTION_MAPPERS = {
   },
   products: {
     toApi: (row) => ({
-      itemId: row.itemId || undefined,
+      itemId: row.itemId === null ? null : (row.itemId || undefined),
       name: row.name,
       sku: row.sku || undefined,
       price: row.price !== undefined && row.price !== '' ? num(row.price) : undefined,

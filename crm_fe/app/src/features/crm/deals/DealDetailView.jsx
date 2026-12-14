@@ -63,7 +63,10 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
   // the lead-detail store; load them so the deal's Products tab can show them.
   const sourceLeadId = deal?.leadId;
   const loadLeadDetail = useLeadDetailStore((state) => state.load);
-  const leadDetailProducts = useLeadDetailStore((state) => (state.byLead[String(sourceLeadId || '')] || EMPTY_DETAIL).products);
+  const leadDetail = useLeadDetailStore((state) => state.byLead[String(sourceLeadId || '')] || EMPTY_DETAIL);
+  const leadDetailProducts = leadDetail.products;
+  const leadDetailFiles = leadDetail.files;
+  const leadDetailQuotations = leadDetail.quotations;
   useEffect(() => {
     if (sourceLeadId != null && sourceLeadId !== '') loadLeadDetail(sourceLeadId).catch(() => {});
   }, [sourceLeadId, loadLeadDetail]);
@@ -252,10 +255,61 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
     qty: item.qty ?? item.quantity ?? 1,
     rate: item.rate ?? item.price ?? 0,
   }));
-  const documents = deal.documents || [];
+  const dealDocuments = deal.documents || [];
+  const inferMimeType = (name = '') => {
+    const lower = String(name).toLowerCase();
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return '';
+  };
+  const seenDocIds = new Set(dealDocuments.map((d) => String(d.fileId || d.id)));
+  const leadDocuments = (leadDetailFiles || [])
+    .filter((f) => !seenDocIds.has(String(f.fileId || f.id)))
+    .map((f) => ({
+      id: f.id,
+      fileId: f.fileId,
+      name: f.name || f.fileName || f.label || 'File',
+      url: f.downloadUrl || f.url || '',
+      size: f.fileSize || 0,
+      mimeType: f.mimeType || inferMimeType(f.name || f.fileName),
+      uploadedBy: f.sentBy || f.uploadedBy || 'From Lead',
+      createdAt: f.createdAt || f.sentOn || '',
+      _fromLead: true,
+    }));
+  const documents = [...dealDocuments, ...leadDocuments];
   const contracts = allContracts.filter((contract) => String(contract.dealId) === String(deal.id));
-  const linkedTasks = tasks.filter((task) => String(task.dealId) === String(deal.id));
-  const linkedQuotes = quotations.filter((quote) => String(quote.dealId) === String(deal.id) || quote.dealReference === (deal.dealNumber || deal.id));
+  const linkedTasks = tasks.filter(
+    (task) =>
+      String(task.dealId) === String(deal.id) ||
+      (sourceLeadId != null && sourceLeadId !== '' && String(task.leadId) === String(sourceLeadId)),
+  );
+  const erpLinkedQuotes = (quotations || []).filter(
+    (quote) =>
+      String(quote.dealId) === String(deal.id) ||
+      quote.dealReference === (deal.dealNumber || deal.id) ||
+      (sourceLeadId != null && sourceLeadId !== '' && String(quote.leadId) === String(sourceLeadId)),
+  );
+  const seenQuoteKeys = new Set(
+    erpLinkedQuotes.flatMap((q) => [String(q.id), q.quoteNumber ? String(q.quoteNumber) : ''].filter(Boolean)),
+  );
+  const leadLinkedQuotes = (leadDetailQuotations || [])
+    .filter((q) => {
+      const num = q.quotationNumber || q.estimateNumber;
+      return !seenQuoteKeys.has(String(q.id)) && (!num || !seenQuoteKeys.has(String(num)));
+    })
+    .map((q) => ({
+      id: q.id,
+      quoteNumber: q.quotationNumber || q.estimateNumber || q.id,
+      date: q.createdAt || q.created_at || q.date || '',
+      amount: q.amount || 0,
+      status: q.status || 'Draft',
+      fileUrl: q.fileUrl || '',
+      _fromLead: true,
+    }));
+  const linkedQuotes = [...erpLinkedQuotes, ...leadLinkedQuotes];
   const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
 
   const openEditor = (type, values = {}) => {
@@ -351,7 +405,7 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
       // Stored as an uploaded file; the deal keeps only the reference.
       const fileId = await uploadFileToBackend(file, file.name, 'crm_lead');
       if (!fileId) throw new Error('Sign in to upload documents.');
-      save({ documents: [...documents, { id: fileId, fileId, name: file.name, size: file.size, mimeType: file.type, uploadedBy: actor, createdAt: new Date().toISOString() }] }, `Document added: ${file.name}`);
+      save({ documents: [...dealDocuments, { id: fileId, fileId, name: file.name, size: file.size, mimeType: file.type, uploadedBy: actor, createdAt: new Date().toISOString() }] }, `Document added: ${file.name}`);
     } catch (failure) { notifyFailure(failure); }
   }
   function removeRecord() {
@@ -361,7 +415,12 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
         const totals = dealTotals(updated, deal.discount, deal.taxRate);
         save({ products: updated, discount: totals.discount, price: totals.total }, 'Product removed');
       } else if (removal.type === 'Document') {
-        save({ documents: documents.filter((item) => item.id !== removal.item.id) }, 'Document removed');
+        if (removal.item._fromLead && sourceLeadId != null) {
+          useLeadDetailStore.getState().remove(sourceLeadId, 'files', removal.item.id).catch(notifyFailure);
+          onNotify('Document removed');
+        } else {
+          save({ documents: dealDocuments.filter((item) => item.id !== removal.item.id) }, 'Document removed');
+        }
       } else {
         useCrmStore.getState().deleteTask(removal.item.id).catch(notifyFailure);
         onNotify('Task removed');
@@ -388,7 +447,7 @@ export default function DealDetailView({ deal, onEdit, onNotify, onUpdate, onDup
           return <button key={name} id={`deal-tab-${name}`} role="tab" aria-selected={tab === name} aria-controls="deal-tab-panel" tabIndex={tab === name ? 0 : -1} onKeyDown={(event) => { if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return; event.preventDefault(); const buttons = [...event.currentTarget.parentElement.children]; const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 : (buttons.indexOf(event.currentTarget) + (event.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length; buttons[next].focus(); buttons[next].click(); }} onClick={() => setTab(name)}>{name}{count != null && <span>{count}</span>}</button>;
         })}</div>
         <div role="tabpanel" id="deal-tab-panel" aria-labelledby={`deal-tab-${tab}`}>
-          {tab === 'Overview' && <div className="deal-overview-grid"><Panel title="Deal Information"><dl className="deal-info-list">{[['Customer', customerName], ['Contact Person', contactPerson], ['Email', email ? <a href={`mailto:${email}`}>{email}</a> : null], ['Phone', phone ? <a href={`tel:${phone}`}>{phone}</a> : null], ['Deal Value', money(deal.price || deal.value)], ['Expected Close Date', date(expectedCloseDate)], ['Source', source], ['Owner', deal.assignedUser || deal.owner], ['Team', team], ['Stage', deal.stage]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Panel><div className="deal-detail-stack"><Panel title="Summary" action={<button aria-label="Edit summary" onClick={() => openEditor('Summary', { title: deal.description || deal.notes || '' })}><Pencil size={14} /></button>}><p className="deal-summary-text">{deal.description || deal.notes || 'Add a summary of the customer requirements and next steps.'}</p></Panel></div><div className="deal-detail-stack">{(hasProjects || hasContracts) && <Panel title="Quick Actions"><div className="deal-quick-actions">{projectAction}{hasContracts && <button className="btn-outline btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><FileText size={16} />Create Contract</button>}</div>{hasProjects && deal.stage !== 'Won' && !project && <p className="deal-action-hint">Project creation is available when the deal is Won.</p>}</Panel>}<Panel title="Related Information">{related}</Panel></div></div>}
+          {tab === 'Overview' && <div className="deal-overview-grid"><Panel title="Deal Information"><dl className="deal-info-list">{[['Customer', customerName], ['Contact Person', contactPerson], ['Email', email ? <a href={`mailto:${email}`}>{email}</a> : null], ['Phone', phone ? <a href={`tel:${phone}`}>{phone}</a> : null], ['Deal Value', money(deal.price || deal.value)], ['Expected Close Date', date(expectedCloseDate)], ['Source', source], ['Owner', deal.assignedUser || deal.owner], ['Team', team], ['Stage', deal.stage]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Panel><div className="deal-detail-stack"><Panel title="Summary" action={<button aria-label="Edit summary" onClick={() => openEditor('Summary', { title: deal.description || deal.notes || '' })}><Pencil size={14} /></button>}><p className="deal-summary-text">{deal.description || deal.notes || 'Add a summary of the customer requirements and next steps.'}</p></Panel></div><div className="deal-detail-stack">{(hasProjects || hasContracts) && <Panel title="Quick Actions"><div className="deal-quick-actions">{hasContracts && <button className="btn-outline btn-sm" onClick={() => openEditor('Contract', { title: `${deal.name} — contract`, contractType: 'Other' })}><FileText size={16} />Create Contract</button>}</div>{hasProjects && deal.stage !== 'Won' && !project && <p className="deal-action-hint">Project creation is available when the deal is Won.</p>}</Panel>}<Panel title="Related Information">{related}</Panel></div></div>}
           {tab === 'Products' && <Panel title={`Products (${products.length})`} action={<button className="btn-primary btn-sm" onClick={() => openEditor('Product', { qty: 1, rate: 0 })}><Plus size={14} />Add Product</button>}>{productTable}</Panel>}
           {tab === 'Activities' && <Panel title="Activities" action={<button className="btn-primary btn-sm" onClick={() => openEditor('Activity')}><Plus size={14} />Add Activity</button>}><ActivitiesTimeline activities={activities} /></Panel>}
           {tab === 'Documents' && <Panel title={`Documents (${documents.length})`} action={<label className="btn-primary btn-sm cursor-pointer"><Upload size={14} />Upload Document<input aria-label="Upload document" type="file" className="sr-only" onChange={upload} /></label>}><DocumentsTable documents={documents} onRemove={(item) => setRemoval({ type: 'Document', item })} /><p className="deal-action-hint">Maximum file size: 25 MB.</p></Panel>}

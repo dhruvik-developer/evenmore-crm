@@ -15,6 +15,7 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
 import { Pagination } from '../../components/ui/Pagination';
+import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { inventoryService } from '../../services/domainServices';
 import { useAppStore } from '../../stores/appStore';
 import { canUse } from '../../utils/navAccess';
@@ -22,6 +23,7 @@ import { canUse } from '../../utils/navAccess';
 const listOf = (res) => (Array.isArray(res) ? res : res?.results || res?.data || []);
 
 export function ProductsPage() {
+  const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const showToast = useAppStore((s) => s.showToast || s.setToast);
   const currentUser = useAppStore((s) => s.currentUser);
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
@@ -183,7 +185,13 @@ export function ProductsPage() {
   };
 
   const removeCategory = async (cat) => {
-    if (!window.confirm(`Delete category "${cat.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: 'Delete Category',
+      message: `Delete category "${cat.name}"?`,
+      confirmLabel: 'Delete',
+      variant: 'danger',
+    });
+    if (!ok) return;
     try {
       await inventoryService.deleteCategory(cat.id);
       showToast?.('Category deleted', 'success');
@@ -672,6 +680,7 @@ export function ProductsPage() {
           </div>
         </form>
       </Modal>
+      {confirmDialogEl}
     </div>
   );
 }
