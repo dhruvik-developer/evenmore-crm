@@ -282,14 +282,18 @@ def resolve_client_features(client):
         return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
     plan_features = None
+    extra_features = {}
     with bypass_rls_context():
         sub = (
             Subscription.objects.filter(client_id=client.id)
             .select_related("plan")
             .first()
         )
-        if sub and sub.plan and isinstance(sub.plan.features, dict):
-            plan_features = sub.plan.features
+        if sub:
+            if isinstance(getattr(sub, "extra_features", None), dict):
+                extra_features = sub.extra_features
+            if sub.plan and isinstance(sub.plan.features, dict):
+                plan_features = sub.plan.features
         elif getattr(client, "plan", None):
             plan_obj = Plan.objects.filter(
                 Q(code__iexact=str(client.plan).strip())
@@ -302,7 +306,10 @@ def resolve_client_features(client):
         return {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
     return {
-        item["key"]: bool(plan_features.get(item["key"], item.get("core", False)))
+        item["key"]: bool(
+            extra_features.get(item["key"])
+            or plan_features.get(item["key"], item.get("core", False))
+        )
         for item in SAAS_FEATURE_CATALOGUE
     }
 
@@ -357,7 +364,10 @@ def get_allowed_integrations_for_client(client):
                     if "none" in plan_allowed:
                         return []
                     return [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
-                if isinstance(sub.plan.features, dict) and sub.plan.features.get("webhooks"):
+                sub_extra = getattr(sub, "extra_features", None) or {}
+                if (isinstance(sub.plan.features, dict) and sub.plan.features.get("webhooks")) or (
+                    isinstance(sub_extra, dict) and sub_extra.get("webhooks")
+                ):
                     return ["*"]
                 return []
 

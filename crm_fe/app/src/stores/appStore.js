@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { lazyStoreForKeys } from "../services/lazyModules";
 import { hrmsSync } from "../services/hrmsSync";
 import * as hrmsApi from "../services/hrmsSync";
+import { hasPlanFeature } from "../utils/navAccess";
 
 /** Local placeholder id for an optimistic row, replaced by the server's. */
 function tempId(prefix) {
@@ -148,13 +149,16 @@ const useAppStoreBase = create((set) => ({
       // else comes back 403. Leave rows are scoped to the caller on the server,
       // so a self-service employee still gets their own.
       const granted = state.permissions || [];
+      const planFeatures = state.planFeatures;
       const holds = (codes) => codes.some((code) => granted.includes(code));
       const staff = holds(["view_staff"]);
-      const leave = holds(["apply_leave", "approve_leave"]);
+      const attendanceEnabled = hasPlanFeature("hrms_attendance", planFeatures);
+      const leaveEnabled = hasPlanFeature("hrms_leave", planFeatures);
+      const leave = leaveEnabled && holds(["apply_leave", "approve_leave"]);
       const keys = [
         staff && "employees",
         staff && "candidates",
-        holds(["view_team_attendance"]) && "attendance",
+        attendanceEnabled && holds(["view_team_attendance"]) && "attendance",
         leave && "leaves",
         leave && "leaveEncashments",
         leave && "compOffs",

@@ -373,7 +373,9 @@ class LeaveTypeViewSet(TenantModelViewSet):
 
 
 class LeaveBalanceView(APIView):
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "hrms_leave"
+    permission_map = {"read": [("apply_leave", "approve_leave", "manage_leave_types")]}
 
     def get(self, request):
         if not (
@@ -402,7 +404,9 @@ class LeaveBalanceView(APIView):
 
 
 class LeaveBalanceAdjustView(APIView):
-    permission_classes = [IsAuthenticatedInTenant]
+    permission_classes = [HasModulePermission]
+    required_feature = "hrms_leave"
+    required_permissions = ["manage_leave_types"]
 
     def post(self, request):
         if not has_permission(request.user, "manage_leave_types"):

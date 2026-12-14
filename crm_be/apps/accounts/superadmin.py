@@ -103,6 +103,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
     extraTimeUntil = serializers.DateTimeField(source="extra_time_until", allow_null=True, required=False)
     extraTimeNote = serializers.CharField(source="extra_time_note", allow_blank=True, required=False)
+    extraFeatures = serializers.JSONField(source="extra_features", required=False)
     remainingDays = serializers.SerializerMethodField()
     isExpired = serializers.SerializerMethodField()
     isInExtraTime = serializers.SerializerMethodField()
@@ -133,6 +134,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "remainingDays",
             "isExpired",
             "isInExtraTime",
+            "extraFeatures",
             "allowedIntegrations",
             "notes",
         ]
@@ -162,9 +164,23 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     def get_effectiveMonthlyPrice(self, sub):
         if sub.custom_price is not None:
             return float(sub.custom_price)
-        if sub.billing_cycle == "yearly":
-            return round(float(sub.plan.price_yearly) / 12.0, 2)
-        return float(sub.plan.price_monthly)
+        base = (
+            round(float(sub.plan.price_yearly) / 12.0, 2)
+            if sub.billing_cycle == "yearly"
+            else float(sub.plan.price_monthly)
+        )
+        extra_features = getattr(sub, "extra_features", None) or {}
+        plan_features = getattr(sub.plan, "features", None) or {}
+        plan_prices = getattr(sub.plan, "feature_prices", None) or {}
+        addon_total = 0.0
+        if isinstance(extra_features, dict):
+            from .plans import DEFAULT_FEATURE_PRICES
+            for key, enabled in extra_features.items():
+                if enabled and not plan_features.get(key):
+                    addon_total += float(
+                        plan_prices.get(key, DEFAULT_FEATURE_PRICES.get(key, 0))
+                    )
+        return round(base + addon_total, 2)
 
 
 class SuperAdminClientDetailSerializer(ClientSerializer):
@@ -285,6 +301,9 @@ class AssignPlanSerializer(serializers.Serializer):
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
     notes = serializers.CharField(required=False, allow_blank=True, default="")
+    extra_features = serializers.DictField(
+        child=serializers.BooleanField(), required=False, default=dict
+    )
     allowed_integrations = serializers.ListField(
         child=serializers.CharField(), required=False, default=list
     )
@@ -702,6 +721,12 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             "extra_time_note": "",
             "notes": data.get("notes", ""),
         }
+        if "extra_features" in request.data:
+            valid_keys = {item["key"] for item in SAAS_FEATURE_CATALOGUE}
+            raw_extra = data.get("extra_features") or {}
+            sub_defaults["extra_features"] = {
+                k: True for k, v in raw_extra.items() if v and k in valid_keys
+            }
         if "allowed_integrations" in request.data:
             raw_allowed = data.get("allowed_integrations") or []
             sub_defaults["allowed_integrations"] = [

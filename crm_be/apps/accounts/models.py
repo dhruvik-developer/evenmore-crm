@@ -449,6 +449,7 @@ class Subscription(UUIDModel):
     current_period_end = models.DateTimeField(null=True, blank=True)
     extra_time_until = models.DateTimeField(null=True, blank=True)
     extra_time_note = models.TextField(blank=True, default="")
+    extra_features = models.JSONField(default=dict, blank=True)
     allowed_integrations = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)

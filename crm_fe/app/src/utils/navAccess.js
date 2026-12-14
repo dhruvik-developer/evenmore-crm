@@ -408,6 +408,7 @@ export function canUseDashboard(currentUser, granted = []) {
  */
 export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null, allowedIntegrations = null) {
   const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -425,13 +426,12 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
   ) {
     return false;
   }
+  if (!isFeatureEnabled(clean, planFeatures)) return false;
   if (clean === '/staff') {
     return !isCustomer;
   }
-  if (!isFeatureEnabled(clean, planFeatures)) return false;
   if (isAdminOnlyPath(clean) && !isTenantAdmin(currentUser)) return false;
   if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
-  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
   if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
     return false;
   }
@@ -464,11 +464,11 @@ export function filterNavByPermission(items, granted, currentUser, planFeatures 
     ) {
       return null;
     }
+    if (!isFeatureEnabled(item.to, planFeatures)) return null;
     if (item.to === '/staff') {
       // Admins already have Administration -> Users; non-admin staff see Staff Details only.
       return isAdmin ? null : item;
     }
-    if (!isFeatureEnabled(item.to, planFeatures)) return null;
     if (isAdminOnlyPath(item.to) && !isAdmin) return null;
     if (isPrivileged) return item;
     if (item.to === '/dashboard' && currentUser && !canUseDashboard(currentUser, granted)) {

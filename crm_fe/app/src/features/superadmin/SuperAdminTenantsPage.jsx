@@ -117,6 +117,7 @@ export default function SuperAdminTenantsPage() {
     status: 'active',
     duration_days: 30,
     custom_price: '',
+    extra_features: {},
     notes: '',
   });
   const [assigning, setAssigning] = useState(false);
@@ -505,6 +506,7 @@ export default function SuperAdminTenantsPage() {
       status: sub?.status || 'active',
       duration_days: sub?.billingCycle === 'yearly' ? 365 : 30,
       custom_price: sub?.customPrice ?? '',
+      extra_features: sub?.extraFeatures ? { ...sub.extraFeatures } : {},
       notes: sub?.notes || '',
     });
   };
@@ -515,8 +517,16 @@ export default function SuperAdminTenantsPage() {
     setAssigning(true);
     setError('');
     try {
+      const selectedPlan = plans.find((p) => p.id === planForm.plan_id);
+      const cleanedExtra = {};
+      Object.entries(planForm.extra_features || {}).forEach(([k, v]) => {
+        if (v && !selectedPlan?.features?.[k]) {
+          cleanedExtra[k] = true;
+        }
+      });
       await superadminService.assignPlan(planModalTenant.id, {
         ...planForm,
+        extra_features: cleanedExtra,
         custom_price: planForm.custom_price === '' ? null : Number(planForm.custom_price),
         duration_days: Number(planForm.duration_days || 30),
       });
@@ -1797,7 +1807,14 @@ export default function SuperAdminTenantsPage() {
                 <select
                   required
                   value={planForm.plan_id}
-                  onChange={(e) => setPlanForm({ ...planForm, plan_id: e.target.value })}
+                  onChange={(e) => {
+                    const nextPlan = plans.find((p) => p.id === e.target.value);
+                    const nextExtra = { ...(planForm.extra_features || {}) };
+                    Object.keys(nextExtra).forEach((k) => {
+                      if (nextPlan?.features?.[k]) delete nextExtra[k];
+                    });
+                    setPlanForm({ ...planForm, plan_id: e.target.value, extra_features: nextExtra });
+                  }}
                   className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm"
                 >
                   {plans.map((p) => (
@@ -1879,21 +1896,87 @@ export default function SuperAdminTenantsPage() {
                 const enabledMods = featureCatalogue.filter((f) =>
                   Boolean(selectedPlan.features?.[f.key])
                 );
+                const addonCandidates = featureCatalogue.filter(
+                  (f) => !selectedPlan.features?.[f.key]
+                );
+                const selectedExtra = planForm.extra_features || {};
+                const addonTotal = addonCandidates.reduce((sum, mod) => {
+                  if (!selectedExtra[mod.key]) return sum;
+                  const price = Number(
+                    selectedPlan.featurePrices?.[mod.key] ?? mod.defaultPrice ?? 0
+                  );
+                  return sum + price;
+                }, 0);
+                const baseMonthly =
+                  planForm.billing_cycle === 'yearly'
+                    ? Math.round((Number(selectedPlan.priceYearly || 0) / 12) * 100) / 100
+                    : Number(selectedPlan.priceMonthly || 0);
                 return (
-                  <div className="bg-soft border border-border rounded-xl p-3">
-                    <div className="text-[11px] font-bold text-text-secondary mb-1.5">
-                      Included Modules ({enabledMods.length}):
+                  <div className="space-y-3">
+                    <div className="bg-soft border border-border rounded-xl p-3">
+                      <div className="text-[11px] font-bold text-text-secondary mb-1.5">
+                        Included Modules ({enabledMods.length}):
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {enabledMods.map((mod) => (
+                          <span
+                            key={mod.key}
+                            className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-success-text border border-emerald-500/20"
+                          >
+                            {mod.label}
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {enabledMods.map((mod) => (
-                        <span
-                          key={mod.key}
-                          className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/10 text-success-text border border-emerald-500/20"
-                        >
-                          {mod.label}
-                        </span>
-                      ))}
-                    </div>
+                    {addonCandidates.length > 0 && (
+                      <div className="bg-soft border border-border rounded-xl p-3">
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <span className="text-[11px] font-bold text-text-secondary">
+                            Extra / Add-On Features (optional):
+                          </span>
+                          <span className="text-[11px] font-semibold text-primary">
+                            Total: ₹{(baseMonthly + addonTotal).toLocaleString('en-IN')}/mo
+                            {addonTotal > 0 ? ` (+₹${addonTotal.toLocaleString('en-IN')})` : ''}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
+                          {addonCandidates.map((mod) => {
+                            const checked = Boolean(selectedExtra[mod.key]);
+                            const price = Number(
+                              selectedPlan.featurePrices?.[mod.key] ?? mod.defaultPrice ?? 0
+                            );
+                            return (
+                              <label
+                                key={mod.key}
+                                className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-primary/10 border-primary/40 text-text font-semibold'
+                                    : 'bg-card border-border text-text-secondary hover:border-primary/30'
+                                }`}
+                              >
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const next = { ...selectedExtra };
+                                      if (e.target.checked) next[mod.key] = true;
+                                      else delete next[mod.key];
+                                      setPlanForm({ ...planForm, extra_features: next });
+                                    }}
+                                    className="rounded border-border text-primary focus:ring-primary"
+                                  />
+                                  <span className="truncate">{mod.label}</span>
+                                </span>
+                                <span className="shrink-0 text-[10px] font-semibold text-muted">
+                                  +₹{price.toLocaleString('en-IN')}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })()}

@@ -122,6 +122,7 @@ class AiGenPostConnectView(APIView):
     """
 
     permission_classes = [HasModulePermission]
+    required_feature = "ai_gen_post"
     permission_map = {"read": [("view_lead", "manage_integrations")], "write": [("manage_integrations", "manage_pipeline")]}
 
     def get(self, request):
@@ -219,6 +220,7 @@ class AiGenPostDisconnectView(APIView):
     """Deactivate an Ai_gen_post CMS integration for the authenticated Sweven tenant."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "ai_gen_post"
     permission_map = {"write": [("manage_integrations", "manage_pipeline")]}
 
     def post(self, request):

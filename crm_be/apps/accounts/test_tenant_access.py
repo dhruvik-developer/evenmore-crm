@@ -11,7 +11,7 @@ from rest_framework.test import APIClient
 
 from apps.accounts.models import Client, Plan, Role, Subscription, User
 from apps.accounts.permission_catalogue import seed_roles, sync_permissions
-from apps.accounts.plans import resolve_client_features
+from apps.accounts.plans import ensure_default_plans, resolve_client_features
 
 API = "/api/v1"
 PASSWORD = "Pass-12345!"
@@ -102,3 +102,101 @@ class SuspendedTenantTests(TenantAccessBase):
         api, _ = self.sign_in()
         self.set_status("Suspended")
         self.assertEqual(api.get(f"{API}/superadmin/clients/").status_code, 200)
+
+
+class PlanTierEnforcementTests(TenantAccessBase):
+    def subscribe_tier(self, code):
+        ensure_default_plans()
+        plan = Plan.objects.get(code=code)
+        Subscription.objects.update_or_create(
+            client=self.tenant,
+            defaults={"plan": plan, "status": "active"},
+        )
+        return plan
+
+    def assert_plan_blocked(self, resp):
+        self.assertEqual(resp.status_code, 403, resp.content)
+        self.assertEqual(resp.json().get("code"), "PLAN_FEATURE_DISABLED", resp.content)
+
+    def test_starter_plan_enforces_included_and_excluded_features(self):
+        self.subscribe_tier("starter")
+        api, _ = self.sign_in()
+
+        me = api.get(f"{API}/auth/me/")
+        self.assertEqual(me.status_code, 200)
+        features = me.json()["tenant"]["features"]
+        self.assertTrue(features["leads_deals"])
+        self.assertTrue(features["tasks_reminders"])
+        self.assertFalse(features["contracts"])
+        self.assertFalse(features["hrms_leave"])
+        self.assertFalse(features["ai_gen_post"])
+
+        self.assertEqual(api.get(f"{API}/crm/leads/").status_code, 200)
+        self.assertEqual(api.get(f"{API}/crm/tasks/").status_code, 200)
+
+        self.assert_plan_blocked(api.get(f"{API}/crm/contracts/"))
+        self.assert_plan_blocked(api.get(f"{API}/crm/calling-pools/"))
+        self.assert_plan_blocked(api.get(f"{API}/hrms/attendance/"))
+        self.assert_plan_blocked(api.get(f"{API}/hrms/leave/balances/"))
+        self.assert_plan_blocked(api.get(f"{API}/crm/integrations/ai-gen-post/connect/"))
+        self.assert_plan_blocked(
+            api.post(f"{API}/admin/roles/", {"name": "Custom", "code": "CR"}, format="json")
+        )
+
+    def test_growth_plan_unlocks_sales_features_but_blocks_enterprise_features(self):
+        self.subscribe_tier("growth")
+        api, _ = self.sign_in()
+
+        self.assertEqual(api.get(f"{API}/crm/contracts/").status_code, 200)
+        self.assertEqual(api.get(f"{API}/crm/calling-pools/").status_code, 200)
+        self.assert_plan_blocked(api.get(f"{API}/hrms/leave/balances/"))
+        self.assert_plan_blocked(api.get(f"{API}/crm/integrations/ai-gen-post/connect/"))
+
+    def test_enterprise_plan_unlocks_all_features(self):
+        self.subscribe_tier("enterprise")
+        api, _ = self.sign_in()
+
+        self.assertEqual(api.get(f"{API}/crm/contracts/").status_code, 200)
+        self.assertEqual(api.get(f"{API}/crm/integrations/ai-gen-post/connect/").status_code, 200)
+        self.assertEqual(api.get(f"{API}/hrms/leave/balances/").status_code, 200)
+
+    def test_starter_plan_with_extra_addon_feature_and_price(self):
+        ensure_default_plans()
+        starter = Plan.objects.get(code="starter")
+
+        # SuperAdmin assigns Starter + extra "contracts" feature via assign-plan API
+        User.objects.create_superuser(
+            email="super@access.test", password=PASSWORD, name="Super"
+        )
+        sa_login = APIClient().post(
+            f"{API}/auth/login/", {"email": "super@access.test", "password": PASSWORD}, format="json"
+        )
+        self.assertEqual(sa_login.status_code, 200)
+        sa_api = APIClient()
+        sa_api.credentials(HTTP_AUTHORIZATION=f"Bearer {sa_login.json()['access']}")
+
+        assign_resp = sa_api.post(
+            f"{API}/superadmin/clients/{self.tenant.id}/assign-plan/",
+            {
+                "plan_id": str(starter.id),
+                "billing_cycle": "monthly",
+                "status": "active",
+                "extra_features": {"contracts": True},
+            },
+            format="json",
+        )
+        self.assertEqual(assign_resp.status_code, 200, assign_resp.content)
+        sub_data = assign_resp.json()["subscription"]
+        self.assertEqual(sub_data["extraFeatures"], {"contracts": True})
+        expected_price = float(starter.price_monthly) + float(
+            starter.feature_prices.get("contracts", 499)
+        )
+        self.assertEqual(sub_data["effectiveMonthlyPrice"], expected_price)
+
+        # Tenant admin can now access contracts, while other excluded features stay blocked
+        api, _ = self.sign_in()
+        me = api.get(f"{API}/auth/me/")
+        self.assertTrue(me.json()["tenant"]["features"]["contracts"])
+        self.assertFalse(me.json()["tenant"]["features"]["calling_pools"])
+        self.assertEqual(api.get(f"{API}/crm/contracts/").status_code, 200)
+        self.assert_plan_blocked(api.get(f"{API}/crm/calling-pools/"))

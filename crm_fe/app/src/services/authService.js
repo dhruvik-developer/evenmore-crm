@@ -104,6 +104,7 @@ export async function login({ email, password, tenant, remember = true }) {
   appStore.setPermissions(permissions);
   appStore.setPlanFeatures(resolvedTenant?.features || null);
   appStore.setTenantSubscription(resolvedTenant?.subscription || null);
+  appStore.setAllowedIntegrations(resolvedTenant?.allowedIntegrations ?? null);
   saveStoredAuth(token, { refreshToken: response.refresh, remember, user });
 
   return {

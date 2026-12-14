@@ -49,6 +49,12 @@ const CRM_KEY_PERMISSIONS = {
   contracts: '/crm/contracts',
 };
 
+const CRM_KEY_FEATURES = {
+  leads: '/crm/leads',
+  deals: '/crm/deals',
+  tasks: '/crm/tasks',
+};
+
 const EMPTY = {
   leads: [],
   deals: [],
@@ -109,7 +115,9 @@ const useCrmStoreBase = create((set, get) => ({
       const { permissions = [], currentUser = null, planFeatures = null } = useAppStore.getState();
       const keysToPull = CRM_PULL_ORDER.filter((key) => {
         const path = CRM_KEY_PERMISSIONS[key];
-        return !path || canOpenPath(path, permissions, currentUser, planFeatures);
+        if (path) return canOpenPath(path, permissions, currentUser, planFeatures);
+        const featurePath = CRM_KEY_FEATURES[key];
+        return !featurePath || isFeatureEnabled(featurePath, planFeatures);
       });
       const canSeeLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
       const canSeeRoster = sessionCan(['view_task', 'view_pms']) && isFeatureEnabled('/crm/tasks/allocation', planFeatures);
