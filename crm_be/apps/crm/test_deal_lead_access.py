@@ -52,7 +52,7 @@ class DealLeadAccessTests(CrmBase):
         resp = self.get(f"/leads/{self.lead.id}/products/", self.tc_api)
         self.assertEqual(resp.status_code, 404, resp.content)
 
-    def test_deal_owner_creates_task_linked_to_deal_and_its_lead(self):
+    def test_deal_owner_task_links_deal_only_not_unseen_lead(self):
         resp = self.se2_api.post(f"{API}/tasks/", {
             "title": "Follow up", "dealId": str(self.deal.id), "leadId": str(self.lead.id),
             "assigneeId": str(self.se2.id), "dueDate": date.today().isoformat(),
@@ -60,7 +60,10 @@ class DealLeadAccessTests(CrmBase):
         self.assertEqual(resp.status_code, 201, resp.content)
         task = Task.objects.get(pk=resp.json()["id"])
         self.assertEqual(task.deal_id, self.deal.id)
-        self.assertEqual(task.lead_id, self.lead.id)
+        # The lead link is dropped so the task cannot grant lead access.
+        self.assertIsNone(task.lead_id)
+        resp = self.get(f"/leads/{self.lead.id}/", self.se2_api)
+        self.assertEqual(resp.status_code, 404, resp.content)
 
     def test_lead_link_without_visible_deal_is_rejected(self):
         resp = self.tc_api.post(f"{API}/tasks/", {

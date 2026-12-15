@@ -1289,20 +1289,12 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         lead = serializer.validated_data.get("lead")
-        deal = serializer.validated_data.get("deal")
         if (
             lead is not None
             and not access.sees_all(self.request.user)
             and not Lead.objects.filter(pk=lead.pk)
             .filter(pk__in=access.lead_ids(self.request.user))
             .exists()
-            # A task added from a deal page carries the deal's source lead:
-            # whoever can see the deal may link the task to that lead.
-            and not (
-                deal is not None
-                and deal.lead_id == lead.pk
-                and access.can_see_deal(self.request.user, deal)
-            )
         ):
             raise PermissionDenied("You don't have access to that lead.")
         serializer.validated_data["task_number"] = allocate_number(

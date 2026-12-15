@@ -658,24 +658,36 @@ class VisibleLeadDealMixin:
     def validate_leadId(self, lead):
         from . import access
 
-        def can_see(user, record):
-            if access.can_see_lead(user, record):
-                return True
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            lead is not None
+            and user is not None
+            and not (self.instance is not None and self.instance.lead_id == lead.pk)
+            and not access.can_see_lead(user, lead)
+            and self._deal_grants_lead(user, lead)
+        ):
             # A task created from a deal page names the deal's source lead,
-            # which the deal's viewer may not own: seeing the deal is enough.
-            deal_id = (getattr(self, "initial_data", None) or {}).get("dealId")
-            if not deal_id:
-                return False
-            try:
-                deal = Deal.objects.filter(
-                    pk=deal_id, lead_id=record.pk, client_id=record.client_id,
-                    deleted_at__isnull=True,
-                ).first()
-            except (ValueError, DjangoValidationError):
-                return False
-            return deal is not None and access.can_see_deal(user, deal)
+            # which the deal's viewer may not own. Keep the task on the deal
+            # only: a lead link would hand its assignee full lead access
+            # (``access.lead_ids`` counts assigned tasks).
+            return None
+        return self._require_visible(lead, "lead", access.can_see_lead)
 
-        return self._require_visible(lead, "lead", can_see)
+    def _deal_grants_lead(self, user, lead):
+        from . import access
+
+        deal_id = (getattr(self, "initial_data", None) or {}).get("dealId")
+        if not deal_id:
+            return False
+        try:
+            deal = Deal.objects.filter(
+                pk=deal_id, lead_id=lead.pk, client_id=lead.client_id,
+                deleted_at__isnull=True,
+            ).first()
+        except (ValueError, DjangoValidationError):
+            return False
+        return deal is not None and access.can_see_deal(user, deal)
 
     def validate_dealId(self, deal):
         from . import access
