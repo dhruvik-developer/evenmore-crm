@@ -47,6 +47,21 @@ class ContractTests(CrmBase):
         self.contract.refresh_from_db()
         self.assertEqual(self.contract.status, "Closed")
 
+    def test_create_from_deal_without_party_uses_deal_client_name(self):
+        # A deal with no linked customer: the contract creates the customer
+        # from the deal's client name (this used to 500 on ``customer_name``).
+        deal = Deal.objects.create(
+            client=self.tenant, deal_number="D-C2", title="No party deal",
+            owner=self.se1, value=1000, client_name="Fresh Buyer Ltd",
+        )
+        resp = self.post("/contracts/", {
+            "dealId": str(deal.id), "contractType": "Supply", "value": 1000,
+            "startDate": "2026-12-15", "endDate": "2027-12-14",
+        })
+        self.assertEqual(resp.status_code, 201, resp.content)
+        deal.refresh_from_db()
+        self.assertEqual(deal.party.name, "Fresh Buyer Ltd")
+
     def test_date_edit_still_validated(self):
         resp = self.patch(self.url(), {"endDate": "2025-12-31"})
         self.assertEqual(resp.status_code, 400, resp.content)

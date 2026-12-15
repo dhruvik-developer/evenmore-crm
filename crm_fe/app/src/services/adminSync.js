@@ -24,6 +24,8 @@ export const ADMIN_RESOURCES = {
       department: u.department !== undefined ? (String(u.department || '').trim() || null) : undefined,
       partyId: u.partyId !== undefined ? (u.partyId || null) : undefined,
       location: u.location || undefined,
+      // '' / null clears the birthday; absent leaves it unchanged.
+      dateOfBirth: u.dateOfBirth !== undefined ? (u.dateOfBirth || null) : undefined,
       reportingManagerId: u.reportingManagerId !== undefined ? (u.reportingManagerId || null) : undefined,
       // CRM task roles (users.crm_roles); [] clears them.
       crmRoles: Array.isArray(u.crmRoles) ? u.crmRoles : undefined,

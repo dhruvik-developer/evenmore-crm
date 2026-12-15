@@ -11,6 +11,7 @@ Two things the frontend hardcodes and this module reads from data instead:
     exposed at ``GET /crm/team-roster/``
   - the stage list -- now ``crm_stages``, tenant-configurable
 """
+import logging
 from datetime import timedelta
 from decimal import Decimal
 
@@ -24,6 +25,8 @@ from apps.core.numbering import allocate_number
 
 from . import allocation, conversion
 from .models import AUTOMATION_SOURCE, Deal, DealActivity, Lead, MasterTask, Stage, StageTask, Task
+
+logger = logging.getLogger(__name__)
 
 #: api.md §9.3 -- the fallback roles and offsets when the target stage has no
 #: matching template. The server prefers a template from the lead's current

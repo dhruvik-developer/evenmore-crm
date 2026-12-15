@@ -2086,7 +2086,7 @@ class ContractViewSet(TenantModelViewSet):
 
             candidate_name = (
                 data.get("customer_name")
-                or (deal.customer_name if deal else "")
+                or (deal.client_name if deal else "")
                 or ((deal.lead.company or deal.lead.name) if deal and deal.lead_id else "")
                 or ""
             ).strip()

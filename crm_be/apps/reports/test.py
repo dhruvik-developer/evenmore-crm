@@ -146,6 +146,37 @@ class DashboardKpiApiTests(ReportsBase):
     def test_unauthenticated_is_401(self):
         self.assertEqual(APIClient().get("/api/v1/dashboard/kpis/").status_code, 401)
 
+    def test_superuser_kpis_skip_removed_erp_blocks(self):
+        # Holds every permission, so the inventory / PMS / purchase /
+        # accounting blocks are attempted; their ERP apps are gone and must
+        # be skipped rather than 500.
+        admin = User.objects.create_user(
+            email="root@reports.test", password="Pass-12345!", client=self.tenant,
+            name="Root", is_superuser=True,
+        )
+        resp = as_user(admin).get("/api/v1/dashboard/kpis/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        sections = resp.json().get("sections", [])
+        self.assertIn("crmLeads", sections)
+        self.assertNotIn("inventoryAgeing", sections)
+        self.assertNotIn("cashBank", sections)
+
+
+class RemovedErpReportTests(ReportsBase):
+    slug = "reports-removed-erp"
+
+    def test_removed_erp_reports_are_404_not_500(self):
+        admin = User.objects.create_user(
+            email="root2@reports.test", password="Pass-12345!", client=self.tenant,
+            name="Root", is_superuser=True,
+        )
+        api = as_user(admin)
+        for key in ("stock-summary", "sales-register", "ar-ap-ageing",
+                    "category-inventory-summary", "hrms-attrition"):
+            resp = api.get(f"/api/v1/reports/{key}/")
+            self.assertEqual(resp.status_code, 404, (key, resp.content))
+        self.assertEqual(api.get("/api/v1/dashboard/").status_code, 404)
+
 
 # =====================================================================
 # Public lead forms

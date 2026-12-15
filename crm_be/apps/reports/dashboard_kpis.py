@@ -213,7 +213,12 @@ def build_kpis(client_id, user, today=None):
     body = {"asOf": today, "monthStart": month_start}
     for key, build in builders.items():
         if has_permission(user, KPI_PERMISSIONS[key]):
-            body[key] = build()
+            try:
+                body[key] = build()
+            except ImportError:
+                # Inventory, PMS, purchase and accounting blocks read ERP apps
+                # this CRM no longer ships: leave the section out, not a 500.
+                continue
     body["sections"] = [key for key in builders if key in body]
     return body
 
