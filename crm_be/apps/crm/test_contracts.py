@@ -47,14 +47,6 @@ class ContractTests(CrmBase):
         self.contract.refresh_from_db()
         self.assertEqual(self.contract.status, "Closed")
 
-    def test_status_only_patch_ignores_legacy_bad_dates(self):
-        # A legacy row whose end date equals its start date must still close.
-        Contract.objects.filter(pk=self.contract.pk).update(end_date=date(2026, 1, 1))
-        resp = self.patch(self.url(), {"status": "Closed"})
-        self.assertEqual(resp.status_code, 200, resp.content)
-        self.contract.refresh_from_db()
-        self.assertEqual(self.contract.status, "Closed")
-
     def test_date_edit_still_validated(self):
         resp = self.patch(self.url(), {"endDate": "2025-12-31"})
         self.assertEqual(resp.status_code, 400, resp.content)

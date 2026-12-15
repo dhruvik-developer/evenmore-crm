@@ -156,7 +156,7 @@ class HrmsApiTests(TestCase):
             format="json",
         )
         self.assertEqual(res.status_code, 400, res.content)
-        self.assertEqual(res.json()["code"], "VALIDATION_FAILED")
+        self.assertIn("Check-out time cannot be earlier", res.content.decode())
         self.assertFalse(
             AttendanceRecord.objects.filter(client=self.tenant, user=self.staff).exists()
         )
