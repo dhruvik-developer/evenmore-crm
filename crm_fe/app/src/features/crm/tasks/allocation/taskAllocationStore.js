@@ -1,5 +1,11 @@
 import { useCrmStore } from '../../../../stores/crmStore';
 import { useAppStore } from '../../../../stores/appStore';
+import {
+  activeDepartmentNames,
+  mergeDepartmentNames,
+  useDepartmentStore,
+} from '../../../../stores/departmentStore';
+import { useDepartmentNames } from '../../../administration/departments/DepartmentSelect';
 import { parseDateTime, toISODate } from '../../../../utils/dateUtils';
 
 /**
@@ -15,10 +21,24 @@ export function loadEmployees() {
   });
 }
 
+/**
+ * Every department: the managed list from Administration -> Departments merged
+ * with the ones on the roster, so a department created a moment ago shows up
+ * even before anyone is assigned to it. Reading it also starts the first load
+ * of the managed list.
+ */
 export function loadDepartments() {
-  const seen = new Set();
-  loadEmployees().forEach((m) => { if (m.department) seen.add(m.department); });
-  return [...seen];
+  const store = useDepartmentStore.getState();
+  if (store.status === 'idle') store.load();
+  return mergeDepartmentNames(
+    activeDepartmentNames(store.departments),
+    loadEmployees().map((m) => m.department),
+  );
+}
+
+/** Reactive `loadDepartments()` for components: re-renders when either list changes. */
+export function useDepartmentOptions() {
+  return useDepartmentNames();
 }
 
 /**

@@ -123,6 +123,10 @@ export default function ContractDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const currentUser = useAppStore((state) => state.currentUser);
+  const hasPermission = useAppStore((state) => state.hasPermission);
+  // Matches ContractViewSet.permission_map["write"]: manage_contracts OR manage_deals.
+  const canManageContracts = hasPermission('manage_contracts') || hasPermission('manage_deals');
+  const moreMenuRef = useRef(null);
   const { customers: erpCustomers = [] } = useERP();
   const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
   const [record, setRecord] = useState({ contract: null, deal: null, loading: true });
@@ -299,20 +303,44 @@ export default function ContractDetailPage() {
     }
   };
 
+  const openWorkflow = (status) => {
+    setTargetWorkflowStatus(status);
+    setDeclineReason('');
+    setFormError('');
+    setWorkflowModalOpen(true);
+  };
+
+  const closeWorkflow = () => {
+    if (busy) return;
+    setWorkflowModalOpen(false);
+    setDeclineReason('');
+    setFormError('');
+  };
+
   const submitWorkflow = async (e) => {
     e.preventDefault();
+    if (busy) return;
+    const isDecline = targetWorkflowStatus === 'Declined';
+    const reason = declineReason.trim();
+    if (isDecline && !reason) {
+      setFormError('Enter a reason for declining this contract.');
+      return;
+    }
     setBusy(true);
+    setFormError('');
     try {
-      await updateContractWorkflowStatus(id, {
-        status: targetWorkflowStatus,
-        rejectionReason: declineReason,
-      });
+      // A rejection reason only ever accompanies a decline -- never resend a
+      // stale reason typed earlier when accepting.
+      await updateContractWorkflowStatus(id, isDecline
+        ? { status: targetWorkflowStatus, rejectionReason: reason }
+        : { status: targetWorkflowStatus });
       await useCrmStore.getState().refresh('contracts').catch(() => {});
       setNotice(`Contract status updated to ${targetWorkflowStatus}.`);
       setWorkflowModalOpen(false);
+      setDeclineReason('');
       refresh();
     } catch (err) {
-      setError(describeError(err));
+      setFormError(describeError(err));
     } finally {
       setBusy(false);
     }
@@ -330,22 +358,36 @@ export default function ContractDetailPage() {
     }
   };
 
+  const openEmailModal = () => {
+    setTargetEmail(record?.deal?.email || record?.contract?.customerEmail || '');
+    setFormError('');
+    setEmailModalOpen(true);
+  };
+
   const submitEmailDispatch = async (e) => {
     e.preventDefault();
-    if (!targetEmail) return;
+    const recipient = targetEmail.trim();
+    if (!recipient || emailLoading) return;
     setEmailLoading(true);
+    setFormError('');
     try {
-      await sendContractEmail(id, targetEmail);
-      setNotice(`Contract email successfully dispatched to ${targetEmail}.`);
+      const result = await sendContractEmail(id, recipient);
+      if (result && result.success === false) {
+        throw new Error(result.message || 'The contract email could not be sent.');
+      }
+      await useCrmStore.getState().refresh('contracts').catch(() => {});
+      setNotice(result?.message || `Contract emailed to ${recipient}.`);
       setEmailModalOpen(false);
+      refresh();
     } catch (err) {
-      setError(describeError(err));
+      // Keep the modal open so the user sees why delivery failed (SMTP etc.).
+      setFormError(describeError(err) || 'The contract email could not be sent.');
     } finally {
       setEmailLoading(false);
     }
   };
 
-  function refresh() {
+  function refresh({ keepError = false } = {}) {
     try {
       const found = findContract(id);
       setRecord({ contract: found.contract, deal: found.deal, loading: false });
@@ -356,7 +398,9 @@ export default function ContractDetailPage() {
           : null;
         setProject(linked || null);
       } catch { setProject(null); }
-      setError('');
+      // Store-driven re-reads keep the current error: a failed update rolls
+      // the store back, which would otherwise wipe the message it just set.
+      if (!keepError) setError('');
     } catch (failure) { setRecord({ contract: null, deal: null, loading: false }); setError(describeError(failure)); }
   }
 
@@ -364,7 +408,7 @@ export default function ContractDetailPage() {
   const storeContracts = useCrmStore((s) => s.contracts);
   const storeDeals = useCrmStore((s) => s.deals);
   const storeProjects = useCrmStore((s) => s.projects);
-  useEffect(() => { refresh(); }, [id, storeContracts, storeDeals, storeProjects]);
+  useEffect(() => { refresh({ keepError: true }); }, [id, storeContracts, storeDeals, storeProjects]);
 
   // The deal's activity feed is its own endpoint (`/crm/deals/{id}/activities/`).
   const [dealActivities, setDealActivities] = useState([]);
@@ -454,14 +498,34 @@ export default function ContractDetailPage() {
     finally { setBusy(false); }
   }
 
+  function closeMoreMenu() {
+    moreMenuRef.current?.removeAttribute('open');
+  }
+
+  function openCloseContract() {
+    closeMoreMenu();
+    setFormError('');
+    setCloseOpen(true);
+  }
+
   async function handleClose() {
+    if (busy) return;
+    setBusy(true);
+    setFormError('');
     try {
       await updateContract(contract.dealId, contract.id, { status: 'Closed' });
+      // Pull the server copy so the header badge, Overview status and the
+      // contracts list all show the persisted status.
+      await useCrmStore.getState().refresh('contracts').catch(() => {});
       await appendDealActivity(contract.dealId, `Contract ${contract.contractNumber} closed.`);
       setCloseOpen(false);
       setNotice(`Contract ${contract.contractNumber} closed.`);
       refresh();
-    } catch (failure) { setError(describeError(failure)); }
+    } catch (failure) {
+      setFormError(describeError(failure) || 'The contract could not be closed.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   function openRenew() {
@@ -580,7 +644,9 @@ export default function ContractDetailPage() {
   const clientSigValue = contract.clientSignature || contract.client_signature;
   const companySigValue = contract.companySignature || contract.company_signature;
   const signedCount = Number(Boolean(clientSigValue)) + Number(Boolean(companySigValue));
-  const workflowLabel = contract.workflowStatus || contract.workflow_status || '';
+  const isTerminalStatus = /^(closed|cancelled)$/i.test(contract.status || '');
+  const workflowLocked = /^(accepted|declined|cancelled|closed)$/i.test(contract.status || '');
+  const canCloseContract = canManageContracts && !isTerminalStatus;
 
   const infoRows = [
     ['Contract Number', contract.contractNumber],
@@ -615,18 +681,19 @@ export default function ContractDetailPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-bold text-slate-900">{contract.contractNumber}</p>
                 <span className={`inline-block rounded-full px-2 py-1 text-[11px] font-semibold ${statusTone(displayStatus)}`}>{displayStatus}</span>
-                {workflowLabel && workflowLabel.toLowerCase() !== displayStatus.toLowerCase() && (
-                  <span className={`inline-block rounded-full px-2 py-1 text-[11px] font-semibold ${statusTone(workflowLabel)}`}>{workflowLabel}</span>
-                )}
               </div>
               <p className="mt-1 text-xs text-slate-500">{contract.contractType} • {contract.customer}</p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button type="button" className="btn-primary btn-sm" onClick={() => openSigModal('client', 'draw')}><PenTool size={14} /> E-Sign</button>
-            <button type="button" className="btn-outline btn-sm" onClick={() => { setTargetEmail(deal?.email || ''); setEmailModalOpen(true); }}><Mail size={14} /> Email</button>
-            <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" disabled={/^(accepted|declined|cancelled|closed)$/i.test(contract.workflowStatus || contract.workflow_status || contract.status || '')} onClick={() => { setTargetWorkflowStatus('Accepted'); setWorkflowModalOpen(true); }}><Check size={14} /> Accept</button>
-            <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs" onClick={() => { setTargetWorkflowStatus('Declined'); setWorkflowModalOpen(true); }}><XCircle size={14} /> Decline</button>
+            <button type="button" className="btn-outline btn-sm" onClick={openEmailModal}><Mail size={14} /> Email</button>
+            {canManageContracts && (
+              <>
+                <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Accept contract'} onClick={() => openWorkflow('Accepted')}><Check size={14} /> Accept</button>
+                <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Decline contract'} onClick={() => openWorkflow('Declined')}><XCircle size={14} /> Decline</button>
+              </>
+            )}
             <button
               type="button"
               className="btn-outline btn-sm"
@@ -645,13 +712,15 @@ export default function ContractDetailPage() {
             >
               <Printer size={14} /> Print
             </button>
-            <details className="relative">
+            <details className="relative" ref={moreMenuRef}>
               <summary className="btn-outline btn-sm cursor-pointer list-none"><MoreHorizontal size={15} /> More</summary>
               <div className="absolute z-10 top-full right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs">
-                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
-                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
-                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => setCloseOpen(true)}><CheckCircle2 size={14} /> Close Contract</button>
-                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left" onClick={() => setDeleteOpen(true)}><Trash2 size={14} /> Delete Contract</button>
+                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openEdit(); }}><Pencil size={14} /> Edit Contract</button>
+                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openRenew(); }}><RefreshCw size={14} /> Renew Contract</button>
+                {canCloseContract && (
+                  <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openCloseContract}><CheckCircle2 size={14} /> Close Contract</button>
+                )}
+                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left" onClick={() => { closeMoreMenu(); setDeleteOpen(true); }}><Trash2 size={14} /> Delete Contract</button>
               </div>
             </details>
           </div>
@@ -827,10 +896,10 @@ export default function ContractDetailPage() {
                       {isDownloadingPdf ? 'Generating…' : 'Download PDF'}
                     </button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={() => printContract(contract, deal)}><Printer size={14} /> Print</button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={() => { setTargetEmail(deal?.email || ''); setEmailModalOpen(true); }}><Mail size={14} /> Send Email</button>
+                    <button type="button" className="btn-outline btn-sm justify-start" onClick={openEmailModal}><Mail size={14} /> Send Email</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={() => setCloseOpen(true)}><X size={14} /> Close Contract</button>
+                    <button type="button" className="btn-outline btn-sm justify-start disabled:opacity-50 disabled:cursor-not-allowed" disabled={!canCloseContract} title={canCloseContract ? 'Close this contract' : (isTerminalStatus ? `Contract is already ${contract.status}` : 'You do not have permission to close contracts')} onClick={openCloseContract}><X size={14} /> Close Contract</button>
                   </div>
                 </Panel>
               </div>
@@ -1069,10 +1138,11 @@ export default function ContractDetailPage() {
         </form>
       </Modal>
 
-      <Modal isOpen={closeOpen} onClose={() => setCloseOpen(false)} title="Close Contract"
-        footer={<><button type="button" className="btn-outline" onClick={() => setCloseOpen(false)}>Cancel</button>
-          <button type="button" className="btn-primary" onClick={handleClose}>Close Contract</button></>}>
+      <Modal isOpen={closeOpen} onClose={() => !busy && setCloseOpen(false)} title="Close Contract"
+        footer={<><button type="button" className="btn-outline" disabled={busy} onClick={() => setCloseOpen(false)}>Cancel</button>
+          <button type="button" className="btn-primary" disabled={busy} onClick={handleClose}>{busy ? 'Closing…' : 'Close Contract'}</button></>}>
         <p className="text-xs leading-6 text-slate-600">Close <strong>{contract.contractNumber}</strong>? Closed contracts remain in the list for reference.</p>
+        {formError && <p role="alert" className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{formError}</p>}
       </Modal>
 
       <Modal isOpen={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete Contract"
@@ -1272,7 +1342,7 @@ export default function ContractDetailPage() {
       </Modal>
 
       {/* Workflow Modal */}
-      <Modal isOpen={workflowModalOpen} onClose={() => !busy && setWorkflowModalOpen(false)} title={`${targetWorkflowStatus} Contract`} subtitle={`Update formal approval status for ${contract.contractNumber}`}>
+      <Modal isOpen={workflowModalOpen} onClose={closeWorkflow} title={`${targetWorkflowStatus} Contract`} subtitle={`Update formal approval status for ${contract.contractNumber}`}>
         <form onSubmit={submitWorkflow} className="space-y-4 text-xs">
           {targetWorkflowStatus === 'Declined' ? (
             <label className="block space-y-1.5 font-semibold text-slate-600">
@@ -1291,9 +1361,10 @@ export default function ContractDetailPage() {
               Moving contract to <strong>Accepted</strong> confirms that both parties have agreed to the stipulated terms, pricing, and execution schedule.
             </p>
           )}
+          {formError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{formError}</p>}
 
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
-            <button type="button" className="btn-outline" disabled={busy} onClick={() => setWorkflowModalOpen(false)}>Cancel</button>
+            <button type="button" className="btn-outline" disabled={busy} onClick={closeWorkflow}>Cancel</button>
             <button
               type="submit"
               className={`btn-sm font-medium rounded-lg text-white px-4 py-2 ${targetWorkflowStatus === 'Declined' ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}
@@ -1322,6 +1393,10 @@ export default function ContractDetailPage() {
           <p className="text-slate-500 text-[11px]">
             The recipient will receive an email containing contract terms, summary value, and an authenticated link to review and sign.
           </p>
+          {contract.emailDispatchedAt && (
+            <p className="text-slate-500 text-[11px]">Last emailed: {formatContractDate(contract.emailDispatchedAt)}</p>
+          )}
+          {formError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{formError}</p>}
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-3">
             <button type="button" className="btn-outline" disabled={emailLoading} onClick={() => setEmailModalOpen(false)}>Cancel</button>
             <button type="submit" className="btn-primary" disabled={emailLoading || !targetEmail}>

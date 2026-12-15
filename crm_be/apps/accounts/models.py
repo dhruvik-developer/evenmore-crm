@@ -115,6 +115,54 @@ class Role(TenantModel):
         )
 
 
+class Department(TenantModel):
+    """A tenant's department list (Administration -> Departments).
+
+    ``User.department`` and the CRM task ``department`` columns stay plain text
+    for compatibility (hrms, chat and stage automation match on the name);
+    this table is the managed list those pickers offer, so a department can
+    exist before anyone is assigned to it.
+    """
+
+    name = models.TextField()
+    description = models.TextField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "departments"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uq_departments_name",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+def ensure_department(client_id, name, user=None):
+    """Make sure ``name`` is in the tenant's department list (case-insensitive).
+
+    Called wherever a free-text department is saved so the managed list never
+    falls behind the values actually in use. Returns the Department or None.
+    """
+    name = (name or "").strip()
+    if not client_id or not name or name.lower() == "any":
+        return None
+    existing = Department.objects.filter(
+        client_id=client_id, name__iexact=name, deleted_at__isnull=True
+    ).first()
+    if existing is not None:
+        return existing
+    actor = user if getattr(user, "is_authenticated", False) else None
+    return Department.objects.create(
+        client_id=client_id, name=name, created_by=actor, updated_by=actor
+    )
+
+
 class RolePermission(models.Model):
     role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name="role_permissions")
     permission = models.ForeignKey(

@@ -1,4 +1,5 @@
 import { api } from './api';
+import { getAllPages } from './resourceSync';
 
 /**
  * Greeting Templates, Celebrations & Delivery Logs API client (`/crm/greeting-templates/`, etc.).
@@ -45,9 +46,22 @@ export function sendGreetingNow(id, payload) {
   return api.post(`/crm/greeting-templates/${encodeURIComponent(id)}/send-now/`, payload);
 }
 
-export async function fetchGreetingLogs() {
-  const body = await api.get('/crm/greeting-logs/', { query: { page_size: 100 } });
-  return Array.isArray(body?.results) ? body.results : Array.isArray(body) ? body : [];
+/**
+ * Greeting delivery logs.
+ *  - `fetchGreetingLogs()` reads every page (the server caps a page at 200
+ *    rows), so the list and the "Delivery Logs (n)" count are never silently
+ *    truncated at the first page.
+ *  - `fetchGreetingLogs({ page, pageSize })` reads one server page and returns
+ *    `{ results, count }` for server-side paging.
+ */
+export async function fetchGreetingLogs({ page, pageSize } = {}) {
+  if (page) {
+    const body = await api.get('/crm/greeting-logs/', { query: { page, page_size: pageSize || 20 } });
+    if (Array.isArray(body)) return { results: body, count: body.length };
+    const results = Array.isArray(body?.results) ? body.results : [];
+    return { results, count: Number(body?.count ?? results.length) };
+  }
+  return getAllPages('/crm/greeting-logs/');
 }
 
 export async function fetchUpcomingCelebrations(days = 14) {

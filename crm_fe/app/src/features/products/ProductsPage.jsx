@@ -43,6 +43,8 @@ export function ProductsPage() {
   // Pagination
   const [productPage, setProductPage] = useState(1);
   const [productPageSize, setProductPageSize] = useState(10);
+  const [categoryPage, setCategoryPage] = useState(1);
+  const [categoryPageSize, setCategoryPageSize] = useState(10);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -124,6 +126,34 @@ export function ProductsPage() {
     });
   }, [products, selectedCategoryId, search, categoryMap]);
 
+  // Only active categories may be picked for a product (an inactive one stays
+  // visible in the Categories tab, but never as a new choice).
+  const activeCategories = useMemo(
+    () => categories.filter((c) => (c.isActive ?? c.is_active ?? true) !== false),
+    [categories]
+  );
+  const activeCategoryIds = useMemo(
+    () => new Set(activeCategories.map((c) => String(c.id))),
+    [activeCategories]
+  );
+
+  const categoryTotalPages = Math.max(1, Math.ceil(filteredCategories.length / categoryPageSize));
+  const pagedCategories = useMemo(() => {
+    const start = (categoryPage - 1) * categoryPageSize;
+    return filteredCategories.slice(start, start + categoryPageSize);
+  }, [filteredCategories, categoryPage, categoryPageSize]);
+
+  // A new search starts both lists from their first page.
+  useEffect(() => {
+    setCategoryPage(1);
+    setProductPage(1);
+  }, [search]);
+
+  // Deleting / filtering can leave the current category page past the end.
+  useEffect(() => {
+    if (categoryPage > categoryTotalPages) setCategoryPage(categoryTotalPages);
+  }, [categoryPage, categoryTotalPages]);
+
   const pagedProducts = useMemo(() => {
     const start = (productPage - 1) * productPageSize;
     return filteredProducts.slice(start, start + productPageSize);
@@ -189,7 +219,7 @@ export function ProductsPage() {
       title: 'Delete Category',
       message: `Delete category "${cat.name}"?`,
       confirmLabel: 'Delete',
-      variant: 'danger',
+      danger: true,
     });
     if (!ok) return;
     try {
@@ -208,9 +238,9 @@ export function ProductsPage() {
   const openNewProduct = () => {
     setEditingProd(null);
     const defaultCat =
-      selectedCategoryId !== 'ALL'
+      selectedCategoryId !== 'ALL' && activeCategoryIds.has(String(selectedCategoryId))
         ? String(selectedCategoryId)
-        : String(categories[0]?.id || '');
+        : String(activeCategories[0]?.id || '');
     setProdForm({
       categoryId: defaultCat,
       name: '',
@@ -238,6 +268,15 @@ export function ProductsPage() {
     const name = prodForm.name.trim();
     if (!prodForm.categoryId) {
       showToast?.('Please select a category', 'error');
+      return;
+    }
+    // A new product can never be filed under an inactive category; an existing
+    // product may keep the (since deactivated) category it already has.
+    const keepsOwnCategory =
+      editingProd &&
+      String(editingProd.categoryId || editingProd.category_id || '') === String(prodForm.categoryId);
+    if (!activeCategoryIds.has(String(prodForm.categoryId)) && !keepsOwnCategory) {
+      showToast?.('Selected category is inactive. Please choose an active category.', 'error');
       return;
     }
     if (!name) {
@@ -388,7 +427,8 @@ export function ProductsPage() {
               No categories found. Click <strong>Add Category</strong> to create one.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-soft/70 border-b border-border text-muted uppercase tracking-wider text-[11px]">
                   <tr>
@@ -400,7 +440,7 @@ export function ProductsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {filteredCategories.map((cat) => {
+                  {pagedCategories.map((cat) => {
                     const active = cat.isActive ?? cat.is_active ?? true;
                     const count = productCountByCategory.get(String(cat.id)) || 0;
                     return (
@@ -463,7 +503,21 @@ export function ProductsPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+              <div className="border-t border-border bg-card px-3 py-2">
+                <Pagination
+                  total={filteredCategories.length}
+                  page={categoryPage}
+                  pageSize={categoryPageSize}
+                  pageSizeOptions={[10, 20, 50, 100]}
+                  onPageSizeChange={(newSize) => {
+                    setCategoryPageSize(newSize);
+                    setCategoryPage(1);
+                  }}
+                  onChange={setCategoryPage}
+                />
+              </div>
+            </>
           )
         ) : filteredProducts.length === 0 ? (
           <div className="p-8 text-center text-xs text-muted">
@@ -616,11 +670,18 @@ export function ProductsPage() {
               required
             >
               <option value="">Select Category</option>
-              {categories.map((c) => (
+              {activeCategories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
+              {/* Editing a product whose category was deactivated later: show it
+                  (disabled) so the current value is visible, not silently blank. */}
+              {editingProd && prodForm.categoryId && !activeCategoryIds.has(String(prodForm.categoryId)) && (
+                <option value={prodForm.categoryId} disabled>
+                  {categoryMap.get(String(prodForm.categoryId))?.name || 'Current category'} (Inactive)
+                </option>
+              )}
             </select>
           </div>
           <div>

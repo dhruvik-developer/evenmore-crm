@@ -26,6 +26,7 @@ router = DefaultRouter(trailing_slash=True)
 router.register("users", views.UserViewSet, basename="admin-users")
 router.register("roles", views.RoleViewSet, basename="admin-roles")
 router.register("clients", views.ClientViewSet, basename="admin-clients")
+router.register("departments", views.DepartmentViewSet, basename="admin-departments")
 
 superadmin_router = DefaultRouter(trailing_slash=True)
 superadmin_router.register("clients", SuperAdminClientViewSet, basename="superadmin-clients")

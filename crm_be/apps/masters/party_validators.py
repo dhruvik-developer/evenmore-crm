@@ -4,8 +4,8 @@ The shared validators only check the GSTIN *shape* and that a phone has 10-15
 digits, so a test GSTIN with a made-up check digit and 12-digit "phones" were
 accepted. Parties are the documents' tax identity, so here the GSTIN must also
 carry a real state code and a valid check digit, and a phone without a ``+``
-country code must be a 10-digit Indian number (optionally written with a
-leading ``91``/``0``).
+country code must be a 10-digit Indian number (``+91`` is the only accepted
+way to write the country code).
 """
 
 import re
@@ -53,18 +53,23 @@ _INDIAN_PHONE_MSG = (
 
 
 def validate_party_phone(value, field_name="phone"):
-    """Shared phone rule, plus: no ``+`` means an Indian number of 10 digits."""
+    """Shared phone rule, plus a stricter Indian-number check.
+
+    ``91`` is only treated as the country code when written as ``+91`` (a bare
+    12-digit ``91XXXXXXXXXX`` or an 11-digit ``0XXXXXXXXXX`` is rejected by the
+    shared rule). The 10-digit national number must not start with 0/1 and must
+    not be a single repeated digit (``9999999999``, ``0000000000``).
+    """
     clean = validate_phone_number(value, field_name)
     if not clean:
         return clean
     digits = re.sub(r"\D", "", clean)
-    if clean.startswith("+") and not digits.startswith("91"):
-        return clean  # international, already 10-15 digits
-    national = digits
-    if len(national) == 12 and national.startswith("91"):
-        national = national[2:]
-    elif len(national) == 11 and national.startswith("0"):
-        national = national[1:]
-    if len(national) != 10 or national[0] in "01":
+    if clean.startswith("+"):
+        if not digits.startswith("91"):
+            return clean  # international, already validated as E.164
+        national = digits[2:]
+    else:
+        national = digits
+    if len(national) != 10 or national[0] in "01" or len(set(national)) == 1:
         raise serializers.ValidationError({field_name: _INDIAN_PHONE_MSG})
     return clean

@@ -20,7 +20,7 @@ import {
     Check,
     AlertCircle
 } from 'lucide-react';
-import { validateEmail, validatePhone, validatePincode, validateAccountNumber, validateIFSC } from '../../utils/validators';
+import { validateEmail, validatePincode, validateAccountNumber, validateIFSC } from '../../utils/validators';
 import { validatePartyGSTIN, validatePartyPhone } from '../../utils/partyValidators';
 import { partiesService } from '../../services/domainServices';
 import { useERP } from '../../context/ERPContext';
@@ -200,11 +200,36 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const homeCode = gstStateCode(homeState);
     const [formData, setFormData] = useState(() => getInitialFormData(existingParty, homeState));
     const ownerOptions = usePartyOwnerOptions();
+    // Phone fields the user has left (blur) or tried to submit -- inline errors show for these.
+    const [phoneTouched, setPhoneTouched] = useState({});
+    const touchPhone = (key) => setPhoneTouched((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
+
+    // BUG-086: a new or changed number must pass the strict Indian-number rule
+    // (as the server enforces it); a number already on file is left alone.
+    const corporatePhoneError = (() => {
+        const value = String(formData.phone || '').trim();
+        if (!value) return 'Corporate Phone number is required.';
+        if (existingParty && value === String(existingParty.phone || '').trim()) return '';
+        const res = validatePartyPhone(value);
+        return res.isValid ? '' : res.message;
+    })();
+    const existingContactPhones = new Set(
+        (Array.isArray(existingParty?.contacts) ? existingParty.contacts : [])
+            .map((c) => String(c?.phone || '').trim())
+            .filter(Boolean),
+    );
+    const contactPhoneError = (phone) => {
+        const value = String(phone || '').trim();
+        if (!value || existingContactPhones.has(value)) return '';
+        const res = validatePartyPhone(value);
+        return res.isValid ? '' : res.message;
+    };
 
     useEffect(() => {
         if (isOpen) {
             setStep(1);
             setErrorMsg('');
+            setPhoneTouched({});
             setFormData(getInitialFormData(existingParty, homeState));
             if (existingParty?.shippingAddress && existingParty?.billingAddress) {
                 const isIdentical =
@@ -294,16 +319,9 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                 setErrorMsg('Legal Company / Trade Entity Name is required to proceed.');
                 return false;
             }
-            if (!formData.phone || !formData.phone.trim()) {
-                setErrorMsg('Corporate Phone number is required to proceed.');
-                return false;
-            }
-            // BUG-086: strict Indian-number rule for a new or changed number, as
-            // the server enforces it.
-            const phoneUnchanged = existingParty && formData.phone.trim() === String(existingParty.phone || '').trim();
-            const phoneRes = phoneUnchanged ? validatePhone(formData.phone) : validatePartyPhone(formData.phone);
-            if (!phoneRes.isValid) {
-                setErrorMsg(phoneRes.message);
+            if (corporatePhoneError) {
+                touchPhone('corporate');
+                setErrorMsg(corporatePhoneError);
                 return false;
             }
             if (!formData.email || !formData.email.trim()) {
@@ -391,12 +409,13 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                             return false;
                         }
                     }
-                    if (c.phone) {
-                        const phoneRes = existingParty ? validatePhone(c.phone) : validatePartyPhone(c.phone);
-                        if (!phoneRes.isValid) {
-                            setErrorMsg(`Contact (${label}): ${phoneRes.message}`);
-                            return false;
-                        }
+                    // BUG-086: any newly added or modified POC phone gets the strict
+                    // rule, even on an existing party.
+                    const pocPhoneError = contactPhoneError(c.phone);
+                    if (pocPhoneError) {
+                        touchPhone(`contact-${c.id}`);
+                        setErrorMsg(`Contact (${label}): ${pocPhoneError}`);
+                        return false;
                     }
                 }
             }
@@ -670,14 +689,21 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                             <Phone size={14} />
                                         </div>
                                         <input
-                                            type="text"
+                                            type="tel"
                                             required
                                             value={formData.phone}
                                             onChange={(e) => updateField('phone', e.target.value)}
-                                            className="w-full pl-9 pr-3 py-2.5 bg-soft border border-border rounded-xl text-xs font-medium text-text focus:bg-card focus:border-primary focus:ring-2 focus:ring-primary/20 transition outline-none"
+                                            onBlur={() => touchPhone('corporate')}
+                                            aria-invalid={Boolean(phoneTouched.corporate && corporatePhoneError)}
+                                            className={`w-full pl-9 pr-3 py-2.5 bg-soft border rounded-xl text-xs font-medium text-text focus:bg-card focus:border-primary focus:ring-2 focus:ring-primary/20 transition outline-none ${
+                                                phoneTouched.corporate && corporatePhoneError ? 'border-rose-400 ring-1 ring-rose-400' : 'border-border'
+                                            }`}
                                             placeholder="+91 98765 43210"
                                         />
                                     </div>
+                                    {phoneTouched.corporate && corporatePhoneError && (
+                                        <p className="text-[11px] text-rose-500 mt-1">{corporatePhoneError}</p>
+                                    )}
                                 </div>
 
                                 <div>
@@ -1252,13 +1278,22 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                                     className="p-2 bg-soft border border-border rounded-xl text-xs font-medium text-text focus:bg-card focus:border-primary"
                                                     placeholder="Designation / Role"
                                                 />
-                                                <input
-                                                    type="text"
-                                                    value={contact.phone}
-                                                    onChange={(e) => handleUpdateContact(contact.id, 'phone', e.target.value)}
-                                                    className="p-2 bg-soft border border-border rounded-xl text-xs font-medium text-text focus:bg-card focus:border-primary"
-                                                    placeholder="Direct Phone"
-                                                />
+                                                <div>
+                                                    <input
+                                                        type="tel"
+                                                        value={contact.phone}
+                                                        onChange={(e) => handleUpdateContact(contact.id, 'phone', e.target.value)}
+                                                        onBlur={() => touchPhone(`contact-${contact.id}`)}
+                                                        aria-invalid={Boolean(phoneTouched[`contact-${contact.id}`] && contactPhoneError(contact.phone))}
+                                                        className={`w-full p-2 bg-soft border rounded-xl text-xs font-medium text-text focus:bg-card focus:border-primary ${
+                                                            phoneTouched[`contact-${contact.id}`] && contactPhoneError(contact.phone) ? 'border-rose-400 ring-1 ring-rose-400' : 'border-border'
+                                                        }`}
+                                                        placeholder="Direct Phone"
+                                                    />
+                                                    {phoneTouched[`contact-${contact.id}`] && contactPhoneError(contact.phone) && (
+                                                        <p className="text-[11px] text-rose-500 mt-0.5">{contactPhoneError(contact.phone)}</p>
+                                                    )}
+                                                </div>
                                                 <input
                                                     type="email"
                                                     value={contact.email}

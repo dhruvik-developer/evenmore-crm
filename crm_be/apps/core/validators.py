@@ -39,8 +39,14 @@ def validate_email_format(value, field_name="email", required=False):
 
 
 def validate_phone_number(value, field_name="phone", required=False):
-    """Validates that a phone number contains valid characters and between 10 and 15 digits.
-    Accommodates Indian 10-digit mobiles, numbers with +91 or country codes, and international formats.
+    """Validates a phone number's characters and length.
+
+    * No ``+`` country code: a local (Indian) number of exactly 10 digits
+      (``98563215478`` -- 11 digits -- is rejected).
+    * ``+91``: exactly 10 subscriber digits after the country code
+      (``+91 98563215478`` is rejected).
+    * Any other ``+<country code>``: an E.164 number -- 8 to 15 digits in total,
+      the country code not starting with 0.
     """
     if value is None:
         if required:
@@ -59,9 +65,19 @@ def validate_phone_number(value, field_name="phone", required=False):
         )
 
     digits = re.sub(r"\D", "", clean)
-    if len(digits) < 10 or len(digits) > 15:
+    if clean.startswith("+"):
+        if digits.startswith("91"):
+            if len(digits) != 12:
+                raise serializers.ValidationError(
+                    {field_name: "An Indian (+91) phone number must have exactly 10 digits after the country code."}
+                )
+        elif len(digits) < 8 or len(digits) > 15 or digits.startswith("0"):
+            raise serializers.ValidationError(
+                {field_name: "Enter a valid international phone number: '+', country code and number (8 to 15 digits)."}
+            )
+    elif len(digits) != 10:
         raise serializers.ValidationError(
-            {field_name: "Phone number must contain between 10 and 15 digits."}
+            {field_name: "Phone number must be exactly 10 digits (add '+' and the country code for international numbers)."}
         )
 
     return clean

@@ -129,6 +129,7 @@ const NAV = [
     children: [
       { label: 'Users', to: '/administration/users' },
       { label: 'Roles', to: '/administration/roles' },
+      { label: 'Departments', to: '/administration/departments' },
       { label: 'Support Tickets', to: '/administration/support-tickets' },
     ],
   },

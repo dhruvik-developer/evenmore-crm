@@ -36,6 +36,9 @@ function statusTone(status) {
   if (/expiring/i.test(status)) return 'bg-amber-50 text-amber-700 border border-amber-200';
   if (/^expired$/i.test(status)) return 'bg-rose-50 text-rose-700 border border-rose-200';
   if (/^draft$/i.test(status)) return 'bg-slate-100 text-slate-600 border border-slate-200';
+  if (/^accepted$/i.test(status)) return 'bg-teal-50 text-teal-700 border border-teal-200';
+  if (/^declined$/i.test(status)) return 'bg-red-50 text-red-700 border border-red-200';
+  if (/^pending$/i.test(status)) return 'bg-blue-50 text-blue-700 border border-blue-200';
   return 'bg-slate-100 text-slate-600 border border-slate-200';
 }
 
@@ -327,7 +330,7 @@ export default function ContractsPage() {
           <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}
             className="h-9 w-full md:w-auto min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text truncate">
             <option value="All">All Status</option>
-            {['Active', 'Expiring Soon', 'Expired', 'Draft', 'Closed', 'Cancelled'].map((status) => <option key={status} value={status}>{status}</option>)}
+            {['Active', 'Pending', 'Accepted', 'Declined', 'Expiring Soon', 'Expired', 'Draft', 'Closed', 'Cancelled'].map((status) => <option key={status} value={status}>{status}</option>)}
           </select>
           <select aria-label="Filter by contract type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}
             className="h-9 w-full md:w-auto min-w-0 border border-border rounded-lg px-2.5 text-xs outline-none focus:border-primary bg-card text-text truncate">

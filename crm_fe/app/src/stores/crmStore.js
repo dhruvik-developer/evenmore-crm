@@ -74,7 +74,7 @@ const EMPTY = {
 };
 
 function canSeeAllCrmTasks() {
-  const { user, permissions } = useAppStore.getState();
+  const { currentUser: user, permissions } = useAppStore.getState();
   if (user?.isSuperuser || user?.is_superuser) return true;
   const perms = permissions || [];
   return perms.includes('*') || perms.includes('view_all_crm_tasks');
@@ -326,7 +326,7 @@ const useCrmStoreBase = create((set, get) => ({
   createTask: async (task) => {
     const saved = await get().createRecord('tasks', task);
     if (saved?.id && !canSeeAllCrmTasks()) {
-      const uid = useAppStore.getState().user?.id;
+      const uid = useAppStore.getState().currentUser?.id;
       if (!uid || String(saved.assigneeId) !== String(uid)) {
         set((s) => ({ tasks: (s.tasks || []).filter((t) => t.id !== saved.id) }));
       }
@@ -336,7 +336,7 @@ const useCrmStoreBase = create((set, get) => ({
   updateTask: async (id, updates) => {
     const saved = await get().updateRecord('tasks', id, updates);
     if (saved?.id && !canSeeAllCrmTasks()) {
-      const uid = useAppStore.getState().user?.id;
+      const uid = useAppStore.getState().currentUser?.id;
       if (!uid || String(saved.assigneeId) !== String(uid)) {
         set((s) => ({ tasks: (s.tasks || []).filter((t) => String(t.id) !== String(id)) }));
       }

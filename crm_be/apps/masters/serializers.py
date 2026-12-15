@@ -209,12 +209,27 @@ class PartyContactSerializer(BaseModelSerializer):
             "is_primary",
         ]
 
+    def _phones_on_file(self):
+        """Phone numbers already saved for this contact (or, when nested under a
+        party edit, for any contact of that party)."""
+        instance = self.instance if self.root is self else None
+        if isinstance(instance, PartyContact):
+            return {(instance.phone or "").strip()}
+        party = getattr(self.root, "instance", None)
+        if self.root is not self and isinstance(party, Party) and party.pk:
+            return {
+                (p or "").strip()
+                for p in PartyContact.objects.filter(party=party).values_list("phone", flat=True)
+            }
+        return set()
+
     def validate_phone(self, value):
-        # BUG-086: contacts typed on a new party get the strict Indian-number
-        # rule; contacts already on file are not re-litigated on every edit.
-        if getattr(self.root, "instance", None) is None:
-            return validate_party_phone(value, "phone")
-        return validate_phone_number(value, "phone")
+        # BUG-086: a newly added or modified POC phone gets the strict
+        # Indian-number rule (even on an existing party); numbers already on
+        # file are not re-litigated on every edit.
+        if (value or "").strip() and (value or "").strip() in self._phones_on_file():
+            return value.strip() if isinstance(value, str) else value
+        return validate_party_phone(value, "phone")
 
     def validate_email(self, value):
         return validate_email_format(value, "email")
@@ -822,8 +837,10 @@ class PartySerializer(BaseModelSerializer):
     def validate_phone(self, value):
         # BUG-086: 12-digit "phones" were accepted. Same new-or-changed rule as
         # the GSTIN above.
+        # An unchanged number already on file is kept as-is (it may predate the
+        # stricter phone rules); a new or changed one must pass them.
         if self.instance is not None and (self.instance.phone or "").strip() == (value or "").strip():
-            return validate_phone_number(value, "phone")
+            return value.strip() if isinstance(value, str) else value
         return validate_party_phone(value, "phone")
 
     def validate_email(self, value):

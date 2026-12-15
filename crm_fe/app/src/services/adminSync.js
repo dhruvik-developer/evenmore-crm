@@ -20,7 +20,8 @@ export const ADMIN_RESOURCES = {
       email: u.email || undefined,
       phone: u.phone || undefined,
       roleId: u.roleId !== undefined ? (u.roleId || null) : undefined,
-      department: u.department || undefined,
+      // '' clears the department; absent leaves it unchanged.
+      department: u.department !== undefined ? (String(u.department || '').trim() || null) : undefined,
       partyId: u.partyId !== undefined ? (u.partyId || null) : undefined,
       location: u.location || undefined,
       reportingManagerId: u.reportingManagerId !== undefined ? (u.reportingManagerId || null) : undefined,

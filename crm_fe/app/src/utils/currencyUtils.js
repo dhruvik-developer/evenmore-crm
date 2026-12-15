@@ -7,7 +7,8 @@ export const DEFAULT_RATES = {
   INR: 83.5,
   CAD: 1.36,
   AUD: 1.52,
-  JPY: 154.2
+  JPY: 154.2,
+  AED: 3.6725
 };
 
 export const CURRENCY_CONFIGS = {
@@ -17,7 +18,8 @@ export const CURRENCY_CONFIGS = {
   INR: { symbol: '₹', rate: 83.5, label: 'INR (₹) - Indian Rupee', locale: 'en-IN', code: 'INR' },
   CAD: { symbol: 'CA$', rate: 1.36, label: 'CAD ($) - Canadian Dollar', locale: 'en-CA', code: 'CAD' },
   AUD: { symbol: 'AU$', rate: 1.52, label: 'AUD ($) - Australian Dollar', locale: 'en-AU', code: 'AUD' },
-  JPY: { symbol: '¥', rate: 154.2, label: 'JPY (¥) - Japanese Yen', locale: 'ja-JP', code: 'JPY' }
+  JPY: { symbol: '¥', rate: 154.2, label: 'JPY (¥) - Japanese Yen', locale: 'ja-JP', code: 'JPY' },
+  AED: { symbol: 'AED', rate: 3.6725, label: 'AED (د.إ) - UAE Dirham', locale: 'en-AE', code: 'AED' }
 };
 
 // Baseline market exchange rates (offline / no external USD API calling)
@@ -34,6 +36,7 @@ try {
     if (parsed.GBP) CURRENCY_CONFIGS.GBP.rate = parsed.GBP;
     if (parsed.INR) CURRENCY_CONFIGS.INR.rate = parsed.INR;
     if (parsed.CAD) CURRENCY_CONFIGS.CAD.rate = parsed.CAD;
+    if (parsed.AED) CURRENCY_CONFIGS.AED.rate = parsed.AED;
   }
 } catch (e) {}
 
@@ -79,6 +82,9 @@ export function getCurrencyConfig(currencyStr = 'INR (₹)', customRates = null)
   } else if (str.includes('CAD')) {
     config = { ...CURRENCY_CONFIGS.CAD };
     if (customRates?.CAD) config.rate = customRates.CAD;
+  } else if (str.includes('AED') || str.includes('DIRHAM')) {
+    config = { ...CURRENCY_CONFIGS.AED };
+    if (customRates?.AED) config.rate = customRates.AED;
   }
 
   // Re-base: the stored amount is in `baseCurrency`, not USD.
@@ -109,5 +115,80 @@ export function formatCurrency(amount, currencyStr = 'INR (₹)', options = {}) 
     return `${isNegative ? '-' : ''}${formattedNumber} ${config.symbol}`;
   }
 
-  return `${isNegative ? '-' : ''}${config.symbol}${formattedNumber}`;
+  const gap = /[A-Za-z]$/.test(config.symbol) ? ' ' : '';
+  return `${isNegative ? '-' : ''}${config.symbol}${gap}${formattedNumber}`;
+}
+
+// ── Explicit currency conversion (independent of the tenant base currency) ──
+//
+// Super Admin plan prices are stored with their own currency code (plans are
+// INR-denominated by default), so these helpers convert between two explicit
+// codes instead of re-basing against the tenant's currency.
+
+/** Normalise 'USD', 'usd', 'USD ($)', '$' ... to a known 3-letter code (default INR). */
+export function normalizeCurrencyCode(code, fallback = 'INR') {
+  const str = String(code || '').trim().toUpperCase();
+  if (!str) return fallback;
+  if (CURRENCY_CONFIGS[str.slice(0, 3)]) return str.slice(0, 3);
+  if (str.includes('₹') || str.includes('RUPEE')) return 'INR';
+  if (str.includes('€')) return 'EUR';
+  if (str.includes('£')) return 'GBP';
+  if (str.includes('$')) return 'USD';
+  return fallback;
+}
+
+/** Convert `amount` from one currency to another using the (USD-quoted) rate table. */
+export function convertCurrencyAmount(amount, fromCode = 'INR', toCode = 'INR', customRates = null) {
+  const num = typeof amount === 'number' ? amount : parseFloat(amount);
+  if (!Number.isFinite(num)) return 0;
+  const from = normalizeCurrencyCode(fromCode);
+  const to = normalizeCurrencyCode(toCode);
+  if (from === to) return num;
+  return (num / rateFor(from, customRates)) * rateFor(to, customRates);
+}
+
+/** Round a converted amount sensibly for its currency (whole rupees/yen, cents otherwise). */
+export function roundCurrencyAmount(amount, code = 'INR') {
+  const num = Number(amount) || 0;
+  const key = normalizeCurrencyCode(code);
+  if (key === 'INR' || key === 'JPY') return Math.round(num);
+  return Math.round(num * 100) / 100;
+}
+
+/**
+ * Format an amount that is ALREADY in `code` (no conversion) with that
+ * currency's symbol and locale, e.g. formatMoney(999, 'INR') -> '₹999',
+ * formatMoney(11.96, 'USD') -> '$11.96', formatMoney(44, 'AED') -> 'AED 44'.
+ */
+export function formatMoney(amount, code = 'INR', options = {}) {
+  const key = normalizeCurrencyCode(code);
+  const config = CURRENCY_CONFIGS[key] || CURRENCY_CONFIGS.INR;
+  const num = Number(amount) || 0;
+  const wholeUnits = key === 'INR' || key === 'JPY';
+  const maxDecimals = options.maxDecimals ?? (wholeUnits ? 0 : 2);
+  const minDecimals = options.minDecimals ?? 0;
+  const formatted = Math.abs(num).toLocaleString(config.locale, {
+    minimumFractionDigits: Math.min(minDecimals, maxDecimals),
+    maximumFractionDigits: maxDecimals,
+  });
+  const gap = /[A-Za-z]$/.test(config.symbol) ? ' ' : '';
+  return `${num < 0 ? '-' : ''}${config.symbol}${gap}${formatted}`;
+}
+
+/** The display symbol for a currency code: '₹', '$', '€', '£', 'AED' ... */
+export function currencySymbolFor(code = 'INR') {
+  return (CURRENCY_CONFIGS[normalizeCurrencyCode(code)] || CURRENCY_CONFIGS.INR).symbol;
+}
+
+/** A short label such as '₹ INR', '$ USD' or 'AED' for form labels. */
+export function currencyLabelFor(code = 'INR') {
+  const key = normalizeCurrencyCode(code);
+  const symbol = currencySymbolFor(key);
+  return symbol === key ? key : `${symbol} ${key}`;
+}
+
+/** Convert an amount from `fromCode` into `toCode` and format it there. */
+export function formatConvertedMoney(amount, fromCode = 'INR', toCode = 'INR', options = {}) {
+  const converted = convertCurrencyAmount(amount, fromCode, toCode, options.customRates);
+  return formatMoney(converted, toCode, options);
 }

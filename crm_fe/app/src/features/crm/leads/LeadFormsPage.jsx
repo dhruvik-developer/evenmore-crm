@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { X } from 'lucide-react';
 import LeadFormsManager from '../leads/LeadFormsManager';
 import LeadGuideModal from '../leads/LeadGuideModal';
-import { withStandardLeadFields, defaultMetaLeadFormSections } from '../../../data/crm/leadFormSchema';
+import { withStandardLeadFields, defaultMetaLeadFormSections, PERMANENT_LEAD_FIELD_ID } from '../../../data/crm/leadFormSchema';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
@@ -11,6 +11,7 @@ import { isServerId } from '../../../services/resourceSync';
 import {
   loadForms,
   saveForms,
+  findForm,
   setActiveFormId,
   getActiveFormId,
   activeFormStorageKey,
@@ -20,6 +21,22 @@ import {
 import { sessionCan } from '../../../services/lazyModules';
 import { api } from '../../../services/api';
 import FormActiveToggle from './FormActiveToggle';
+
+/**
+ * A brand-new manual form starts clean: only the fields every lead must have
+ * (Lead Name, plus the other required standard fields) are on the canvas. The
+ * optional standard fields are saved as `hidden: true`, so they wait in the
+ * builder's "Standard fields" list instead of cluttering the new form, and no
+ * field of a previously edited form is carried over.
+ */
+function starterLeadFormSections() {
+  return withStandardLeadFields([{ id: 'lead-information', title: 'Lead Information', fields: [] }]).map((section) => ({
+    ...section,
+    fields: (section.fields || []).map((field) => (
+      field.id === PERMANENT_LEAD_FIELD_ID || field.required ? { ...field } : { ...field, hidden: true }
+    )),
+  }));
+}
 
 export default function LeadFormsPage() {
   const navigate = useNavigate();
@@ -54,6 +71,7 @@ export default function LeadFormsPage() {
   const [formActive, setFormActive] = useState(true);
   const [formError, setFormError] = useState('');
   const [createTab, setCreateTab] = useState('manual');
+  const [creating, setCreating] = useState(false);
   // Who may switch a form on or off: the pipeline managers the API lets edit forms.
   const canToggle = sessionCan('manage_pipeline');
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
@@ -67,15 +85,18 @@ export default function LeadFormsPage() {
     setFormName('');
     setFormDesc('');
     setFormActive(true);
+    setFormError('');
     setIsModalOpen(true);
   }
 
   function closeModal() {
     setIsModalOpen(false);
+    setFormError('');
   }
 
-  function handleCreateSubmit(e) {
+  async function handleCreateSubmit(e) {
     e.preventDefault();
+    if (creating) return;
     if (!formName.trim()) {
       setFormError('Form name is required.');
       return;
@@ -94,10 +115,10 @@ export default function LeadFormsPage() {
       description: formDesc.trim() || (isMeta ? 'Custom Meta Ads online lead form' : 'Custom lead capture form'),
       createdOn: new Date().toLocaleDateString('en-GB'),
       isActive: formActive,
-      // Manual forms start with standard CRM lead fields; Meta forms start with Meta Ads fields.
+      // Manual forms start with the required lead fields only; Meta forms start with Meta Ads fields.
       sections: isMeta
         ? defaultMetaLeadFormSections.map((sec) => ({ ...sec, fields: sec.fields.map((f) => ({ ...f })) }))
-        : withStandardLeadFields([{ id: 'lead-information', title: 'Lead Information', fields: [] }]),
+        : starterLeadFormSections(),
     };
 
     const willBeActive = Boolean(formActive);
@@ -105,10 +126,33 @@ export default function LeadFormsPage() {
       ? targetList.map((f) => ({ ...f, isActive: false }))
       : targetList;
 
-    const updated = [...existingUpdated, newForm];
-    saveForms(updated, kind);
+    // The active pointer moves first, so saving cannot re-activate the previous form.
     if (willBeActive) {
       setActiveFormId(newId, storageKey);
+    }
+    // A Create Lead draft belongs to the form it was typed into, not this new one.
+    try {
+      sessionStorage.removeItem('crm_lead_create_draft');
+    } catch {
+      /* storage unavailable — nothing to clear */
+    }
+
+    setCreating(true);
+    try {
+      // Wait for the server: the builder must open on a form that exists.
+      await saveForms([...existingUpdated, newForm], kind);
+    } finally {
+      setCreating(false);
+    }
+    const saved = findForm(newId);
+    if (!saved) {
+      if (willBeActive) setActiveFormId(null, storageKey);
+      setFormError('The form could not be saved. Please try again.');
+      return;
+    }
+    const savedId = saved.id;
+    if (willBeActive) {
+      setActiveFormId(savedId, storageKey);
     }
     if (isMeta) {
       setMetaLeadForms(loadForms(META_LEAD_FORM));
@@ -116,7 +160,9 @@ export default function LeadFormsPage() {
       setLeadForms(loadForms(LEAD_FORM));
     }
     setIsModalOpen(false);
-    navigate(`/crm/leads/form-builder?formId=${newId}${isMeta ? `&kind=${META_LEAD_FORM}` : ''}`);
+    navigate(`/crm/leads/form-builder?formId=${encodeURIComponent(savedId)}${isMeta ? `&kind=${META_LEAD_FORM}` : ''}`, {
+      state: { newForm: true },
+    });
   }
 
   function handleEditForm(formId, tab = activeTab) {
@@ -168,8 +214,8 @@ export default function LeadFormsPage() {
     const ok = await confirmDialog({
       title: 'Delete Lead Form',
       message: `Are you sure you want to delete "${targetForm?.name || 'this form'}"? This action cannot be undone.`,
-      confirmText: 'Delete',
-      variant: 'danger',
+      confirmLabel: 'Delete',
+      danger: true,
     });
     if (!ok) return;
 
@@ -287,9 +333,10 @@ export default function LeadFormsPage() {
                 </button>
                 <button
                   type="submit"
-                  className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
+                  disabled={creating}
+                  className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-wait"
                 >
-                  Create Form
+                  {creating ? 'Creating…' : 'Create Form'}
                 </button>
               </div>
             </form>

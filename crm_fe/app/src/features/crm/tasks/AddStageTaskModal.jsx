@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { roleOptionNames } from "../common/useAdminRoles";
+import DepartmentSelect from "../../administration/departments/DepartmentSelect";
 
-const DEPARTMENTS = ["Sales", "Support", "Marketing"];
+const ANY_DEPARTMENT = { value: "Any", label: "Any" };
 const PRIORITIES = ["High", "Medium", "Low"];
 const FIELD = "w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-slate-800";
 
@@ -22,7 +23,6 @@ export default function AddStageTaskModal({
   roleNames,
   canManageMasters,
   onRefreshMasters,
-  forms = [],
   onCreate,
 }) {
   const [stageId, setStageId] = useState("");
@@ -32,7 +32,7 @@ export default function AddStageTaskModal({
   useEffect(() => {
     if (!isOpen) return;
     setStageId(initialStageId != null ? String(initialStageId) : "");
-    setForm({ masterTaskId: "", role: "", department: "Sales", priority: "Medium", dueIn: "", repeats: "", time: "", formId: "", description: "" });
+    setForm({ masterTaskId: "", role: "", department: "Any", priority: "Medium", dueIn: "", repeats: "", time: "", description: "" });
     setError("");
   }, [isOpen, initialStageId]);
 
@@ -123,9 +123,12 @@ export default function AddStageTaskModal({
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Department</label>
-              <select value={form.department} onChange={(e) => set({ department: e.target.value })} className={FIELD}>
-                {(DEPARTMENTS.includes(form.department) ? DEPARTMENTS : [...DEPARTMENTS, form.department]).map((d) => <option key={d} value={d}>{d}</option>)}
-              </select>
+              <DepartmentSelect
+                value={form.department || "Any"}
+                onChange={(department) => set({ department })}
+                anyOption={ANY_DEPARTMENT}
+                className={FIELD}
+              />
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">Default Priority</label>
@@ -145,15 +148,6 @@ export default function AddStageTaskModal({
               <label className="block font-semibold text-slate-700 mb-1">Default Time</label>
               <input type="time" value={form.time} onChange={(e) => set({ time: e.target.value })} className={FIELD} />
             </div>
-          </div>
-          <div>
-            <label className="block font-semibold text-slate-700 mb-1">Linked Form (Optional)</label>
-            <select value={form.formId || ""} onChange={(e) => set({ formId: e.target.value })} className={FIELD}>
-              <option value="">No linked form</option>
-              {forms.map((f) => (
-                <option key={f.id} value={String(f.id)}>{f.name}</option>
-              ))}
-            </select>
           </div>
           <div>
             <label className="block font-semibold text-slate-700 mb-1">Description</label>

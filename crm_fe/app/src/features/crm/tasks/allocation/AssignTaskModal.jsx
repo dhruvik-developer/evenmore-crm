@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useDialogA11y } from '../../../../hooks/useDialogA11y';
-import { DEPARTMENTS, EMPLOYEES, PRIORITIES } from './taskAllocationStore';
+import { EMPLOYEES, PRIORITIES, useDepartmentOptions } from './taskAllocationStore';
 
 export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) {
   const [form, setForm] = useState(() => ({
@@ -14,6 +14,7 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
     fileName: initial?.fileName ?? '',
   }));
   const [error, setError] = useState('');
+  const departments = useDepartmentOptions();
 
   const assigneeOptions = useMemo(() => {
     if (!form.department || form.department === 'Any') return EMPLOYEES;
@@ -97,7 +98,10 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
               >
                 <option value="Any">Any</option>
-                {DEPARTMENTS.map((d) => (
+                {(form.department && form.department !== 'Any' && !departments.includes(form.department)
+                  ? [...departments, form.department]
+                  : departments
+                ).map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>

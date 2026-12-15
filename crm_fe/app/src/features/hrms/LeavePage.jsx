@@ -13,6 +13,7 @@ import { hrmsApi } from '../../services/hrmsApi';
 import { useAppStore } from '../../stores/appStore';
 import { canUse } from '../../utils/navAccess';
 import { describeError } from '../../services/resourceSync';
+import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 
 const STATUS_BADGE = {
   Pending: 'bg-amber-500/12 text-amber-700 border-amber-500/25',
@@ -23,6 +24,16 @@ const STATUS_BADGE = {
 
 const inputCls =
   'h-9 px-3 bg-card border border-border rounded-lg text-[13px] text-text focus:outline-none focus:border-blue-500';
+
+// `api.get` returns the parsed JSON body (no axios `{ data }` wrapper), but keep
+// the `.data` fallback in case a caller hands us a wrapped response.
+function extractRows(res) {
+  if (Array.isArray(res)) return res;
+  if (Array.isArray(res?.results)) return res.results;
+  if (Array.isArray(res?.data?.results)) return res.data.results;
+  if (Array.isArray(res?.data)) return res.data;
+  return [];
+}
 
 function todayISO() {
   const now = new Date();
@@ -42,6 +53,7 @@ export default function LeavePage() {
   const permissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
   const showToast = useAppStore((s) => s.showToast);
+  const { prompt, dialog } = useAsyncConfirm();
 
   const canApprove = canUse(['approve_leave'], permissions);
   const canManageTypes = canUse(['manage_leave_types'], permissions);
@@ -86,13 +98,16 @@ export default function LeavePage() {
         hrmsApi.listLeaveBalances({ year: new Date().getFullYear() }),
         hrmsApi.listLeaves(statusFilter ? { status: statusFilter } : {}),
       ]);
-      const types = typesRes.data?.results || [];
+      const types = extractRows(typesRes);
       setLeaveTypes(types);
-      setBalances(balRes.data?.results || []);
-      setLeaves(reqRes.data?.results || []);
+      setBalances(extractRows(balRes));
+      setLeaves(extractRows(reqRes));
       setApplyForm((prev) => ({
         ...prev,
-        leaveTypeId: prev.leaveTypeId || types[0]?.id || '',
+        leaveTypeId:
+          prev.leaveTypeId && types.some((t) => String(t.id) === String(prev.leaveTypeId))
+            ? prev.leaveTypeId
+            : types[0]?.id || '',
       }));
     } catch (err) {
       showToast?.(describeError(err, 'Failed to load leave data'), 'error');
@@ -127,7 +142,17 @@ export default function LeavePage() {
   const handleAction = async (id, actionType) => {
     let remark = '';
     if (actionType === 'reject') {
-      remark = window.prompt('Reason for rejection (optional):') || '';
+      const reason = await prompt({
+        title: 'Reject leave request',
+        message: 'The employee will see this reason on their leave request.',
+        label: 'Reason for rejection',
+        optionalHint: true,
+        placeholder: 'e.g. Team is short-staffed on these dates',
+        confirmLabel: 'Reject',
+        danger: true,
+      });
+      if (reason === null) return; // cancelled
+      remark = reason;
     }
     try {
       if (actionType === 'approve') await hrmsApi.approveLeave(id, remark);
@@ -172,15 +197,22 @@ export default function LeavePage() {
     e.preventDefault();
     setSavingType(true);
     try {
-      if (editingType) {
-        await hrmsApi.updateLeaveType(editingType.id, typeForm);
-        showToast?.('Leave type updated');
-      } else {
-        await hrmsApi.createLeaveType(typeForm);
-        showToast?.('Leave type created');
+      const saved = editingType
+        ? await hrmsApi.updateLeaveType(editingType.id, typeForm)
+        : await hrmsApi.createLeaveType(typeForm);
+      const record = saved?.id ? saved : saved?.data?.id ? saved.data : null;
+      if (record) {
+        // Show the saved type immediately, even before the reload lands.
+        setLeaveTypes((prev) => {
+          const exists = prev.some((t) => String(t.id) === String(record.id));
+          return exists
+            ? prev.map((t) => (String(t.id) === String(record.id) ? { ...t, ...record } : t))
+            : [...prev, record];
+        });
       }
+      showToast?.(editingType ? 'Leave type updated' : 'Leave type created');
       setTypeModalOpen(false);
-      loadAll();
+      await loadAll();
     } catch (err) {
       showToast?.(describeError(err, 'Failed to save leave type'), 'error');
     } finally {
@@ -402,6 +434,25 @@ export default function LeavePage() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {!loading && leaveTypes.length === 0 && (
+            <div className="col-span-full bg-card border border-dashed border-border rounded-2xl p-8 text-center space-y-2">
+              <p className="text-sm font-semibold text-text">No leave types yet</p>
+              <p className="text-xs text-muted">
+                {canManageTypes
+                  ? 'Create a leave type (e.g. Casual Leave, Sick Leave) so staff can apply for leave.'
+                  : 'Ask an HR admin to set up leave types before applying for leave.'}
+              </p>
+              {canManageTypes && (
+                <button
+                  type="button"
+                  onClick={() => openTypeModal(null)}
+                  className="btn-primary h-8 px-3 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Plus size={13} /> Add Leave Type
+                </button>
+              )}
+            </div>
+          )}
           {leaveTypes.map((lt) => (
             <div
               key={lt.id}
@@ -455,6 +506,7 @@ export default function LeavePage() {
                   onChange={(e) => setApplyForm({ ...applyForm, leaveTypeId: e.target.value })}
                   className={`${inputCls} w-full`}
                 >
+                  {leaveTypes.length === 0 && <option value="">No leave types configured</option>}
                   {leaveTypes.map((lt) => (
                     <option key={lt.id} value={lt.id}>{lt.name} ({lt.code})</option>
                   ))}
@@ -642,6 +694,7 @@ export default function LeavePage() {
           </div>
         </div>
       )}
+      {dialog}
     </section>
   );
 }

@@ -151,6 +151,10 @@ function dealFromApi(row) {
     date: displayIn(row.expectedCloseDate || row.expected_close_date || row.created_at),
     // Contracts of this (open) deal that have already expired — BUG-034.
     expiredContracts: Array.isArray(row.expiredContracts) ? row.expiredContracts : [],
+    // Kanban / list summary: line items, else the source lead's products.
+    productNames: Array.isArray(row.productNames) ? row.productNames : [],
+    productCount: num(row.productCount),
+    quotationCount: num(row.quotationCount),
     _synced: true,
   };
 }

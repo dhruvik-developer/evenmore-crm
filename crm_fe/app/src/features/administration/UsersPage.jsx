@@ -18,6 +18,7 @@ import { useAppStore } from '../../stores/appStore';
 import { isTenantAdmin, isFeatureEnabled } from '../../utils/navAccess';
 import { PermissionPicker, permissionLabels } from './PermissionPicker';
 import { validateEmail, validatePhone } from '../../utils/validators';
+import DepartmentSelect, { useDepartmentNames } from './departments/DepartmentSelect';
 import { useERP } from '../../context/ERPContext';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/dateUtils';
@@ -434,11 +435,14 @@ export function UsersPage() {
     phone: '',
     roleId: '',
     partyId: '',
+    department: '',
     status: 'Active',
     reportingManagerId: '',
     permissions: [],
     dateOfBirth: '',
   });
+  // Inline error under the Phone Number field (create + edit modals).
+  const [phoneError, setPhoneError] = useState('');
   // The role's own permissions, so the modal can save the difference.
   const [rolePermissions, setRolePermissions] = useState([]);
   const [permissionsLoading, setPermissionsLoading] = useState(false);
@@ -468,10 +472,13 @@ export function UsersPage() {
     return ['All Roles', ...Array.from(set)];
   }, [roles, users]);
 
-  const departmentSuggestions = useMemo(() => {
-    const set = new Set(users.map((u) => u.department).filter(Boolean));
-    return Array.from(set);
-  }, [users]);
+  // Departments already on users, merged with Administration -> Departments
+  // (so a department created before anyone joins it is still offered).
+  const userDepartments = useMemo(
+    () => users.map((u) => u.department).filter(Boolean),
+    [users]
+  );
+  const departmentSuggestions = useDepartmentNames({ includeRoster: false, extra: userDepartments });
 
   const uniqueDepartments = useMemo(() => {
     return ['All Departments', ...departmentSuggestions];
@@ -545,6 +552,7 @@ export function UsersPage() {
 
   const openCreateModal = () => {
     setCreateModalError('');
+    setPhoneError('');
     setShowCreatePassword(false);
     setUserForm({
       name: '',
@@ -552,6 +560,7 @@ export function UsersPage() {
       phone: '+91 ',
       roleId: '',
       partyId: '',
+      department: '',
       status: 'Active',
       reportingManagerId: '',
       password: '',
@@ -595,17 +604,20 @@ export function UsersPage() {
 
     if (!userForm.phone || !userForm.phone.trim() || userForm.phone.trim() === '+91') {
       const msg = 'Phone Number is required.';
+      setPhoneError(msg);
       setCreateModalError(msg);
       showNotification(msg);
       return;
     }
 
-    const phoneRes = validatePhone(userForm.phone);
+    const phoneRes = validatePhone(userForm.phone, true);
     if (!phoneRes.isValid) {
+      setPhoneError(phoneRes.message);
       setCreateModalError(phoneRes.message);
       showNotification(phoneRes.message);
       return;
     }
+    setPhoneError('');
 
     if (!userForm.roleId) {
       const msg = 'Role / Position is required.';
@@ -641,9 +653,10 @@ export function UsersPage() {
       newUser = await adminSync.create('users', {
         name: userForm.name.trim(),
         email: emailRes.cleanValue,
-        phone: userForm.phone ? userForm.phone.trim() : '',
+        phone: phoneRes.cleanValue || userForm.phone.trim(),
         roleId: userForm.roleId,
         partyId: isCustomerRole ? userForm.partyId : undefined,
+        department: (userForm.department || '').trim() || undefined,
         status: userForm.status || 'Active',
         reportingManagerId: !isCustomerRole ? (userForm.reportingManagerId || null) : undefined,
         // Empty = no password; the server emails an activation link instead.
@@ -668,6 +681,7 @@ export function UsersPage() {
 
   const openEditModal = (user) => {
     setEditModalError('');
+    setPhoneError('');
     const target = user || activeUser;
     if (!target) return;
     setUserToModify(target);
@@ -676,6 +690,7 @@ export function UsersPage() {
       email: target.email,
       phone: target.phone,
       roleId: target.roleId || '',
+      department: target.department || '',
       status: target.status,
       // Keep the linked customer: the save sends partyId, and an absent
       // value used to unlink the customer login on every edit.
@@ -699,21 +714,22 @@ export function UsersPage() {
       return;
     }
 
-    if (userForm.phone && userForm.phone.trim() !== '+91') {
-      const phoneRes = validatePhone(userForm.phone);
-      if (!phoneRes.isValid) {
-        setEditModalError(phoneRes.message);
-        showNotification(phoneRes.message);
-        return;
-      }
+    const editPhone = validatePhone(userForm.phone);
+    if (!editPhone.isValid) {
+      setPhoneError(editPhone.message);
+      setEditModalError(editPhone.message);
+      showNotification(editPhone.message);
+      return;
     }
+    setPhoneError('');
 
     const updates = {
       name: userForm.name.trim(),
       email: emailRes.cleanValue,
-      phone: userForm.phone ? userForm.phone.trim() : '',
+      phone: editPhone.cleanValue || '',
       roleId: userForm.roleId,
       partyId: userForm.partyId || null,
+      department: (userForm.department || '').trim(),
       status: userForm.status,
       reportingManagerId: userForm.reportingManagerId || null,
       dateOfBirth: userForm.dateOfBirth || null,
@@ -1403,7 +1419,33 @@ export function UsersPage() {
                     required
                     placeholder="+91 98765 43210"
                     value={userForm.phone}
-                    onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, phone: e.target.value });
+                      if (phoneError) setPhoneError('');
+                    }}
+                    onBlur={() => {
+                      const res = validatePhone(userForm.phone, true);
+                      setPhoneError(res.isValid ? '' : res.message);
+                    }}
+                    aria-invalid={phoneError ? 'true' : undefined}
+                    aria-describedby={phoneError ? 'create-user-phone-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${phoneError ? 'border-rose-400' : 'border-slate-200'}`}
+                  />
+                  {phoneError && (
+                    <p id="create-user-phone-error" className="mt-1 text-[11px] font-semibold text-rose-600" role="alert">
+                      {phoneError}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="create-user-department" className="block font-semibold text-slate-700 mb-1">Department</label>
+                  <DepartmentSelect
+                    id="create-user-department"
+                    value={userForm.department || ''}
+                    onChange={(department) => setUserForm((f) => ({ ...f, department }))}
+                    placeholder="No department"
+                    extraOptions={departmentSuggestions}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -1620,7 +1662,33 @@ export function UsersPage() {
                   <input
                     type="text"
                     value={userForm.phone}
-                    onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, phone: e.target.value });
+                      if (phoneError) setPhoneError('');
+                    }}
+                    onBlur={() => {
+                      const res = validatePhone(userForm.phone);
+                      setPhoneError(res.isValid ? '' : res.message);
+                    }}
+                    aria-invalid={phoneError ? 'true' : undefined}
+                    aria-describedby={phoneError ? 'edit-user-phone-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${phoneError ? 'border-rose-400' : 'border-slate-200'}`}
+                  />
+                  {phoneError && (
+                    <p id="edit-user-phone-error" className="mt-1 text-[11px] font-semibold text-rose-600" role="alert">
+                      {phoneError}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="edit-user-department" className="block font-semibold text-slate-700 mb-1">Department</label>
+                  <DepartmentSelect
+                    id="edit-user-department"
+                    value={userForm.department || ''}
+                    onChange={(department) => setUserForm((f) => ({ ...f, department }))}
+                    placeholder="No department"
+                    extraOptions={departmentSuggestions}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>

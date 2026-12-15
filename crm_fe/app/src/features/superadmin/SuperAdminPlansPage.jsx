@@ -13,6 +13,18 @@ import {
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
+import {
+  convertCurrencyAmount,
+  currencySymbolFor,
+  fetchLiveExchangeRates,
+  formatMoney,
+  normalizeCurrencyCode,
+  roundCurrencyAmount,
+} from '../../utils/currencyUtils';
+
+/** The feature catalogue's default prices are INR-denominated. */
+const CATALOGUE_CURRENCY = 'INR';
 
 const EMPTY_FORM = {
   code: '',
@@ -43,6 +55,60 @@ export default function SuperAdminPlansPage() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [fxRates, setFxRates] = useState(null);
+  const { confirm, dialog: confirmDialog } = useAsyncConfirm();
+
+  useEffect(() => {
+    let alive = true;
+    fetchLiveExchangeRates()
+      .then((rates) => {
+        if (alive && rates) setFxRates(rates);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const convertAmount = (amount, fromCode, toCode) =>
+    roundCurrencyAmount(
+      convertCurrencyAmount(Number(amount || 0), fromCode, toCode, fxRates),
+      normalizeCurrencyCode(toCode)
+    );
+  /** A catalogue default price (INR) expressed in `code`. */
+  const defaultPriceIn = (feature, code) =>
+    convertAmount(feature?.defaultPrice || 0, CATALOGUE_CURRENCY, code);
+  const currencySymbol = currencySymbolFor(form.currency);
+
+  /** Switch the plan form's currency, converting every price it holds. */
+  const changeFormCurrency = (nextCurrency) => {
+    setForm((prev) => {
+      const from = normalizeCurrencyCode(prev.currency);
+      const to = normalizeCurrencyCode(nextCurrency);
+      if (from === to) return { ...prev, currency: nextCurrency };
+      const nextFeaturePrices = {};
+      catalogue.forEach((f) => {
+        const current = prev.featurePrices?.[f.key];
+        nextFeaturePrices[f.key] =
+          current !== undefined && current !== null
+            ? convertAmount(current, from, to)
+            : defaultPriceIn(f, to);
+      });
+      Object.keys(prev.featurePrices || {}).forEach((key) => {
+        if (!(key in nextFeaturePrices)) {
+          nextFeaturePrices[key] = convertAmount(prev.featurePrices[key], from, to);
+        }
+      });
+      return {
+        ...prev,
+        currency: nextCurrency,
+        priceMonthly: convertAmount(prev.priceMonthly, from, to),
+        priceYearly: convertAmount(prev.priceYearly, from, to),
+        pricePerExtraUser: convertAmount(prev.pricePerExtraUser, from, to),
+        featurePrices: nextFeaturePrices,
+      };
+    });
+  };
 
   const loadPlans = async () => {
     setLoading(true);
@@ -101,7 +167,7 @@ export default function SuperAdminPlansPage() {
       mergedPrices[f.key] =
         plan.featurePrices?.[f.key] !== undefined
           ? Number(plan.featurePrices[f.key])
-          : f.defaultPrice || 0;
+          : defaultPriceIn(f, plan.currency || 'INR');
     });
     setEditingId(plan.id);
     setForm({
@@ -204,7 +270,13 @@ export default function SuperAdminPlansPage() {
   };
 
   const handleDelete = async (plan) => {
-    if (!window.confirm(`Delete or deactivate plan "${plan.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete plan?',
+      message: `Delete or deactivate plan "${plan.name}"? Tenants already on this plan keep their current subscription.`,
+      confirmLabel: 'Delete Plan',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await superadminService.deletePlan(plan.id);
       await loadPlans();
@@ -256,6 +328,7 @@ export default function SuperAdminPlansPage() {
           {plans.map((plan) => {
             const enabledFeatures = catalogue.filter((f) => Boolean(plan.features?.[f.key]));
             const enabledCount = enabledFeatures.length;
+            const planCurrency = normalizeCurrencyCode(plan.currency || 'INR');
             return (
               <div
                 key={plan.id}
@@ -303,11 +376,11 @@ export default function SuperAdminPlansPage() {
 
                   <div className="mt-5 pb-4 border-b border-border-subtle flex items-baseline gap-2">
                     <span className="text-3xl font-black text-text">
-                      ₹{Number(plan.priceMonthly || 0).toLocaleString('en-IN')}
+                      {formatMoney(plan.priceMonthly, planCurrency)}
                     </span>
                     <span className="text-xs text-muted font-medium">/ month</span>
                     <span className="ml-auto text-xs font-semibold text-primary-text bg-soft px-2.5 py-1 rounded-full">
-                      ₹{Number(plan.priceYearly || 0).toLocaleString('en-IN')} / yr
+                      {formatMoney(plan.priceYearly, planCurrency)} / yr
                     </span>
                   </div>
 
@@ -321,7 +394,7 @@ export default function SuperAdminPlansPage() {
                       <div className="text-[10px] text-muted">
                         Users
                         {plan.maxUsers > 0 && Number(plan.pricePerExtraUser || 0) > 0
-                          ? ` (+₹${Number(plan.pricePerExtraUser).toLocaleString('en-IN')}/extra)`
+                          ? ` (+${formatMoney(plan.pricePerExtraUser, planCurrency)}/extra)`
                           : ''}
                       </div>
                     </div>
@@ -355,9 +428,10 @@ export default function SuperAdminPlansPage() {
                         </div>
                       ) : (
                         enabledFeatures.map((f) => {
-                          const modPrice = Number(
-                            plan.featurePrices?.[f.key] ?? f.defaultPrice ?? 0
-                          );
+                          const modPrice =
+                            plan.featurePrices?.[f.key] !== undefined && plan.featurePrices?.[f.key] !== null
+                              ? Number(plan.featurePrices[f.key])
+                              : defaultPriceIn(f, planCurrency);
                           return (
                             <div
                               key={f.key}
@@ -368,7 +442,7 @@ export default function SuperAdminPlansPage() {
                                 <span className="truncate">{f.label}</span>
                               </span>
                               <span className="text-[11px] font-semibold text-muted shrink-0">
-                                ₹{modPrice.toLocaleString('en-IN')}
+                                {formatMoney(modPrice, planCurrency)}
                               </span>
                             </div>
                           );
@@ -447,7 +521,7 @@ export default function SuperAdminPlansPage() {
                   </label>
                   <select
                     value={form.currency}
-                    onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                    onChange={(e) => changeFormCurrency(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                   >
                     <option value="INR">INR (₹)</option>
@@ -471,7 +545,7 @@ export default function SuperAdminPlansPage() {
               <div className="grid grid-cols-2 md:grid-cols-6 gap-3 bg-soft p-4 rounded-2xl border border-border">
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                    Monthly Price
+                    Monthly Price ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -483,7 +557,7 @@ export default function SuperAdminPlansPage() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                    Yearly Price
+                    Yearly Price ({currencySymbol})
                   </label>
                   <input
                     type="number"
@@ -507,7 +581,7 @@ export default function SuperAdminPlansPage() {
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                    Extra Staff (₹/mo)
+                    Extra Staff ({currencySymbol}/mo)
                   </label>
                   <input
                     type="number"
@@ -618,11 +692,11 @@ export default function SuperAdminPlansPage() {
                                 </div>
                               </label>
                               <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[11px] text-muted">₹</span>
+                                <span className="text-[11px] text-muted">{currencySymbol}</span>
                                 <input
                                   type="number"
                                   min="0"
-                                  value={form.featurePrices[f.key] ?? f.defaultPrice ?? 0}
+                                  value={form.featurePrices[f.key] ?? defaultPriceIn(f, form.currency)}
                                   onChange={(e) => updateFeaturePrice(f.key, e.target.value)}
                                   className="w-16 px-2 py-1 text-xs font-semibold rounded-lg border border-border bg-card text-text text-right"
                                   title="Monthly feature price"
@@ -738,6 +812,7 @@ export default function SuperAdminPlansPage() {
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }
