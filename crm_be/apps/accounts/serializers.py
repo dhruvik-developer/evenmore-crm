@@ -13,7 +13,16 @@ from apps.core.tenancy import bypass_rls_context
 from apps.core.validators import validate_email_format, validate_phone_number
 
 from .invites import send_invite_on_commit
-from .models import Client, Permission, Role, RolePermission, User, UserPermission, UserSession
+from .models import (
+    Client,
+    Department,
+    Permission,
+    Role,
+    RolePermission,
+    User,
+    UserPermission,
+    UserSession,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +546,59 @@ class RoleSerializer(BaseModelSerializer):
         if permission_ids is not None:
             self._apply_permissions(role, permission_ids)
         return role
+
+
+class DepartmentSerializer(BaseModelSerializer):
+    """Administration -> Departments row: ``{ id, name, description, isActive,
+    status, userCount }``. ``status`` mirrors ``isActive`` for list filters."""
+
+    status = serializers.SerializerMethodField()
+    userCount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Department
+        fields = [
+            "id", "name", "description", "is_active", "status", "userCount",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_status(self, department):
+        return "Active" if department.is_active else "Inactive"
+
+    def get_userCount(self, department):
+        cached = getattr(department, "user_count", None)
+        if cached is not None:
+            return cached
+        return User.objects.filter(
+            client_id=department.client_id,
+            department__iexact=department.name,
+            deleted_at__isnull=True,
+        ).count()
+
+    def to_internal_value(self, data):
+        data = data.copy() if hasattr(data, "copy") else dict(data)
+        # Accept ``status: "Active" | "Inactive"`` as well as ``isActive``.
+        if "status" in data and "isActive" not in data and "is_active" not in data:
+            data["isActive"] = str(data.get("status") or "").strip().lower() != "inactive"
+        return super().to_internal_value(data)
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Department name is required.")
+        if name.lower() == "any":
+            raise serializers.ValidationError("'Any' is reserved and cannot be a department name.")
+        existing = Department.objects.filter(
+            client_id=self.context.get("client_id"),
+            name__iexact=name,
+            deleted_at__isnull=True,
+        )
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError("A department with this name already exists.")
+        return name
 
 
 class PermissionSerializer(BaseModelSerializer):

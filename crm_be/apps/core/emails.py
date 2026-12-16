@@ -911,3 +911,185 @@ def send_lead_direct_email(to_addresses, subject, body, lead=None, client=None) 
 
 
 
+
+
+def send_contract_email(contract, recipient_email, client=None, request=None, message="") -> dict:
+    """Email a contract summary (value, dates, terms) to the customer.
+
+    Returns ``{"success": True, "email": ...}`` only when the configured
+    backend accepted the message; ``{"success": False, "error": ...}``
+    otherwise, so the caller never records a dispatch that did not happen.
+    """
+    import html as html_lib
+    from apps.core.models import CompanyProfile
+
+    clean_email = (recipient_email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        return {"success": False, "error": "Invalid email address."}
+
+    client_obj = client or getattr(contract, "client", None)
+    company_name = "Evenmore ERP"
+    company_email = ""
+    company_phone = ""
+    if client_obj:
+        profile = getattr(client_obj, "company_profile", None)
+        if not profile:
+            profile = CompanyProfile.objects.filter(client=client_obj).first()
+        if profile:
+            company_name = profile.trade_name or profile.legal_name or getattr(client_obj, "name", company_name)
+            company_email = profile.email or ""
+            company_phone = profile.phone or ""
+        else:
+            company_name = getattr(client_obj, "name", company_name)
+
+    party = contract.party if getattr(contract, "party_id", None) else None
+    customer_name = (
+        getattr(contract, "customer_name", None)
+        or getattr(party, "name", None)
+        or clean_email.split("@")[0]
+    )
+    contract_num = getattr(contract, "contract_number", None) or f"CON-{contract.id}"
+    title = getattr(contract, "title", None) or "Contract"
+    contract_type = getattr(contract, "contract_type", None) or ""
+    value = getattr(contract, "value", None)
+    value_line = f"₹{float(value):,.2f}" if value is not None else "—"
+    start = str(getattr(contract, "start_date", "") or "")
+    end = str(getattr(contract, "end_date", "") or "")
+    terms = (getattr(contract, "terms", None) or "").strip()
+    note = (message or "").strip()
+
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    review_url = f"{frontend_url}/crm/contracts/{contract.id}"
+
+    subject = f"Contract {contract_num}: {title} — {company_name}"
+
+    plain_lines = [
+        f"Dear {customer_name},",
+        "",
+        f"Please find below the details of contract {contract_num} from {company_name}.",
+        "",
+    ]
+    if note:
+        plain_lines += [note, ""]
+    plain_lines += [
+        "--- CONTRACT SUMMARY ---",
+        f"Contract Number: {contract_num}",
+        f"Title: {title}",
+    ]
+    if contract_type:
+        plain_lines.append(f"Type: {contract_type}")
+    plain_lines += [
+        f"Value: {value_line}",
+        f"Start Date: {start or '—'}",
+        f"End Date: {end or '—'}",
+        "",
+    ]
+    if terms:
+        plain_lines += ["--- TERMS ---", terms, ""]
+    plain_lines += [
+        f"Review the contract: {review_url}",
+        "",
+        "Best regards,",
+        company_name,
+    ]
+    if company_email:
+        plain_lines.append(company_email)
+    if company_phone:
+        plain_lines.append(company_phone)
+    plain_text = "\n".join(plain_lines) + "\n"
+
+    def _row(label, val):
+        return (
+            '<tr style="border-bottom: 1px solid #e2e8f0;">'
+            f'<td style="padding: 6px 0; color: #64748b; font-weight: 600;">{html_lib.escape(label)}</td>'
+            f'<td style="padding: 6px 0; font-weight: 700; color: #1e293b; text-align: right;">{html_lib.escape(str(val))}</td>'
+            "</tr>"
+        )
+
+    rows = [_row("Contract Number:", contract_num), _row("Title:", title)]
+    if contract_type:
+        rows.append(_row("Type:", contract_type))
+    rows += [_row("Value:", value_line), _row("Start Date:", start or "—"), _row("End Date:", end or "—")]
+    note_html = (
+        f'<p style="font-size: 13.5px; color: #334155; line-height: 1.6;">{html_lib.escape(note).replace(chr(10), "<br/>")}</p>'
+        if note else ""
+    )
+    terms_html = (
+        '<div style="margin-top: 18px;"><div style="font-size: 12px; font-weight: 700; color: #64748b; '
+        'text-transform: uppercase; letter-spacing: 1px;">Terms</div>'
+        f'<div style="font-size: 13px; color: #334155; line-height: 1.6; margin-top: 6px;">{html_lib.escape(terms).replace(chr(10), "<br/>")}</div></div>'
+        if terms else ""
+    )
+
+    html_content = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{html_lib.escape(subject)}</title>
+</head>
+<body style="margin: 0; padding: 24px 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; color: #1e293b;">
+  <div style="max-width: 560px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; border: 1px solid #cbd5e1; overflow: hidden;">
+    <div style="background: linear-gradient(135deg, #1e3a8a, #2563eb); padding: 28px 24px; text-align: center; color: #ffffff;">
+      <div style="font-size: 11px; text-transform: uppercase; letter-spacing: 1.5px; opacity: 0.85; font-weight: 700; margin-bottom: 6px;">Contract</div>
+      <h1 style="margin: 0; font-size: 22px; font-weight: 800;">{html_lib.escape(title)}</h1>
+      <p style="margin: 6px 0 0; font-size: 13px; opacity: 0.9;">#{html_lib.escape(contract_num)} &bull; {html_lib.escape(company_name)}</p>
+    </div>
+    <div style="padding: 26px;">
+      <p style="font-size: 15px; font-weight: 700; margin-top: 0; color: #0f172a;">Dear {html_lib.escape(customer_name)},</p>
+      <p style="font-size: 13.5px; color: #334155; line-height: 1.6;">Please find below the details of contract <strong>#{html_lib.escape(contract_num)}</strong>.</p>
+      {note_html}
+      <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 18px 20px; margin: 20px 0;">
+        <table style="width: 100%; font-size: 13px; border-collapse: collapse;">{''.join(rows)}</table>
+        {terms_html}
+      </div>
+      <div style="text-align: center; margin: 24px 0 8px;">
+        <a href="{html_lib.escape(review_url, quote=True)}" style="display: inline-block; background: #2563eb; color: #ffffff; padding: 12px 30px; border-radius: 10px; text-decoration: none; font-weight: 700; font-size: 14px;">Review Contract &rarr;</a>
+      </div>
+    </div>
+    <div style="padding: 16px 24px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center; font-size: 11px; color: #64748b;">
+      <div>&copy; {html_lib.escape(company_name)}</div>
+      {f'<div style="margin-top: 4px;">{html_lib.escape(company_email)}</div>' if company_email else ''}
+      {f'<div style="margin-top: 2px;">Phone: {html_lib.escape(company_phone)}</div>' if company_phone else ''}
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+    host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
+    host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
+        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
+    )
+
+    backend_to_use = None
+    if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
+        from django.core.mail.backends.smtp import EmailBackend
+        backend_to_use = EmailBackend(
+            host=getattr(settings, "EMAIL_HOST", "smtp.gmail.com"),
+            port=int(getattr(settings, "EMAIL_PORT", 587)),
+            username=host_user,
+            password=host_password,
+            use_tls=getattr(settings, "EMAIL_USE_TLS", True),
+            use_ssl=getattr(settings, "EMAIL_USE_SSL", False),
+            timeout=int(getattr(settings, "EMAIL_TIMEOUT", 10)),
+        )
+
+    msg = EmailMultiAlternatives(
+        subject=subject,
+        body=plain_text,
+        from_email=from_email,
+        to=[clean_email],
+        connection=backend_to_use,
+    )
+    msg.attach_alternative(html_content, "text/html")
+
+    try:
+        sent = msg.send(fail_silently=False)
+    except Exception as exc:
+        logger.exception("Failed to send contract %s to %s: %s", contract_num, clean_email, exc)
+        return {"success": False, "error": str(exc)}
+    if not sent:
+        return {"success": False, "error": "The mail server did not accept the message."}
+    logger.info("Sent contract %s to %s", contract_num, clean_email)
+    return {"success": True, "email": clean_email}

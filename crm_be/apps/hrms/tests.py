@@ -121,3 +121,42 @@ class HrmsApiTests(TestCase):
                 client=self.tenant, user=self.staff, date=today, status="On Leave"
             ).exists()
         )
+
+    def test_manual_attendance_duplicate_date_returns_400_not_500(self):
+        admin_api = self._auth_client(self.admin)
+        today = timezone.localdate().isoformat()
+        payload = {"userId": str(self.staff.id), "date": today, "status": "Present"}
+
+        first = admin_api.post("/api/v1/hrms/attendance/", payload, format="json")
+        self.assertEqual(first.status_code, 201, first.content)
+
+        dup = admin_api.post("/api/v1/hrms/attendance/", payload, format="json")
+        self.assertEqual(dup.status_code, 400, dup.content)
+        self.assertEqual(dup.json()["code"], "DUPLICATE")
+        self.assertIn("already exists", dup.json()["message"])
+        self.assertEqual(
+            AttendanceRecord.objects.filter(
+                client=self.tenant, user=self.staff, date=today, deleted_at__isnull=True
+            ).count(),
+            1,
+        )
+
+    def test_manual_attendance_rejects_checkout_before_checkin(self):
+        admin_api = self._auth_client(self.admin)
+        now = timezone.now()
+        res = admin_api.post(
+            "/api/v1/hrms/attendance/",
+            {
+                "userId": str(self.staff.id),
+                "date": timezone.localdate().isoformat(),
+                "status": "Present",
+                "checkIn": now.isoformat(),
+                "checkOut": (now - timedelta(hours=2)).isoformat(),
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400, res.content)
+        self.assertIn("Check-out time cannot be earlier", res.content.decode())
+        self.assertFalse(
+            AttendanceRecord.objects.filter(client=self.tenant, user=self.staff).exists()
+        )

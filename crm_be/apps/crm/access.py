@@ -6,6 +6,8 @@ an employee with no CRM permission at all -- sees what they are assigned to:
 
     lead       they own it, are on its users list, created it, or have a task on it
     deal       they own it, created it, have a task on it, or can see its lead
+               (a deal's viewers also read its source lead's products, files
+               and quotations -- ``deal_lead_ids``)
     project    they own it, created it, or can see its deal
     contract   they created it, or can see its deal
 
@@ -146,6 +148,19 @@ def deal_ids(user, leads=None):
         _live(Task, assignee=user, deal__isnull=False, **tenant).values_list("deal_id", flat=True)
     )
     return ids
+
+
+def deal_lead_ids(user):
+    """Source leads of the deals ``user`` can see.
+
+    A deal owner does not always own the lead the deal came from, yet the
+    deal page shows that lead's products, files and quotations. These leads
+    are readable through those sub-resources only (``LeadViewSet``), never
+    listed or edited through the lead itself.
+    """
+    return set(
+        _live(Deal, pk__in=deal_ids(user), lead__isnull=False).values_list("lead_id", flat=True)
+    )
 
 
 def can_see_lead(user, lead):

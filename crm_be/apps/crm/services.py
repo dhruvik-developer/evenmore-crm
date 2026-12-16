@@ -11,7 +11,9 @@ Two things the frontend hardcodes and this module reads from data instead:
     exposed at ``GET /crm/team-roster/``
   - the stage list -- now ``crm_stages``, tenant-configurable
 """
+import logging
 from datetime import timedelta
+from decimal import Decimal
 
 from django.db import transaction
 from django.db.models import Count, Q
@@ -23,6 +25,8 @@ from apps.core.numbering import allocate_number
 
 from . import allocation, conversion
 from .models import AUTOMATION_SOURCE, Deal, DealActivity, Lead, MasterTask, Stage, StageTask, Task
+
+logger = logging.getLogger(__name__)
 
 #: api.md §9.3 -- the fallback roles and offsets when the target stage has no
 #: matching template. The server prefers a template from the lead's current
@@ -908,8 +912,20 @@ def lead_deals(lead):
     return Deal.objects.filter(lead=lead, deleted_at__isnull=True)
 
 
+def lead_products_value(lead):
+    """What the lead's products add up to (``price x qty``), for a lead with no amount."""
+    total = Decimal("0")
+    for product in lead.products.filter(deleted_at__isnull=True):
+        if product.price is not None:
+            total += product.price * (product.qty or 1)
+    return total.quantize(Decimal("0.01"))
+
+
 def open_lead_deal(lead, stage="Draft", *, user=None, reason=""):
-    """The lead's deal in the pipeline, created in ``stage``."""
+    """The lead's deal in the pipeline, created in ``stage``.
+
+    Its value is the lead's amount, else what the lead's products add up to,
+    so the Kanban card and list show an effective deal value."""
     deal = Deal.objects.create(
         client_id=lead.client_id,
         deal_number=allocate_number(lead.client, "DEAL"),
@@ -918,7 +934,7 @@ def open_lead_deal(lead, stage="Draft", *, user=None, reason=""):
         party=lead.party,
         owner=lead.owner or _actor(user),
         stage=stage,
-        value=lead.amount or 0,
+        value=lead.amount or lead_products_value(lead),
         client_name=lead.company or lead.name,
         contact_phone=lead.phone,
         closed_at=timezone.now() if stage in CLOSED_DEAL_STAGES else None,

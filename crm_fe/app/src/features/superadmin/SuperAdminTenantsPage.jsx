@@ -32,6 +32,15 @@ import { useAppStore } from '../../stores/appStore';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
 import { PermissionPicker } from '../administration/PermissionPicker';
+import { validatePhone } from '../../utils/validators';
+import {
+  convertCurrencyAmount,
+  currencyLabelFor,
+  fetchLiveExchangeRates,
+  formatMoney,
+  normalizeCurrencyCode,
+  roundCurrencyAmount,
+} from '../../utils/currencyUtils';
 
 const STATUS_BADGE = {
   active: 'bg-emerald-500/10 text-success-text border-emerald-500/20',
@@ -87,6 +96,35 @@ export default function SuperAdminTenantsPage() {
   const [createFieldErrors, setCreateFieldErrors] = useState({});
   const createFormRef = useRef(null);
   const [showCreateAdminPassword, setShowCreateAdminPassword] = useState(false);
+  const [fxRates, setFxRates] = useState(null);
+
+  // Plan prices are stored in each plan's own currency (INR by default); the
+  // create-tenant form shows them converted into the tenant's chosen currency.
+  useEffect(() => {
+    let alive = true;
+    fetchLiveExchangeRates()
+      .then((rates) => {
+        if (alive && rates) setFxRates(rates);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const planCurrencyOf = (plan) => normalizeCurrencyCode(plan?.currency || 'INR');
+  const convertPlanAmount = (amount, plan, toCode) => {
+    const target = normalizeCurrencyCode(toCode);
+    return roundCurrencyAmount(
+      convertCurrencyAmount(Number(amount || 0), planCurrencyOf(plan), target, fxRates),
+      target
+    );
+  };
+  /** Format a plan amount in `toCode`; '~' marks an exchange-rate estimate. */
+  const formatPlanAmount = (amount, plan, toCode) => {
+    const target = normalizeCurrencyCode(toCode);
+    const approx = planCurrencyOf(plan) !== target ? '~' : '';
+    return `${approx}${formatMoney(convertPlanAmount(amount, plan, target), target)}`;
+  };
   const [createForm, setCreateForm] = useState({
     name: '',
     slug: '',
@@ -399,10 +437,9 @@ export default function SuperAdminTenantsPage() {
       errors.contact_email = 'Please enter a valid contact email address.';
     }
     if (createForm.contact_phone.trim()) {
-      const rawPhone = createForm.contact_phone.trim();
-      const digits = rawPhone.replace(/\D/g, '');
-      if (!/^\+?[0-9\s\-()]+$/.test(rawPhone) || digits.length < 10 || digits.length > 15) {
-        errors.contact_phone = 'Please enter a valid phone number (10–15 digits).';
+      const phoneRes = validatePhone(createForm.contact_phone, false);
+      if (!phoneRes.isValid) {
+        errors.contact_phone = phoneRes.message;
       }
     }
     if (!createForm.plan_id) {
@@ -456,7 +493,20 @@ export default function SuperAdminTenantsPage() {
         admin_name: createForm.admin_name.trim() || 'Administrator',
         admin_email: createForm.admin_email.trim(),
         fy_start_month: Number(createForm.fy_start_month || 4),
-        custom_price: createForm.custom_price === '' ? null : Number(createForm.custom_price),
+        // The override is typed in the tenant's selected currency; the
+        // subscription stores it in the plan's own currency (as MRR and
+        // renewals read it), so convert it back before sending.
+        custom_price:
+          createForm.custom_price === ''
+            ? null
+            : Math.round(
+                convertCurrencyAmount(
+                  Number(createForm.custom_price),
+                  normalizeCurrencyCode(createForm.currency),
+                  planCurrencyOf(plans.find((p) => p.id === createForm.plan_id)),
+                  fxRates
+                ) * 100
+              ) / 100,
         extra_users: Number(createForm.extra_users || 0),
         duration_days: Number(createForm.duration_days || 30),
       };
@@ -602,6 +652,11 @@ export default function SuperAdminTenantsPage() {
     setAddEmployeeError('');
     if (!addEmployeeForm.name.trim() || !addEmployeeForm.email.trim()) {
       setAddEmployeeError('Name and email are required.');
+      return;
+    }
+    const employeePhoneRes = validatePhone(addEmployeeForm.phone, false);
+    if (!employeePhoneRes.isValid) {
+      setAddEmployeeError(employeePhoneRes.message);
       return;
     }
     setAddingEmployee(true);
@@ -1554,7 +1609,7 @@ export default function SuperAdminTenantsPage() {
                         .filter((p) => p.isActive !== false || p.id === createForm.plan_id)
                         .map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} (₹{Number(p.priceMonthly).toLocaleString('en-IN')}/mo)
+                            {p.name} ({formatPlanAmount(p.priceMonthly, p, createForm.currency)}/mo)
                           </option>
                         ))}
                     </select>
@@ -1644,7 +1699,7 @@ export default function SuperAdminTenantsPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                      Custom Price Override (optional)
+                      Custom Price Override ({currencyLabelFor(createForm.currency)}/mo, optional)
                     </label>
                     <input
                       type="number"
@@ -1653,14 +1708,40 @@ export default function SuperAdminTenantsPage() {
                       onChange={(e) =>
                         setCreateForm({ ...createForm, custom_price: e.target.value })
                       }
-                      placeholder="Leave blank for plan price"
+                      placeholder={`Leave blank for plan price (${normalizeCurrencyCode(createForm.currency)})`}
                       className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
                     />
+                    {(() => {
+                      const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
+                      const target = normalizeCurrencyCode(createForm.currency);
+                      if (
+                        !selectedPlan ||
+                        createForm.custom_price === '' ||
+                        createForm.custom_price == null ||
+                        planCurrencyOf(selectedPlan) === target
+                      ) {
+                        return null;
+                      }
+                      const stored = convertCurrencyAmount(
+                        Number(createForm.custom_price),
+                        target,
+                        planCurrencyOf(selectedPlan),
+                        fxRates
+                      );
+                      return (
+                        <p className="text-[10px] text-muted mt-1">
+                          Saved as ~{formatMoney(stored, planCurrencyOf(selectedPlan))}/mo (plan currency{' '}
+                          {planCurrencyOf(selectedPlan)})
+                        </p>
+                      );
+                    })()}
                   </div>
                 </div>
                 {(() => {
                   const selectedPlan = plans.find((p) => p.id === createForm.plan_id);
                   if (!selectedPlan) return null;
+                  const displayCurrency = normalizeCurrencyCode(createForm.currency);
+                  const isApprox = planCurrencyOf(selectedPlan) !== displayCurrency;
                   const includedUsers = Number(selectedPlan.maxUsers ?? 0);
                   const extraUsers = includedUsers === 0 ? 0 : Number(createForm.extra_users || 0);
                   const ratePerExtra = Number(selectedPlan.pricePerExtraUser || 0);
@@ -1669,10 +1750,15 @@ export default function SuperAdminTenantsPage() {
                     createForm.billing_cycle === 'yearly'
                       ? Math.round((Number(selectedPlan.priceYearly || 0) / 12) * 100) / 100
                       : Number(selectedPlan.priceMonthly || 0);
-                  const totalMonthly =
-                    createForm.custom_price !== '' && createForm.custom_price != null
-                      ? Number(createForm.custom_price)
-                      : baseMonthly + extraSeatCost;
+                  // The custom override is already in the selected currency.
+                  const hasCustomPrice =
+                    createForm.custom_price !== '' && createForm.custom_price != null;
+                  const totalMonthlyLabel = hasCustomPrice
+                    ? formatMoney(Number(createForm.custom_price), displayCurrency)
+                    : `${isApprox ? '~' : ''}${formatMoney(
+                        convertPlanAmount(baseMonthly + extraSeatCost, selectedPlan, displayCurrency),
+                        displayCurrency
+                      )}`;
                   return (
                     <div className="p-3 rounded-xl bg-card border border-border flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div>
@@ -1686,9 +1772,9 @@ export default function SuperAdminTenantsPage() {
                         </span>
                         {includedUsers > 0 && ratePerExtra > 0 && (
                           <div className="text-[11px] text-muted mt-0.5">
-                            Extra staff rate: ₹{ratePerExtra.toLocaleString('en-IN')}/user/mo
+                            Extra staff rate: {formatPlanAmount(ratePerExtra, selectedPlan, displayCurrency)}/user/mo
                             {extraSeatCost > 0
-                              ? ` • Extra payment: +₹${extraSeatCost.toLocaleString('en-IN')}/mo`
+                              ? ` • Extra payment: +${formatPlanAmount(extraSeatCost, selectedPlan, displayCurrency)}/mo`
                               : ''}
                           </div>
                         )}
@@ -1696,7 +1782,7 @@ export default function SuperAdminTenantsPage() {
                       <div className="text-right">
                         <div className="text-[11px] text-muted">Effective Monthly</div>
                         <div className="text-sm font-extrabold text-primary">
-                          ₹{totalMonthly.toLocaleString('en-IN')}/mo
+                          {totalMonthlyLabel}/mo
                         </div>
                       </div>
                     </div>
@@ -1974,7 +2060,7 @@ export default function SuperAdminTenantsPage() {
                 >
                   {plans.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} — ₹{Number(p.priceMonthly).toLocaleString('en-IN')}/mo
+                      {p.name} — {formatMoney(p.priceMonthly, planCurrencyOf(p))}/mo
                     </option>
                   ))}
                 </select>
@@ -2344,13 +2430,24 @@ export default function SuperAdminTenantsPage() {
                       onChange={(e) => setAddEmployeeForm((f) => ({ ...f, department: e.target.value }))}
                       className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
                     />
-                    <input
-                      type="text"
-                      placeholder="Phone"
-                      value={addEmployeeForm.phone}
-                      onChange={(e) => setAddEmployeeForm((f) => ({ ...f, phone: e.target.value }))}
-                      className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
-                    />
+                    <div>
+                      <input
+                        type="tel"
+                        placeholder="Phone (e.g. 9876543210 or +91 9876543210)"
+                        value={addEmployeeForm.phone}
+                        onChange={(e) => setAddEmployeeForm((f) => ({ ...f, phone: e.target.value }))}
+                        className={`w-full px-3 py-2 text-xs rounded-lg border bg-card text-text ${
+                          addEmployeeForm.phone.trim() && !validatePhone(addEmployeeForm.phone, false).isValid
+                            ? 'border-rose-400 ring-1 ring-rose-400'
+                            : 'border-border'
+                        }`}
+                      />
+                      {addEmployeeForm.phone.trim() && !validatePhone(addEmployeeForm.phone, false).isValid && (
+                        <p className="text-[11px] text-rose-500 mt-0.5">
+                          {validatePhone(addEmployeeForm.phone, false).message}
+                        </p>
+                      )}
+                    </div>
                   </div>
                   {(() => {
                     const tSub = usersModal.tenant?.subscription;

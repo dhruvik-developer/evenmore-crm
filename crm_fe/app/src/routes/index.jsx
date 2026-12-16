@@ -51,6 +51,7 @@ const NotificationsPage = lazy(() => import('../features/notifications/Notificat
 // ── Administration (Lazy Loaded) ──────────────────────────────
 const UsersPage = lazy(() => import('../features/administration/UsersPage'));
 const RolesPage = lazy(() => import('../features/administration/RolesPage'));
+const DepartmentsPage = lazy(() => import('../features/administration/DepartmentsPage'));
 const ClientsPage = lazy(() => import('../features/administration/ClientsPage'));
 const CustomFieldsPage = lazy(() => import('../features/administration/CustomFieldsPage'));
 const SupportTicketsPage = lazy(() => import('../features/administration/SupportTicketsPage'));
@@ -244,6 +245,8 @@ const router = createBrowserRouter([
       { path: 'administration', element: <Navigate to="/administration/users" replace /> },
       { path: 'administration/users', element: <Page component={UsersPage} /> },
       { path: 'administration/roles', element: <Page component={RolesPage} /> },
+      { path: 'administration/departments', element: <Page component={DepartmentsPage} /> },
+      { path: 'organization/departments', element: <Navigate to="/administration/departments" replace /> },
       { path: 'administration/clients', element: <Navigate to="/administration/users" replace /> },
       { path: 'administration/client', element: <Navigate to="/administration/users" replace /> },
       { path: 'administration/custom-fields', element: <Page component={CustomFieldsPage} /> },

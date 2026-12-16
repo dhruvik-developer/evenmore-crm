@@ -93,11 +93,17 @@ export default function LeadFormBuilderPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const requestedKind = searchParams.get('kind') === META_LEAD_FORM ? META_LEAD_FORM : LEAD_FORM;
-  const formId = searchParams.get('formId') || getActiveFormId(activeFormStorageKey(requestedKind)) || null;
+  // An explicit `?formId=` must open exactly that form; only a bare builder URL
+  // falls back to the active / first form of the kind.
+  const explicitFormId = searchParams.get('formId') || null;
+  const formId = explicitFormId || getActiveFormId(activeFormStorageKey(requestedKind)) || null;
+  const isNewForm = Boolean(location.state?.newForm);
 
   const returnTo = location.state?.returnTo || null;
   const draftData = useMemo(() => {
     if (location.state?.draftData) return location.state.draftData;
+    // A brand-new form never inherits a Create Lead draft typed into another form.
+    if (location.state?.newForm) return null;
     try {
       const saved = sessionStorage.getItem('crm_lead_create_draft');
       return saved ? JSON.parse(saved) : null;
@@ -108,11 +114,20 @@ export default function LeadFormBuilderPage() {
 
   // The form being edited, from `/crm/forms/`.
   const storeForms = useCrmStore((s) => s.forms);
+  const crmLoadStatus = useCrmStore((s) => s.status);
   const canToggle = sessionCan('manage_pipeline');
   const currentForm = useMemo(
-    () => (formId ? findForm(formId) : null) || loadForms(requestedKind)[0] || null,
-    [formId, requestedKind, storeForms],
+    () => {
+      if (explicitFormId) return findForm(explicitFormId);
+      return (formId ? findForm(formId) : null) || loadForms(requestedKind)[0] || null;
+    },
+    // storeForms: re-read when the forms collection changes (findForm reads the store).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [explicitFormId, formId, requestedKind, storeForms],
   );
+  // The requested form is not in the store (still syncing, or deleted): show a
+  // placeholder instead of a default / previous layout that could be saved over it.
+  const formMissing = Boolean(explicitFormId) && !currentForm;
   const formKind = currentForm?.kind || requestedKind;
   const isMetaForm = formKind === META_LEAD_FORM;
 
@@ -137,6 +152,33 @@ export default function LeadFormBuilderPage() {
     const emailField = leadFormSections.flatMap((s) => s.fields).find((f) => f.id === 'email');
     return emailField?.id ?? leadFormSections[0]?.fields?.[0]?.id ?? null;
   });
+
+  // Switching to another form (new ?formId=) starts from that form's own layout:
+  // nothing of the previously open form (fields, removed list, selection) stays.
+  const currentFormKey = currentForm ? String(currentForm.id) : '';
+  useEffect(() => {
+    // No saved form at all (bare builder URL) keeps the default starting layout;
+    // a requested-but-missing form shows nothing until it arrives.
+    let layout;
+    if (currentForm) layout = splitLayout(currentForm.sections, isMetaForm);
+    else if (explicitFormId) layout = { visible: [], removed: [] };
+    else layout = splitLayout(undefined, isMetaForm);
+    const { visible, removed } = layout;
+    setLeadFormSections(visible);
+    setRemovedStandardFields(removed);
+    const fields = visible.flatMap((sec) => sec.fields || []);
+    setSelectedBuilderFieldId(fields.find((f) => f.id === 'email')?.id ?? fields[0]?.id ?? null);
+    if (isNewForm) {
+      try {
+        sessionStorage.removeItem('crm_lead_create_draft');
+      } catch {
+        /* storage unavailable */
+      }
+    }
+    // Only a change of form (or of the requested id) resets the canvas; edits to
+    // the same form are picked up by the effect above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [explicitFormId, currentFormKey]);
 
   const selectedBuilderField =
     leadFormSections.flatMap((s) => s.fields).find((f) => f.id === selectedBuilderFieldId) ?? null;
@@ -320,11 +362,16 @@ export default function LeadFormBuilderPage() {
           index === 0 ? { ...section, fields: [...section.fields, ...removedStandardFields] } : section
         )
       : syncedVisibleSections;
+    // Saving the layout keeps the form's own Active / Inactive choice; only an
+    // active form switches the others off (one active form per kind).
+    const keepActive = currentForm ? currentForm.isActive !== false : true;
     const updated = forms.some((f) => String(f.id) === String(targetId))
-      ? forms.map((f) => (String(f.id) === String(targetId) ? { ...f, kind: formKind, sections: sectionsToSave, isActive: true } : { ...f, isActive: false }))
-      : [...forms.map((f) => ({ ...f, isActive: false })), { id: targetId || `${isMetaForm ? 'meta-lead-form' : 'lead-form'}-${Date.now()}`, kind: formKind, name: currentForm?.name || (isMetaForm ? 'Online Meta Lead Form' : 'Lead create form'), sections: sectionsToSave, isActive: true }];
+      ? forms.map((f) => (String(f.id) === String(targetId)
+        ? { ...f, kind: formKind, sections: sectionsToSave, isActive: keepActive }
+        : (keepActive ? { ...f, isActive: false } : f)))
+      : [...forms.map((f) => (keepActive ? { ...f, isActive: false } : f)), { id: targetId || `${isMetaForm ? 'meta-lead-form' : 'lead-form'}-${Date.now()}`, kind: formKind, name: currentForm?.name || (isMetaForm ? 'Online Meta Lead Form' : 'Lead create form'), sections: sectionsToSave, isActive: keepActive }];
     const effectiveId = targetId || updated[updated.length - 1]?.id;
-    if (effectiveId) {
+    if (effectiveId && keepActive) {
       setActiveFormId(effectiveId, storageKey);
     }
     return saveForms(updated, formKind);
@@ -375,6 +422,29 @@ export default function LeadFormBuilderPage() {
       setActiveFormId(null, storageKey);
     }
     saveForms(updated, formKind);
+  }
+
+  if (formMissing) {
+    const stillLoading = !crmLoadStatus?.loaded || crmLoadStatus?.loading;
+    return (
+      <div className="flex flex-col items-center justify-center gap-3 py-20 text-center">
+        <p className="text-sm font-semibold text-slate-700">
+          {stillLoading ? 'Loading form…' : 'This form could not be found.'}
+        </p>
+        {!stillLoading && (
+          <>
+            <p className="text-xs text-slate-500 max-w-sm">It may have been deleted, or it has not finished saving yet.</p>
+            <button
+              type="button"
+              className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer"
+              onClick={() => navigate(isMetaForm ? '/crm/leads/forms?tab=meta' : '/crm/leads/forms')}
+            >
+              Back to Lead Forms
+            </button>
+          </>
+        )}
+      </div>
+    );
   }
 
   return (

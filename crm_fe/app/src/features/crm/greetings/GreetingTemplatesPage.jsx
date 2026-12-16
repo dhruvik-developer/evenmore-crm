@@ -30,6 +30,8 @@ import {
   sendTestGreeting,
   updateGreetingTemplate,
 } from '../../../services/greetingService';
+import { Pagination } from '../../../components/ui/Pagination';
+import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
 const AUDIENCE_OPTIONS = [
   { value: 'customer', label: 'Customer' },
@@ -90,6 +92,9 @@ export default function GreetingTemplatesPage() {
   const [variables, setVariables] = useState([]);
   const [celebrations, setCelebrations] = useState([]);
   const [logs, setLogs] = useState([]);
+  const [logPage, setLogPage] = useState(1);
+  const [logPageSize, setLogPageSize] = useState(10);
+  const { confirm: confirmDialog, dialog: confirmDialogNode } = useAsyncConfirm();
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
 
@@ -117,7 +122,7 @@ export default function GreetingTemplatesPage() {
       setTemplates(tpls);
       setVariables(vars);
       setCelebrations(upc);
-      setLogs(logRows);
+      setLogs(Array.isArray(logRows) ? logRows : []);
     } catch (err) {
       showToast(err?.message || 'Failed to load greeting data', 'error');
     } finally {
@@ -128,6 +133,22 @@ export default function GreetingTemplatesPage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const logTotalPages = Math.max(1, Math.ceil(logs.length / logPageSize));
+  const pagedLogs = useMemo(() => {
+    const start = (logPage - 1) * logPageSize;
+    return logs.slice(start, start + logPageSize);
+  }, [logs, logPage, logPageSize]);
+
+  // Reloading (fewer rows) can leave the current page past the end.
+  useEffect(() => {
+    if (logPage > logTotalPages) setLogPage(logTotalPages);
+  }, [logPage, logTotalPages]);
+
+  // Opening the Delivery Logs tab always starts from the newest page.
+  useEffect(() => {
+    if (tab === 'logs') setLogPage(1);
+  }, [tab]);
 
   const openNew = () => {
     setForm(EMPTY_FORM);
@@ -198,7 +219,13 @@ export default function GreetingTemplatesPage() {
   };
 
   const handleDelete = async (tpl) => {
-    if (!window.confirm(`Delete "${tpl.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: 'Delete Greeting Template',
+      message: `Delete "${tpl.name}"? This cannot be undone.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await deleteGreetingTemplate(tpl.id);
       showToast('Template deleted');
@@ -246,7 +273,13 @@ export default function GreetingTemplatesPage() {
   };
 
   const handleSendAudience = async (tpl) => {
-    if (!window.confirm(`Send "${tpl.name}" to all active ${tpl.audience} recipients now?`)) return;
+    const ok = await confirmDialog({
+      title: 'Send Greeting Now',
+      message: `Send "${tpl.name}" to all active ${tpl.audience} recipients now?`,
+      confirmLabel: 'Send Now',
+      tone: 'info',
+    });
+    if (!ok) return;
     setSendingId(tpl.id);
     try {
       const res = await sendGreetingNow(tpl.id, { sendAllAudience: true });
@@ -578,6 +611,8 @@ export default function GreetingTemplatesPage() {
           {logs.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">No greetings sent yet.</div>
           ) : (
+            <>
+            <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
                 <tr>
@@ -589,7 +624,7 @@ export default function GreetingTemplatesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {logs.map((row) => (
+                {pagedLogs.map((row) => (
                   <tr key={row.id} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{row.recipientName}</div>
@@ -619,6 +654,21 @@ export default function GreetingTemplatesPage() {
                 ))}
               </tbody>
             </table>
+            </div>
+            <div className="border-t border-slate-200 px-3 py-2">
+              <Pagination
+                total={logs.length}
+                page={logPage}
+                pageSize={logPageSize}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(newSize) => {
+                  setLogPageSize(newSize);
+                  setLogPage(1);
+                }}
+                onChange={setLogPage}
+              />
+            </div>
+            </>
           )}
         </div>
       )}
@@ -856,6 +906,7 @@ export default function GreetingTemplatesPage() {
         </div>,
         document.body
       )}
+      {confirmDialogNode}
     </div>
   );
 }

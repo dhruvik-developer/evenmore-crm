@@ -24,7 +24,7 @@ export const CONTRACT_TYPES = [
   'Other',
 ];
 
-export const CONTRACT_STATUSES = ['Draft', 'Active', 'Closed', 'Cancelled'];
+export const CONTRACT_STATUSES = ['Draft', 'Pending', 'Accepted', 'Declined', 'Active', 'Closed', 'Cancelled'];
 
 export const CONTRACT_TEMPLATES = [
   'Standard Supply Agreement',
@@ -64,13 +64,19 @@ export function assertContractDates(startDate, endDate) {
   if (startDate && endDate && startDate >= endDate) throw new Error('End date must be after the start date.');
 }
 
+const titleCase = (value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+
 export function getContractDisplayStatus(contract, today = new Date()) {
-  const stored = contract.status || 'Draft';
-  if (/^(cancelled|closed)$/i.test(stored)) return stored.charAt(0).toUpperCase() + stored.slice(1).toLowerCase();
+  const stored = String(contract.status || 'Draft');
+  // Terminal workflow outcomes are shown as-is, whatever the end date.
+  if (/^(cancelled|closed|declined)$/i.test(stored)) return titleCase(stored);
   const end = toDay(contract.endDate);
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (end && end < base) return 'Expired';
+  // Accepted / Pending are workflow states the user set explicitly: keep
+  // them visible instead of collapsing them to "Active" / "Expiring Soon".
+  if (/^(accepted|pending)$/i.test(stored)) return titleCase(stored);
   if (end) {
-    const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    if (end < base) return 'Expired';
     const daysLeft = Math.round((end - base) / 86400000);
     if (daysLeft <= 30) return 'Expiring Soon';
   }
@@ -161,9 +167,11 @@ export async function updateContract(dealId, contractId, patch = {}) {
   if (patch.attachments !== undefined) updates.attachments = patch.attachments;
   if (patch.notifyCustomer !== undefined) updates.notifyCustomer = Boolean(patch.notifyCustomer);
   const next = { ...current, ...updates };
-  if (!next.customer) throw new Error('Customer is required.');
-  if (!next.contractType) throw new Error('Select a contract type.');
-  assertContractDates(next.startDate, next.endDate);
+  // Validate only what this patch edits: a status-only transition such as
+  // { status: 'Closed' } must not fail on unrelated (possibly legacy) fields.
+  if ('customer' in updates && !next.customer) throw new Error('Customer is required.');
+  if ('contractType' in updates && !next.contractType) throw new Error('Select a contract type.');
+  if ('startDate' in updates || 'endDate' in updates) assertContractDates(next.startDate, next.endDate);
   const saved = await useCrmStore.getState().updateRecord('contracts', contractId, updates);
   const updated = enrich(saved || next);
   if (current.status !== 'Active' && updated.status === 'Active') {

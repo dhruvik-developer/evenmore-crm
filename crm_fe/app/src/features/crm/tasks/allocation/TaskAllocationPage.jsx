@@ -20,8 +20,8 @@ import {
   deleteAllocation,
   formatDeadline,
   EMPLOYEES,
-  DEPARTMENTS,
   STATUSES,
+  useDepartmentOptions,
 } from './taskAllocationStore';
 
 function initials(name) {
@@ -114,6 +114,7 @@ export default function TaskAllocationPage() {
   ], [allocations, crmTasks]);
   const canManage = useCanManageAllocations();
   const canViewAll = useCanViewAllCrmTasks();
+  const departmentOptions = useDepartmentOptions();
   const showToast = useAppStore((s) => s.showToast);
   const permissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
@@ -315,7 +316,7 @@ export default function TaskAllocationPage() {
             <label className="block text-xs font-semibold text-slate-500 mb-1.5">Department</label>
             <select value={draftDept} onChange={(e) => setDraftDept(e.target.value)} className={selectCls}>
               <option value="Any">All departments</option>
-              {DEPARTMENTS.map((d) => (
+              {departmentOptions.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>

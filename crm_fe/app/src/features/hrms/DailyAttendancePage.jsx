@@ -118,6 +118,7 @@ export default function DailyAttendancePage() {
     notes: '',
   });
   const [savingModal, setSavingModal] = useState(false);
+  const [modalError, setModalError] = useState('');
 
   useEffect(() => {
     const id = setInterval(() => setNowClock(new Date()), 1000);
@@ -232,6 +233,7 @@ export default function DailyAttendancePage() {
       workLocation: 'Office',
       notes: '',
     });
+    setModalError('');
     setModalOpen(true);
   };
 
@@ -246,15 +248,26 @@ export default function DailyAttendancePage() {
       workLocation: row.workLocation || 'Office',
       notes: row.notes || '',
     });
+    setModalError('');
     setModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setModalOpen(false);
+    setModalError('');
   };
 
   const handleSaveManual = async (e) => {
     e.preventDefault();
+    setModalError('');
+    const checkInIso = combineDateAndTime(form.date, form.checkInTime);
+    const checkOutIso = combineDateAndTime(form.date, form.checkOutTime);
+    if (checkInIso && checkOutIso && new Date(checkOutIso) < new Date(checkInIso)) {
+      setModalError('Check-out time cannot be earlier than check-in time.');
+      return;
+    }
     setSavingModal(true);
     try {
-      const checkInIso = combineDateAndTime(form.date, form.checkInTime);
-      const checkOutIso = combineDateAndTime(form.date, form.checkOutTime);
       if (editingRow) {
         await hrmsApi.updateAttendance(editingRow.id, {
           status: form.status,
@@ -276,12 +289,14 @@ export default function DailyAttendancePage() {
         });
         showToast?.('Attendance recorded');
       }
-      setModalOpen(false);
+      closeModal();
       loadRecords();
       loadToday();
       window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
     } catch (err) {
-      showToast?.(describeError(err, 'Failed to save attendance'), 'error');
+      const message = describeError(err, 'Failed to save attendance') || 'Failed to save attendance';
+      setModalError(message);
+      showToast?.(message, 'error');
     } finally {
       setSavingModal(false);
     }
@@ -553,13 +568,22 @@ export default function DailyAttendancePage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setModalOpen(false)}
+                onClick={closeModal}
                 className="text-muted hover:text-text cursor-pointer"
               >
                 <X size={16} />
               </button>
             </div>
             <form onSubmit={handleSaveManual} className="p-5 space-y-4 text-xs">
+              {modalError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] font-medium text-rose-700"
+                >
+                  <AlertTriangle size={14} className="mt-0.5 shrink-0" />
+                  <span>{modalError}</span>
+                </div>
+              )}
               {!editingRow && (
                 <>
                   <div>
@@ -645,7 +669,7 @@ export default function DailyAttendancePage() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={closeModal}
                   className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold"
                 >
                   Cancel

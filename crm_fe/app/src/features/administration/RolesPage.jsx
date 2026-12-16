@@ -185,6 +185,10 @@ export function RolesPage() {
   const activeRoleUsers = useMemo(() => {
     return activeRole ? (usersByRoleId[activeRole.id] || []) : [];
   }, [activeRole, usersByRoleId]);
+  // An inactive role is read-only until it is activated again (the server
+  // refuses the edit too); Activate / Delete stay available.
+  const isInactive = activeRole?.isActive === false;
+  const canEditRole = canManage && !isInactive;
 
   const filteredModalUsers = useMemo(() => {
     const q = text(employeeSearch).trim();
@@ -259,6 +263,10 @@ export function RolesPage() {
 
   const handleUpdateRole = async () => {
     if (!activeRole || !canManage) return;
+    if (activeRole.isActive === false) {
+      showNotification('Activate this role before editing it.');
+      return;
+    }
     const name = editingRoleName.trim();
     if (!name) {
       showNotification('Please provide a valid role name.');
@@ -631,11 +639,16 @@ export function RolesPage() {
                       <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl z-30 py-1.5 animate-in fade-in zoom-in-95 duration-150">
                         <button
                           type="button"
+                          disabled={r.isActive === false}
+                          title={r.isActive === false ? 'Activate role to edit' : undefined}
                           onClick={() => {
+                            if (r.isActive === false) return;
                             setSelectedRoleId(r.id);
                             setOpenMenuRoleId(null);
                           }}
-                          className="w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition-colors"
+                          className={`w-full px-3.5 py-2 text-left text-xs font-semibold text-slate-700 flex items-center gap-2.5 transition-colors ${
+                            r.isActive === false ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-50'
+                          }`}
                         >
                           <Edit2 size={14} className="text-blue-600" />
                           <span>Edit Role</span>
@@ -756,8 +769,10 @@ export function RolesPage() {
                   )}
                 </div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {canManage
+                  {canEditRole
                     ? 'Configure permissions for this role'
+                    : isInactive && canManage
+                    ? 'Inactive roles are read-only.'
                     : "You can view this role's permissions but not change them."}
                 </p>
               </div>
@@ -804,6 +819,16 @@ export function RolesPage() {
             </div>
           </div>
 
+          {isInactive && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-800"
+            >
+              <PowerOff size={14} className="mt-0.5 shrink-0" />
+              <span>This role is inactive. Activate it to edit details, permissions, or assigned employees.</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -812,7 +837,7 @@ export function RolesPage() {
               <input
                 type="text"
                 value={editingRoleName}
-                disabled={!canManage}
+                disabled={!canEditRole}
                 onChange={(e) => setEditingRoleName(e.target.value)}
                 placeholder="e.g. Employee"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs md:text-sm text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-70"
@@ -826,7 +851,7 @@ export function RolesPage() {
               <input
                 type="text"
                 value={editingDescription}
-                disabled={!canManage}
+                disabled={!canEditRole}
                 onChange={(e) => setEditingDescription(e.target.value)}
                 placeholder="What this role is for"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs md:text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-70"
@@ -846,11 +871,14 @@ export function RolesPage() {
                 {canEditUsers && (
                   <button
                     type="button"
+                    disabled={isInactive}
+                    title={isInactive ? 'Activate role to edit' : undefined}
                     onClick={() => {
+                      if (isInactive) return;
                       setEmployeeSearch('');
                       setIsAssignModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     <Edit2 size={12} className="text-blue-600" />
                     <span>Edit Employees</span>
@@ -871,7 +899,7 @@ export function RolesPage() {
                       {u.email && u.name && (
                         <span className="text-[11px] text-slate-400 hidden sm:inline">({u.email})</span>
                       )}
-                      {canEditUsers && (
+                      {canEditUsers && !isInactive && (
                         <button
                           type="button"
                           disabled={savingUserId === u.id}
@@ -895,7 +923,7 @@ export function RolesPage() {
               modules={catalogue}
               selected={editingPermissions}
               onChange={setEditingPermissions}
-              readOnly={!canManage}
+              readOnly={!canEditRole}
             />
           ) : (
             <div className="text-center py-10 text-xs text-slate-400">Loading permissions…</div>
@@ -906,14 +934,15 @@ export function RolesPage() {
             {isDirty && <span className="text-[11px] font-semibold text-amber-600 mr-auto">Unsaved changes</span>}
             <button
               onClick={handleCancelChanges}
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty || isSaving || isInactive}
               className="px-4 h-9 border border-border bg-card hover:bg-card-hover text-text rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               onClick={handleUpdateRole}
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty || isSaving || isInactive}
+              title={isInactive ? 'Activate role to edit' : undefined}
               className="px-4 h-9 bg-primary hover:bg-primary-dark text-white rounded-xl text-xs font-semibold shadow-2xs hover:shadow transition-all active:scale-[0.99] cursor-pointer disabled:opacity-50"
             >
               {isSaving ? 'Saving…' : 'Update Role'}

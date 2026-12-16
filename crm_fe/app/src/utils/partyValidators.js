@@ -1,7 +1,8 @@
 /**
  * Party master checks that mirror the server (apps/masters/party_validators.py,
  * BUG-086): a GSTIN must carry a real state code and a valid check digit, and a
- * phone without a `+` country code must be a 10-digit Indian number.
+ * phone without a `+` country code must be a 10-digit Indian number ('+91' is
+ * the only accepted way to write the Indian country code).
  */
 import { validateGSTIN, validatePhone } from './validators';
 
@@ -41,11 +42,13 @@ export const validatePartyPhone = (phone, required = false) => {
   if (!base.isValid || !base.cleanValue) return base;
   const raw = base.cleanValue;
   const digits = raw.replace(/\D/g, '');
-  if (raw.startsWith('+') && !digits.startsWith('91')) return base; // international
   let national = digits;
-  if (national.length === 12 && national.startsWith('91')) national = national.slice(2);
-  else if (national.length === 11 && national.startsWith('0')) national = national.slice(1);
-  if (national.length !== 10 || /^[01]/.test(national)) {
+  if (raw.startsWith('+')) {
+    if (!digits.startsWith('91')) return base; // international, already E.164-checked
+    national = digits.slice(2);
+  }
+  // '91' is only a country code when written as '+91'; 91XXXXXXXXXX / 0XXXXXXXXXX are rejected.
+  if (national.length !== 10 || /^[01]/.test(national) || /^(\d)\1{9}$/.test(national)) {
     return { isValid: false, message: INDIAN_PHONE_MSG };
   }
   return base;

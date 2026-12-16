@@ -29,6 +29,7 @@ import { integrationService } from '../../../services/domainServices';
 import { getApiBaseUrl } from '../../../services/api';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useCrmStore } from '../../../stores/crmStore';
+import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
 const CATEGORY_LABELS = {
   leads_ads: 'LEADS & ADS',
@@ -64,6 +65,7 @@ function ProviderIcon({ providerKey, size = 16 }) {
 
 export default function TenantIntegrationsPage() {
   const navigate = useNavigate();
+  const { confirm: confirmDialog, dialog: confirmDialogNode } = useAsyncConfirm();
   const stages = useCrmStore((s) => s.stages) || [];
   const teamMembers = useCrmStore((s) => s.teamMembers) || [];
   const [categories, setCategories] = useState([]);
@@ -313,7 +315,13 @@ export default function TenantIntegrationsPage() {
   };
 
   const handleDelete = async (id) => {
-    if (!window.confirm('Disconnect this integration?')) return;
+    const ok = await confirmDialog({
+      title: 'Disconnect Integration',
+      message: 'Disconnect this integration? Leads will stop syncing from this source until it is connected again.',
+      confirmLabel: 'Disconnect',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await integrationService.deleteIntegration(id);
       loadData();
@@ -879,6 +887,7 @@ export default function TenantIntegrationsPage() {
           </div>
         </div>
       )}
+      {confirmDialogNode}
     </div>
   );
 }

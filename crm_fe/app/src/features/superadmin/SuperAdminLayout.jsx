@@ -64,6 +64,7 @@ export default function SuperAdminLayout() {
 
   // After every hook: an early return above a hook changes the hook order
   // between renders and React throws.
+
   if (currentUser && !currentUser.isSuperuser) {
     return <Navigate to="/crm/dashboard" replace />;
   }

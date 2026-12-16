@@ -1,5 +1,6 @@
 import { api } from './api';
 
+// The backend pagination reads `page_size` (snake_case; capped at 200 server-side).
 export const hrmsApi = {
   // Attendance
   getTodayAttendance: () => api.get('/hrms/attendance/today/'),
@@ -19,7 +20,7 @@ export const hrmsApi = {
   cancelLeave: (id, remark = '') => api.post(`/hrms/leave/${id}/cancel/`, { remark }),
 
   // Leave Types & Balances
-  listLeaveTypes: () => api.get('/hrms/leave/types/'),
+  listLeaveTypes: (params = {}) => api.get('/hrms/leave/types/', { params: { page_size: 200, ...params } }),
   createLeaveType: (payload) => api.post('/hrms/leave/types/', payload),
   updateLeaveType: (id, payload) => api.patch(`/hrms/leave/types/${id}/`, payload),
   deleteLeaveType: (id) => api.delete(`/hrms/leave/types/${id}/`),
@@ -27,5 +28,5 @@ export const hrmsApi = {
   adjustLeaveBalance: (payload) => api.post('/hrms/leave/balances/adjust/', payload),
 
   // Staff list for HR/Admin selectors
-  listStaff: (params = {}) => api.get('/admin/users/', { params: { pageSize: 200, ...params } }),
+  listStaff: (params = {}) => api.get('/admin/users/', { params: { page_size: 200, ...params } }),
 };

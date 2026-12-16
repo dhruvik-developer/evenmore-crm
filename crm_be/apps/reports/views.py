@@ -1,8 +1,14 @@
 """
 Reports and exports (api.md §12).
 
+
 The CRM build serves the two CRM reports (pipeline, conversion) through this
 catalogue; the screens themselves read ``/crm/reports/{key}/``.
+
+This CRM ships the CRM reports (``crm-pipeline`` / ``crm-conversion``); the
+inventory, sales, purchase, finance and HRMS-analytics keys in the catalogue
+belonged to ERP apps that were removed and now answer 404.
+
 """
 from decimal import Decimal
 
@@ -84,6 +90,20 @@ class ReportView(APIView):
             return CrmReportView().get(request, report_key)
 
         raise NotFound(f"Unknown report '{report_key}'.")
+
+    # -- spec §9 audit reports (removed) --------------------------------------
+    def _report_audit_trail(self, request, *args):
+        raise NotFound("Audit reports module removed.")
+
+    def _report_audit_employee_activity(self, request, *args):
+        raise NotFound("Audit reports module removed.")
+
+    def _report_audit_financial(self, request, *args):
+        raise NotFound("Audit reports module removed.")
+
+    # Inventory, sales, purchase, finance and HRMS-analytics reports
+    # delegated to ERP apps this CRM no longer ships; their keys now fall
+    # through to the "Unknown report" 404 below instead of crashing.
 
 
 class ReportExportView(APIView):
@@ -230,3 +250,16 @@ class ReportExportView(APIView):
             job.error = str(exc)
             job.save(update_fields=["status", "error", "updated_at"])
             raise
+
+
+class MainDashboardView(APIView):
+    """``GET /dashboard/`` -- the main screen payload (api.md §12)."""
+
+    permission_classes = [HasModulePermission]
+
+    def get(self, request):
+        # The ERP main screen (sales, purchase, stock, accounting) was removed
+        # with those apps; the CRM dashboard reads /dashboard/kpis/.
+        raise NotFound("The ERP dashboard was removed; use /dashboard/kpis/.")
+
+

@@ -43,16 +43,36 @@ export default function AttendanceReportPage() {
   const [rows, setRows] = useState([]);
   const [aggregates, setAggregates] = useState({});
   const [loading, setLoading] = useState(true);
+  // Every department seen so far, so filtering by one department does not
+  // collapse the dropdown down to just that department.
+  const [knownDepartments, setKnownDepartments] = useState([]);
+
+  const rangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
   const loadReport = useCallback(async () => {
+    if (fromDate && toDate && fromDate > toDate) {
+      // The API rejects this range; don't fire a request that can only fail.
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const params = { fromDate, toDate };
       if (department.trim()) params.department = department.trim();
       if (search.trim()) params.search = search.trim();
       const res = await hrmsApi.getAttendanceReport(params);
-      setRows(res.data?.results || []);
-      setAggregates(res.data?.aggregates || {});
+      // `api.get` returns the parsed JSON body directly (no axios `{ data }` wrapper).
+      const list = res?.results ?? res?.data?.results ?? (Array.isArray(res) ? res : []);
+      const agg = res?.aggregates ?? res?.data?.aggregates ?? {};
+      setRows(Array.isArray(list) ? list : []);
+      setAggregates(agg && typeof agg === 'object' ? agg : {});
+      setKnownDepartments((prev) => {
+        const set = new Set(prev);
+        (Array.isArray(list) ? list : []).forEach((r) => {
+          if (r?.department) set.add(r.department);
+        });
+        return set.size === prev.length ? prev : Array.from(set).sort();
+      });
     } catch (err) {
       showToast?.(describeError(err, 'Failed to load attendance report'), 'error');
     } finally {
@@ -65,12 +85,10 @@ export default function AttendanceReportPage() {
   }, [loadReport]);
 
   const departments = useMemo(() => {
-    const set = new Set();
-    rows.forEach((r) => {
-      if (r.department) set.add(r.department);
-    });
+    const set = new Set(knownDepartments);
+    if (department) set.add(department);
     return Array.from(set).sort();
-  }, [rows]);
+  }, [knownDepartments, department]);
 
   const exportCsv = () => {
     const headers = [
@@ -138,7 +156,7 @@ export default function AttendanceReportPage() {
             <button
               type="button"
               onClick={exportCsv}
-              disabled={rows.length === 0}
+              disabled={loading || rangeInvalid || rows.length === 0}
               className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               <Download size={14} /> Export CSV
@@ -173,17 +191,26 @@ export default function AttendanceReportPage() {
             <input
               type="date"
               value={fromDate}
+              max={toDate || undefined}
               onChange={(e) => setFromDate(e.target.value)}
-              className={inputCls}
+              className={`${inputCls} ${rangeInvalid ? 'border-rose-500' : ''}`}
+              aria-invalid={rangeInvalid}
             />
             <span className="text-muted">to</span>
             <input
               type="date"
               value={toDate}
+              min={fromDate || undefined}
               onChange={(e) => setToDate(e.target.value)}
-              className={inputCls}
+              className={`${inputCls} ${rangeInvalid ? 'border-rose-500' : ''}`}
+              aria-invalid={rangeInvalid}
             />
           </div>
+          {rangeInvalid && (
+            <p className="w-full text-[11px] font-medium text-rose-600">
+              "From" date cannot be after the "To" date.
+            </p>
+          )}
           {departments.length > 0 && (
             <select
               value={department}
@@ -219,6 +246,12 @@ export default function AttendanceReportPage() {
                 <tr>
                   <td colSpan={10} className="px-4 py-10 text-center text-muted">
                     Generating attendance report...
+                  </td>
+                </tr>
+              ) : rangeInvalid ? (
+                <tr>
+                  <td colSpan={10} className="px-4 py-10 text-center text-rose-600">
+                    Choose a valid date range to generate the report.
                   </td>
                 </tr>
               ) : rows.length === 0 ? (

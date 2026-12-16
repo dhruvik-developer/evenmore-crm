@@ -1,5 +1,4 @@
 import DealDetailView from './DealDetailView';
-import { QuotationDocument } from '../../../components/common/QuotationDocument';
 import { useLeadDetailStore } from '../../../stores/leadDetailStore';
 import { pushDealActivity } from '../../../services/crmSync';
 import { isServerId } from '../../../services/resourceSync';
@@ -32,7 +31,6 @@ import {
   FileText,
   Edit2,
   Phone,
-  Tag,
   Globe,
   Package,
   Flag,
@@ -45,7 +43,6 @@ import {
   Printer,
   Info,
   AlertCircle,
-  ShoppingCart,
 } from 'lucide-react';
 
 import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
@@ -56,6 +53,8 @@ import { sessionCan } from '../../../services/lazyModules';
 import { toISODate } from '../../../utils/dateUtils';
 import { api } from '../../../services/api';
 import StageTaskFormModal from './StageTaskFormModal';
+import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview';
+import { dealTotals } from './DealTabContent';
 
 const DEFAULT_DEAL_STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
@@ -181,13 +180,11 @@ function formatStageSummary(totalAmount, count) {
 
 export default function DealsPage() {
   const {
-    companyProfile,
+    quotations: erpQuotations = [],
     customers = [],
     items: catalogItems = [],
   } = useERP() || {};
-  const [previewQuotation, setPreviewQuotation] = useState(null);
-  const estimates = [];
-  const salesOrders = [];
+  const [quotePreview, setQuotePreview] = useState(null);
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const navigate = useNavigate();
   const storeDeals = useCrmStore((s) => s.deals);
@@ -309,40 +306,31 @@ export default function DealsPage() {
       .filter((pair) => Boolean(pair.form));
   };
 
-  const getDealEstimate = useCallback((deal) => {
-    if (!deal) return null;
-    return (estimates || []).find((e) =>
-      (deal.leadId && String(e.leadId) === String(deal.leadId)) ||
-      (deal.id && e.dealId && String(e.dealId) === String(deal.id)) ||
-      (deal.client && (
-        String(e.customer || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase() ||
-        String(e.partyName || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase()
-      ))
-    ) || null;
-  }, [estimates]);
-
-  const getDealSalesOrder = useCallback((deal) => {
-    if (!deal) return null;
-    return (salesOrders || []).find((so) =>
-      (deal.leadId && String(so.leadId) === String(deal.leadId)) ||
-      (deal.id && so.dealId && String(so.dealId) === String(deal.id)) ||
-      (deal.client && (
-        String(so.customer || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase() ||
-        String(so.partyName || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase()
-      ))
-    ) || null;
-  }, [salesOrders]);
-
+  /** The deal's value; with none set, what its line items add up to. */
   const getEffectiveDealPrice = useCallback((deal) => {
     if (!deal) return 0;
     const directPrice = Number(deal.price || deal.value) || 0;
     if (directPrice > 0) return directPrice;
-    const est = getDealEstimate(deal);
-    if (est && Number(est.amount) > 0) return Number(est.amount);
-    const so = getDealSalesOrder(deal);
-    if (so && Number(so.amount || so.totalSalesValue) > 0) return Number(so.amount || so.totalSalesValue);
+    if (Array.isArray(deal.products) && deal.products.length > 0) {
+      return dealTotals(deal.products, deal.discount, deal.taxRate).total;
+    }
     return 0;
-  }, [getDealEstimate, getDealSalesOrder]);
+  }, []);
+
+  /** Product label for cards and rows: line items / lead products, else the legacy text. */
+  const dealProductLabel = (deal) => {
+    const names = Array.isArray(deal?.productNames) && deal.productNames.length
+      ? deal.productNames
+      : (Array.isArray(deal?.products) ? deal.products.map((p) => p?.name).filter(Boolean) : []);
+    if (!names.length) return deal?.product || '';
+    return names.length > 1 ? `${names[0]} +${names.length - 1} more` : names[0];
+  };
+  const dealProductCount = (deal) => {
+    if (Number(deal?.productCount) > 0) return Number(deal.productCount);
+    return Array.isArray(deal?.products) ? deal.products.length : 0;
+  };
+  const erpQuotesForDeal = (deal) => (erpQuotations || []).filter((q) => q.dealId && String(q.dealId) === String(deal.id));
+  const dealQuotationCount = (deal) => (Number(deal?.quotationCount) || 0) + erpQuotesForDeal(deal).length;
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
@@ -651,20 +639,12 @@ export default function DealsPage() {
       return;
     }
 
-    const est = getDealEstimate(current);
-    const isEstimateRejected = Boolean(
-      est && (est.status === 'Rejected' || est.status === 'Declined' || est.status === 'Need Improvement')
-    );
-
-    // Sync effective amount from estimate or sales order if current deal price is 0
+    // Sync the effective amount (line items total) if the deal price is 0
     const effectiveAmount = getEffectiveDealPrice(current);
     const extraUpdates = {};
     if ((!current.price || Number(current.price) === 0) && effectiveAmount > 0) {
       extraUpdates.price = effectiveAmount;
       extraUpdates.value = effectiveAmount;
-    }
-    if ((!current.products || current.products.length === 0) && est?.items?.length > 0) {
-      extraUpdates.products = est.items;
     }
 
     // Check if the target stage has stage tasks with linked forms (from Lead Stage Tasks)
@@ -680,14 +660,7 @@ export default function DealsPage() {
       return;
     }
 
-    let successMessage = `Deal moved to ${targetStage}`;
-    if (current.stage === 'Sent' && targetStage === 'Open') {
-      if (isEstimateRejected) {
-        successMessage = 'Estimate was rejected by client; deal moved to Open for revision';
-      } else {
-        successMessage = 'Deal moved to Open';
-      }
-    }
+    const successMessage = `Deal moved to ${targetStage}`;
 
     handleMoveStage(current.id, targetStage, successMessage, extraUpdates);
   };
@@ -772,6 +745,36 @@ export default function DealsPage() {
     }
   };
 
+  /**
+   * Open the deal's latest quotation -- never generate a new one. Quotations
+   * live on the source lead (and, for ERP quotes, carry the deal id); with
+   * none linked the deal opens on its Quotations tab.
+   */
+  const handleViewQuotation = async (deal) => {
+    setOpenMenuDealId(null);
+    let leadQuotes = [];
+    if (deal.leadId != null && deal.leadId !== '') {
+      try {
+        const detail = await useLeadDetailStore.getState().load(deal.leadId, { force: true });
+        leadQuotes = detail?.quotations || [];
+      } catch {
+        leadQuotes = [];
+      }
+    }
+    const byNewest = (a, b) => (Date.parse(b.createdAt || b.date || '') || 0) - (Date.parse(a.createdAt || a.date || '') || 0);
+    const latestLead = [...leadQuotes].sort(byNewest)[0];
+    const latestErp = [...erpQuotesForDeal(deal)].sort(byNewest)[0];
+    const latest = latestLead
+      ? { ...latestLead, quoteNumber: latestLead.quotationNumber || latestLead.estimateNumber, _raw: latestLead }
+      : latestErp;
+    if (latest) {
+      setQuotePreview(toPreviewQuotation(latest, deal.client));
+      return;
+    }
+    showNotification('No quotation is linked to this deal yet. Create one on the source lead.');
+    setSearchParams({ deal: String(deal.id), tab: 'Quotations' });
+  };
+
   const handleCreateErpQuotation = async (deal) => {
     const matchedCustomer = (customers || []).find((c) =>
       c.name?.toLowerCase() === deal.client?.toLowerCase() ||
@@ -845,7 +848,7 @@ export default function DealsPage() {
     }
 
     setOpenMenuDealId(null);
-    setPreviewQuotation(quote);
+    setQuotePreview(toPreviewQuotation(quote, customerName));
     showNotification(`Quotation ${quoteNumber} generated!`);
   };
 
@@ -858,6 +861,7 @@ export default function DealsPage() {
 
   return (
     <div className="text-text space-y-4">
+      <DealQuotationPreview quotation={quotePreview} onClose={() => setQuotePreview(null)} />
       {toastMessage && createPortal(
         <div className="fixed top-20 right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400" />
@@ -871,7 +875,7 @@ export default function DealsPage() {
         if (!linkedDeal && (!crmStatus.loaded || crmStatus.loading || dealsRefreshing)) {
           return <PageLoadingSkeleton />;
         }
-        return <DealDetailView key={linkedDealId} deal={linkedDeal} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={(patch) => {
+        return <DealDetailView key={linkedDealId} deal={linkedDeal} initialTab={searchParams.get('tab') || undefined} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={(patch) => {
         const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
         setDeals(updated);
         saveDeals(updated);
@@ -1233,8 +1237,9 @@ export default function DealsPage() {
                     visibleItems.map((deal) => {
                       const isMenuOpen = openMenuDealId === deal.id;
                       const effectivePrice = getEffectiveDealPrice(deal);
-                      const dealEst = getDealEstimate(deal);
-                      const dealSo = getDealSalesOrder(deal);
+                      const productLabel = dealProductLabel(deal);
+                      const productCount = dealProductCount(deal);
+                      const quotationCount = dealQuotationCount(deal);
 
                       return (
                         <div
@@ -1318,20 +1323,26 @@ export default function DealsPage() {
                                   </>
                                   )}
 
+                                  <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
+                                    Documents
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewQuotation(deal)}
+                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <FileText size={12} className="text-blue-600" />
+                                    <span>View Quotation{quotationCount ? ` (${quotationCount})` : ''}</span>
+                                  </button>
                                   {hasPartiesProducts && (
-                                    <>
-                                      <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
-                                        Documents
-                                      </div>
-                                      <button
-                                        type="button"
-                                        onClick={() => handleCreateErpQuotation(deal)}
-                                        className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
-                                      >
-                                        <FileText size={12} className="text-blue-600" />
-                                        <span>Generate Quotation</span>
-                                      </button>
-                                    </>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCreateErpQuotation(deal)}
+                                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                    >
+                                      <FileText size={12} className="text-blue-600" />
+                                      <span>Generate Quotation</span>
+                                    </button>
                                   )}
 
                                   <div className="my-1 border-t border-slate-100" />
@@ -1382,43 +1393,26 @@ export default function DealsPage() {
                             )}
                           </div>
 
-                          {/* Estimate / Sales Order Badges */}
-                          {dealEst && (
-                            <div className="flex flex-wrap gap-1">
-                              {dealEst.status === 'Rejected' || dealEst.status === 'Declined' || dealEst.status === 'Need Improvement' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5" title="Estimate was rejected by client; deal is in Open stage for revision">
-                                  <XCircle size={10} className="text-rose-600" /> Estimate Rejected ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : dealEst.status === 'Sent' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded px-1.5 py-0.5">
-                                  <Send size={10} className="text-purple-600" /> Estimate Sent ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : dealEst.status === 'Accepted' || dealEst.status === 'Converted' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
-                                  <CheckCircle2 size={10} className="text-emerald-600" /> Estimate Won ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
-                                  <FileText size={10} className="text-slate-500" /> Estimate Draft ({dealEst.estimateNumber || 'EST'})
+                          {/* Products & quotations linked to the deal */}
+                          {(productLabel || quotationCount > 0) && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {productLabel && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md truncate max-w-full" title={(deal.productNames || []).join(', ') || productLabel}>
+                                  <Package size={10} className="text-slate-400 flex-shrink-0" />
+                                  <span className="truncate">{productLabel}</span>
+                                  {productCount > 1 && <span className="text-slate-400">· {productCount}</span>}
                                 </span>
                               )}
-                            </div>
-                          )}
-                          {dealSo && !dealEst && (
-                            <div className="flex flex-wrap gap-1">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5">
-                                <ShoppingCart size={10} className="text-indigo-600" /> SO: {dealSo.orderNumber || ''}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Product Pill */}
-                          {deal.product && (
-                            <div>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md truncate max-w-full">
-                                <Tag size={10} className="text-slate-400 flex-shrink-0" />
-                                <span className="truncate">{deal.product}</span>
-                              </span>
+                              {quotationCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleViewQuotation(deal); }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 cursor-pointer"
+                                  title="View latest quotation"
+                                >
+                                  <FileText size={10} className="text-blue-600" /> {quotationCount} {quotationCount === 1 ? 'Quotation' : 'Quotations'}
+                                </button>
+                              )}
                             </div>
                           )}
 
@@ -1492,7 +1486,14 @@ export default function DealsPage() {
                         <span className="font-medium text-slate-700">{deal.client}</span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-slate-600">{deal.product}</td>
+                    <td className="py-3.5 px-4 text-slate-600">
+                      {dealProductLabel(deal) ? (
+                        <span title={(deal.productNames || []).join(', ') || dealProductLabel(deal)}>{dealProductLabel(deal)}</span>
+                      ) : <span className="text-slate-400">—</span>}
+                      {dealQuotationCount(deal) > 0 && (
+                        <span className="block text-[11px] text-blue-600">{dealQuotationCount(deal)} {dealQuotationCount(deal) === 1 ? 'quotation' : 'quotations'}</span>
+                      )}
+                    </td>
                     <td className="py-3.5 px-4">
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
@@ -1508,6 +1509,15 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-slate-500">{deal.date}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleViewQuotation(deal)}
+                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                          title="View Quotation"
+                          aria-label={`View quotation for ${deal.name}`}
+                        >
+                          <FileText size={13} />
+                        </button>
                         {hasPartiesProducts && (
                           <button
                             type="button"
@@ -1755,26 +1765,6 @@ export default function DealsPage() {
         onCancel={() => setStageFormModalContext(null)}
         onSubmit={handleStageFormSubmit}
       />
-      <Modal
-        isOpen={Boolean(previewQuotation)}
-        onClose={() => setPreviewQuotation(null)}
-        title={previewQuotation ? `Quotation — ${previewQuotation.quoteNumber}` : 'Quotation'}
-        size="xl"
-        footer={
-          <>
-            <button type="button" className="btn-outline" onClick={() => setPreviewQuotation(null)}>
-              Close
-            </button>
-            <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => window.print()}>
-              <Printer size={14} /> Print / Save PDF
-            </button>
-          </>
-        }
-      >
-        {previewQuotation && (
-          <QuotationDocument quotation={previewQuotation} company={companyProfile} />
-        )}
-      </Modal>
       {confirmDialogEl}
     </div>
   );

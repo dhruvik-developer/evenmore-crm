@@ -1,4 +1,5 @@
 """CRM serializers (api.md §9)."""
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from apps.core.serializers import (
@@ -657,7 +658,36 @@ class VisibleLeadDealMixin:
     def validate_leadId(self, lead):
         from . import access
 
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            lead is not None
+            and user is not None
+            and not (self.instance is not None and self.instance.lead_id == lead.pk)
+            and not access.can_see_lead(user, lead)
+            and self._deal_grants_lead(user, lead)
+        ):
+            # A task created from a deal page names the deal's source lead,
+            # which the deal's viewer may not own. Keep the task on the deal
+            # only: a lead link would hand its assignee full lead access
+            # (``access.lead_ids`` counts assigned tasks).
+            return None
         return self._require_visible(lead, "lead", access.can_see_lead)
+
+    def _deal_grants_lead(self, user, lead):
+        from . import access
+
+        deal_id = (getattr(self, "initial_data", None) or {}).get("dealId")
+        if not deal_id:
+            return False
+        try:
+            deal = Deal.objects.filter(
+                pk=deal_id, lead_id=lead.pk, client_id=lead.client_id,
+                deleted_at__isnull=True,
+            ).first()
+        except (ValueError, DjangoValidationError):
+            return False
+        return deal is not None and access.can_see_deal(user, deal)
 
     def validate_dealId(self, deal):
         from . import access
@@ -1034,6 +1064,11 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
     #: BUG-034: an open deal whose linked contract has expired is flagged so
     #: the owner renews or closes it -- not silently left looking covered.
     expiredContracts = serializers.SerializerMethodField()
+    #: Kanban / list summary: the deal's own line items, else its source
+    #: lead's products, plus how many quotations the lead carries.
+    productNames = serializers.SerializerMethodField()
+    productCount = serializers.SerializerMethodField()
+    quotationCount = serializers.SerializerMethodField()
 
     class Meta:
         model = Deal
@@ -1044,9 +1079,46 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
             "lostReasonId", "quotation_id", "crm_project", "projectId",
             "client_name", "contact_phone", "product", "source_label", "tag", "notes",
             "line_items", "discount", "tax_rate", "description", "documents",
-            "expiredContracts", *APPROVAL_FIELDS, "created_at", "updated_at",
+            "expiredContracts", "productNames", "productCount", "quotationCount",
+            *APPROVAL_FIELDS, "created_at", "updated_at",
         ]
         read_only_fields = ["deal_number", "closed_at", "created_at", "updated_at"]
+
+    def _product_names(self, deal):
+        cache = getattr(deal, "_product_names_cache", None)
+        if cache is not None:
+            return cache
+        names = []
+        seen = set()
+
+        def add(name):
+            name = str(name or "").strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+
+        for line in deal.line_items or []:
+            if isinstance(line, dict):
+                add(line.get("name") or line.get("product") or line.get("description"))
+        if deal.lead_id and deal.lead is not None:
+            for product in deal.lead.products.all():
+                if product.deleted_at is None:
+                    add(product.product_name or (product.item.name if product.item_id else ""))
+        if not names:
+            add(deal.product)
+        deal._product_names_cache = names
+        return names
+
+    def get_productNames(self, deal):
+        return self._product_names(deal)
+
+    def get_productCount(self, deal):
+        return len(self._product_names(deal))
+
+    def get_quotationCount(self, deal):
+        if not deal.lead_id or deal.lead is None:
+            return 0
+        return sum(1 for q in deal.lead.quotations.all() if q.deleted_at is None)
 
     def get_expiredContracts(self, deal):
         if not deal_is_open(deal):
@@ -1093,6 +1165,9 @@ class ContractSerializer(BaseModelSerializer):
     dealStage = serializers.CharField(source="deal.stage", read_only=True)
     #: BUG-034: this contract has expired while its deal is still open.
     expiredOnOpenDeal = serializers.SerializerMethodField()
+    #: The linked party's email, so the dispatch modal can pre-fill a recipient
+    #: for contracts without a deal (or whose deal has no email).
+    customerEmail = serializers.SerializerMethodField()
 
     class Meta:
         model = Contract
@@ -1105,7 +1180,7 @@ class ContractSerializer(BaseModelSerializer):
             "company_signature", "company_signed_by", "company_signed_at",
             "rejection_reason", "pdf_file", "pdf_generated_at", "email_dispatched_at",
             "expiring_soon_days", "createdByName", "dealStage", "expiredOnOpenDeal",
-            "created_at", "updated_at",
+            "customerEmail", "created_at", "updated_at",
         ]
         read_only_fields = ["contract_number", "deal", "created_at", "updated_at"]
 
@@ -1115,8 +1190,18 @@ class ContractSerializer(BaseModelSerializer):
     def get_expiredOnOpenDeal(self, contract):
         return deal_is_open(contract.deal) and contract_display_status(contract) == "Expired"
 
+    def get_customerEmail(self, contract):
+        party = contract.party if contract.party_id else None
+        return (getattr(party, "email", None) or "").strip() or None
+
     def validate(self, attrs):
-        """``assertContractDates`` moved server-side (api.md §9.5)."""
+        """``assertContractDates`` moved server-side (api.md §9.5).
+
+        Only checked when the request touches a date: a status-only PATCH
+        (``{"status": "Closed"}``) must not fail on a legacy row whose stored
+        dates predate this rule."""
+        if self.instance is not None and "start_date" not in attrs and "end_date" not in attrs:
+            return attrs
         start = attrs.get("start_date") or getattr(self.instance, "start_date", None)
         end = attrs.get("end_date") or getattr(self.instance, "end_date", None)
         if start and end and end <= start:

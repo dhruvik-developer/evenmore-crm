@@ -236,11 +236,20 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         "write": ["edit_lead"],
     }
 
+    #: Read-only lead sub-resources the deal page shows. A user who sees a
+    #: deal may read these on its source lead even when the lead itself is
+    #: not theirs (``access.deal_lead_ids``).
+    DEAL_READABLE_ACTIONS = frozenset({"products", "files", "quotations", "documents"})
+
     def get_queryset(self):
         queryset = super().get_queryset()
-        if access.sees_all(self.request.user):
+        user = self.request.user
+        if access.sees_all(user):
             return queryset
-        return queryset.filter(pk__in=access.lead_ids(self.request.user))
+        ids = access.lead_ids(user)
+        if self.request.method in SAFE_METHODS and self.action in self.DEAL_READABLE_ACTIONS:
+            ids = ids | access.deal_lead_ids(user)
+        return queryset.filter(pk__in=ids)
 
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
@@ -1761,7 +1770,9 @@ class CallingReportView(APIView):
 # ---------------------------------------------------------------------------
 class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
     required_feature = "leads_deals"
-    queryset = Deal.objects.select_related("party", "owner", "lead").prefetch_related("contracts")
+    queryset = Deal.objects.select_related("party", "owner", "lead").prefetch_related(
+        "contracts", "lead__products__item", "lead__quotations"
+    )
     serializer_class = DealSerializer
     audit_entity_type = "CrmDeal"
     audit_label_field = "deal_number"
@@ -2075,7 +2086,7 @@ class ContractViewSet(TenantModelViewSet):
 
             candidate_name = (
                 data.get("customer_name")
-                or (deal.customer_name if deal else "")
+                or (deal.client_name if deal else "")
                 or ((deal.lead.company or deal.lead.name) if deal and deal.lead_id else "")
                 or ""
             ).strip()
@@ -2248,8 +2259,10 @@ class ContractViewSet(TenantModelViewSet):
             or ""
         )
 
-        if target_status not in ("Accepted", "Declined", "Pending", "Active", "Cancelled"):
-            raise ValidationFailed("Status must be Accepted, Declined, Pending, Active, or Cancelled.")
+        if target_status not in ("Accepted", "Declined", "Pending", "Active", "Closed", "Cancelled"):
+            raise ValidationFailed(
+                "Status must be Accepted, Declined, Pending, Active, Closed, or Cancelled."
+            )
 
         if target_status == "Declined" and not rejection_reason.strip():
             raise ValidationFailed("A rejection reason is required when declining a contract.")
@@ -2258,8 +2271,9 @@ class ContractViewSet(TenantModelViewSet):
         contract.status = target_status
         update_fields = ["status", "updated_at"]
 
-        if rejection_reason:
-            contract.rejection_reason = rejection_reason
+        # The reason belongs to a decline only; accepting never stores a stale one.
+        if target_status == "Declined":
+            contract.rejection_reason = rejection_reason.strip()
             update_fields.append("rejection_reason")
 
         if target_status == "Accepted":
@@ -2304,37 +2318,74 @@ class ContractViewSet(TenantModelViewSet):
         )
 
     @action(detail=True, methods=["post"], url_path="send-email")
-    @transaction.atomic
     def send_email(self, request, pk=None):
+        """Email the contract to the customer.
+
+        The dispatch is recorded only after the mail backend accepts the
+        message; a delivery failure surfaces as a 502 with the reason instead
+        of a false ``success``."""
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.core.validators import validate_email
+
+        from apps.core.emails import send_contract_email
+        from apps.core.exceptions import EvenmoreAPIError
+
         contract = self.get_object()
-        recipient_email = request.data.get("email") or contract.party.email
+        recipient_email = (
+            request.data.get("email")
+            or (contract.party.email if contract.party_id else None)
+            or ""
+        ).strip()
         if not recipient_email:
-            raise ValidationFailed("Customer email is required for dispatch.")
+            raise ValidationFailed(
+                "Customer email is required for dispatch.",
+                field_errors={"email": ["Enter the recipient's email address."]},
+            )
+        try:
+            validate_email(recipient_email)
+        except DjangoValidationError:
+            raise ValidationFailed(
+                "Enter a valid email address.",
+                field_errors={"email": ["Enter a valid email address."]},
+            )
 
-        contract.email_dispatched_at = timezone.now()
-        contract.save(update_fields=["email_dispatched_at", "updated_at"])
-
-        from apps.core.models import Notification
-        Notification.objects.create(
-            client=contract.client,
-            recipient=request.user,
-            type="contract_dispatched",
-            category="crm",
-            title=f"Contract {contract.contract_number} Dispatched",
-            body=f"Branded contract {contract.title} sent to {recipient_email}.",
-            channels=["in_app", "email"],
-        )
-
-        self.write_audit(
-            "email_dispatch",
+        result = send_contract_email(
             contract,
-            description=f"Contract {contract.contract_number} dispatched to {recipient_email}.",
+            recipient_email,
+            client=contract.client,
+            request=request,
+            message=request.data.get("message") or "",
         )
+        if not result.get("success"):
+            error = EvenmoreAPIError(
+                f"Contract email could not be sent: {result.get('error') or 'mail server error'}",
+                code="EMAIL_DELIVERY_FAILED",
+                detail="Check the outgoing mail (SMTP) settings and try again.",
+            )
+            error.status_code = status.HTTP_502_BAD_GATEWAY
+            raise error
+
+        with transaction.atomic():
+            contract.email_dispatched_at = timezone.now()
+            contract.save(update_fields=["email_dispatched_at", "updated_at"])
+            if contract.deal_id:
+                DealActivity.objects.create(
+                    deal_id=contract.deal_id,
+                    type="contract",
+                    description=f"Contract {contract.contract_number} emailed to {recipient_email}.",
+                    actor=request.user,
+                )
+            self.write_audit(
+                "email_dispatch",
+                contract,
+                description=f"Contract {contract.contract_number} emailed to {recipient_email}.",
+            )
         return Response(
             {
                 "success": True,
-                "message": f"Contract dispatched to {recipient_email}.",
+                "message": f"Contract emailed to {recipient_email}.",
                 "dispatched_at": contract.email_dispatched_at.isoformat(),
+                "data": self.get_serializer(contract).data,
             }
         )
 

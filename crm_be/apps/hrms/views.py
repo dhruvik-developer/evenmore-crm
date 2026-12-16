@@ -2,7 +2,7 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import status
@@ -11,6 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import User
+from apps.core.audit import snapshot
 from apps.core.exceptions import Codes, NotFound, PermissionDenied, ValidationFailed
 from apps.core.pagination import envelope
 from apps.core.permissions import HasModulePermission, IsAuthenticatedInTenant, has_permission
@@ -121,6 +122,7 @@ class AttendanceViewSet(TenantModelViewSet):
             "totalWorkingHours": total_hours,
         }
 
+    @transaction.atomic
     def perform_create(self, serializer):
         user = serializer.validated_data.get("user") or self.request.user
         att_date = serializer.validated_data.get("date") or timezone.localdate()
@@ -131,19 +133,35 @@ class AttendanceViewSet(TenantModelViewSet):
             deleted_at__isnull=True,
         ).first()
         if existing:
-            raise ValidationFailed(
-                "An attendance record already exists for this staff member on this date.",
-                code=Codes.DUPLICATE,
-                field_errors={"date": ["Attendance already recorded for this date."]},
-            )
-        instance = serializer.save(
-            client_id=self.get_client_id(),
-            user=user,
-            created_by=self.request.user,
-            updated_by=self.request.user,
-        )
+            raise self._duplicate_attendance_error()
+        try:
+            # Savepoint: a concurrent insert that wins the race trips the
+            # partial unique constraint; surface it as the same clean 400.
+            with transaction.atomic():
+                instance = serializer.save(
+                    client_id=self.get_client_id(),
+                    user=user,
+                    created_by=self.request.user,
+                    updated_by=self.request.user,
+                )
+        except IntegrityError as exc:
+            if "uq_hrms_attendance_user_date" in str(exc):
+                raise self._duplicate_attendance_error()
+            raise
         instance.recompute_minutes()
         instance.save(update_fields=["working_minutes", "overtime_minutes", "updated_at"])
+        self._created_instance = instance
+        self._concurrency_instance = instance
+        self.write_audit("create", instance, after=snapshot(instance))
+        return instance
+
+    @staticmethod
+    def _duplicate_attendance_error():
+        return ValidationFailed(
+            "An attendance record already exists for this staff member on this date.",
+            code=Codes.DUPLICATE,
+            field_errors={"date": ["Attendance already recorded for this date."]},
+        )
 
     def perform_update(self, serializer):
         instance = serializer.save(updated_by=self.request.user)

@@ -43,6 +43,17 @@ class AttendanceRecordSerializer(BaseModelSerializer):
         ]
         read_only_fields = ["id", "working_minutes", "overtime_minutes", "created_at", "updated_at"]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        instance = getattr(self, "instance", None)
+        check_in = attrs["check_in"] if "check_in" in attrs else getattr(instance, "check_in", None)
+        check_out = attrs["check_out"] if "check_out" in attrs else getattr(instance, "check_out", None)
+        if check_in and check_out and check_out < check_in:
+            raise serializers.ValidationError(
+                {"check_out": ["Check-out time cannot be earlier than check-in time."]}
+            )
+        return attrs
+
     def get_working_hours(self, obj):
         return round((obj.working_minutes or 0) / 60.0, 2)
 

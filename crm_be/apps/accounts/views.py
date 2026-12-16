@@ -53,6 +53,7 @@ from django.conf import settings
 from .authentication import build_tokens
 from .models import (
     Client,
+    Department,
     PasswordResetOTP,
     PasswordResetToken,
     Permission,
@@ -61,6 +62,7 @@ from .models import (
     User,
     UserPermission,
     UserSession,
+    ensure_department,
 )
 from .permission_catalogue import grouped_catalogue
 
@@ -77,6 +79,7 @@ from .serializers import (
     PermissionSerializer,
     RefreshSerializer,
     ResetPasswordSerializer,
+    DepartmentSerializer,
     RoleSerializer,
     TenantSerializer,
     UpdateMeSerializer,
@@ -1043,6 +1046,7 @@ class UserViewSet(TenantModelViewSet):
         self._check_seat_limit(lock=True)
         self._guard_role(serializer.validated_data.get("role"))
         user = super().perform_create(serializer)
+        ensure_department(user.client_id, user.department, self.request.user)
         self._link_employee(user, created=True)
         return user
 
@@ -1064,6 +1068,8 @@ class UserViewSet(TenantModelViewSet):
         before = user_link.capture(instance, user_link.USER_FIELDS) if user_link else None
         previous_employee = instance.employee_id
         user = super().perform_update(serializer)
+        if "department" in serializer.validated_data:
+            ensure_department(user.client_id, user.department, self.request.user)
         if not user_link:
             return user
         if user.employee_id != previous_employee:
@@ -1331,8 +1337,17 @@ class RoleViewSet(TenantModelViewSet):
         return super().perform_create(serializer)
 
     def perform_update(self, serializer):
+        instance = serializer.instance
+        # An inactive role is read-only until it is activated again; a PATCH
+        # that itself sets ``isActive: true`` is the activation, so it passes.
+        if instance.is_active is False and serializer.validated_data.get("is_active") is not True:
+            raise ValidationFailed(
+                "Activate this role before editing it.",
+                code="ROLE_INACTIVE",
+                field_errors={"isActive": ["This role is inactive. Activate it to edit."]},
+            )
         self._guard_role_change(
-            serializer.instance, serializer.validated_data.get("selectedPermissions")
+            instance, serializer.validated_data.get("selectedPermissions")
         )
         return super().perform_update(serializer)
 
@@ -1430,6 +1445,79 @@ class RoleViewSet(TenantModelViewSet):
         role.save(update_fields=["is_active", "updated_at"])
         self.write_audit("deactivate", role, description=f"Role '{role.name}' deactivated")
         return Response(self.get_serializer(role).data)
+
+class DepartmentViewSet(TenantModelViewSet):
+    """Administration -> Departments (``/api/v1/admin/departments/``).
+
+    Any tenant user with a role may list departments -- the user form, task
+    masters, stage tasks and task allocation all offer them as a picker. Those
+    who maintain staff or the CRM pipeline may add / rename / deactivate /
+    delete one, so a department can be created inline where it is needed.
+    """
+
+    queryset = Department.objects.all()
+    serializer_class = DepartmentSerializer
+    audit_entity_type = "Department"
+    audit_label_field = "name"
+    search_fields = ["name", "description"]
+    ordering_fields = ["name", "created_at", "updated_at"]
+    ordering = ["name"]
+    filter_map = {"isActive": "is_active"}
+    status_field = None
+    permission_map = {
+        "write": [("manage_roles", "create_staff", "edit_staff", "manage_pipeline")],
+    }
+
+    #: Free-text ``department`` columns that hold a department *name*; a
+    #: rename is carried over to them so nothing is orphaned.
+    _NAME_REFERENCES = (
+        ("accounts", "User"),
+        ("crm", "MasterTask"),
+        ("crm", "StageTask"),
+    )
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        status_param = (self.request.query_params.get("status") or "").strip().lower()
+        if status_param == "active":
+            queryset = queryset.filter(is_active=True)
+        elif status_param == "inactive":
+            queryset = queryset.filter(is_active=False)
+        return queryset
+
+    def _referencing_querysets(self, client_id, name):
+        from django.apps import apps as django_apps
+
+        for app_label, model_name in self._NAME_REFERENCES:
+            try:
+                model = django_apps.get_model(app_label, model_name)
+            except LookupError:
+                continue
+            rows = model.objects.filter(client_id=client_id, department__iexact=name)
+            if hasattr(model, "deleted_at"):
+                rows = rows.filter(deleted_at__isnull=True)
+            yield model, rows
+
+    def after_update(self, instance, before):
+        old_name = (before or {}).get("name")
+        if old_name and old_name != instance.name:
+            for _model, rows in self._referencing_querysets(instance.client_id, old_name):
+                rows.update(department=instance.name)
+
+    def check_delete_allowed(self, department):
+        in_use = User.objects.filter(
+            client_id=department.client_id,
+            department__iexact=department.name,
+            deleted_at__isnull=True,
+        ).count()
+        if in_use:
+            raise Conflict(
+                f"{in_use} user{'s' if in_use != 1 else ''} still belong to this department.",
+                code=Codes.IN_USE,
+                detail="Move them to another department (or deactivate this one) first.",
+                payload={"userCount": in_use},
+            )
+
 
 class PermissionCatalogueView(APIView):
     """``GET /admin/permissions/`` -- modules -> groups -> permissions."""
