@@ -14,6 +14,14 @@ import KpiCard from '../../components/ui/KpiCard';
 import { hrmsApi } from '../../services/hrmsApi';
 import { useAppStore } from '../../stores/appStore';
 import { describeError } from '../../services/resourceSync';
+import { exportTable } from '../../services/exportUtils';
+import { appAlert } from '../../components/ui/useAsyncConfirm';
+
+const EXPORT_FORMATS = [
+  { key: 'csv', label: 'CSV' },
+  { key: 'xlsx', label: 'XLSX' },
+  { key: 'pdf', label: 'PDF' },
+];
 
 const inputCls =
   'h-9 px-3 bg-card border border-border rounded-lg text-[13px] text-text focus:outline-none focus:border-blue-500';
@@ -90,7 +98,10 @@ export default function AttendanceReportPage() {
     return Array.from(set).sort();
   }, [knownDepartments, department]);
 
-  const exportCsv = () => {
+  const [exporting, setExporting] = useState('');
+
+  const handleExport = async (format) => {
+    if (exporting) return;
     const headers = [
       'Staff Name',
       'Email',
@@ -105,33 +116,38 @@ export default function AttendanceReportPage() {
       'Overtime Hours',
       'Attendance %',
     ];
-    const lines = [
-      headers.join(','),
-      ...rows.map((r) =>
-        [
-          `"${String(r.employeeName || '').replace(/"/g, '""')}"`,
-          `"${String(r.employeeEmail || '').replace(/"/g, '""')}"`,
-          `"${String(r.department || '').replace(/"/g, '""')}"`,
-          r.present,
-          r.late,
-          r.halfDay,
-          r.absent,
-          r.onLeave,
-          r.totalWorkingHours,
-          r.avgWorkingHours,
-          r.overtimeHours,
-          `${r.attendancePercent}%`,
-        ].join(',')
-      ),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `attendance-report-${fromDate}-to-${toDate}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    const tableRows = rows.map((r) => [
+      r.employeeName || '',
+      r.employeeEmail || '',
+      r.department || '',
+      r.present ?? 0,
+      r.late ?? 0,
+      r.halfDay ?? 0,
+      r.absent ?? 0,
+      r.onLeave ?? 0,
+      r.totalWorkingHours ?? 0,
+      r.avgWorkingHours ?? 0,
+      r.overtimeHours ?? 0,
+      `${r.attendancePercent ?? 0}%`,
+    ]);
+    setExporting(format);
+    try {
+      await exportTable(format, {
+        filename: `attendance-report-${fromDate}-to-${toDate}`,
+        title: 'Attendance Report',
+        subtitle: `${fromDate} to ${toDate}`,
+        headers,
+        rows: tableRows,
+        sheetName: 'Attendance Report',
+      });
+    } catch (err) {
+      appAlert({ title: 'Export failed', message: err?.message || `Could not create the ${format.toUpperCase()} file.` });
+    } finally {
+      setExporting('');
+    }
   };
+
+  const exportDisabled = loading || rangeInvalid || rows.length === 0 || Boolean(exporting);
 
   return (
     <section className="w-full space-y-4">
@@ -153,14 +169,27 @@ export default function AttendanceReportPage() {
             >
               <RefreshCw size={14} /> Refresh
             </button>
-            <button
-              type="button"
-              onClick={exportCsv}
-              disabled={loading || rangeInvalid || rows.length === 0}
-              className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+            <div
+              className="inline-flex items-center h-9 rounded-xl border border-border bg-card overflow-hidden whitespace-nowrap"
+              role="group"
+              aria-label="Export attendance report"
             >
-              <Download size={14} /> Export CSV
-            </button>
+              <span className="inline-flex items-center h-full pl-3 pr-1.5 text-xs font-semibold text-text-secondary gap-1.5">
+                <Download size={14} className="text-primary" /> Export
+              </span>
+              {EXPORT_FORMATS.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => handleExport(f.key)}
+                  disabled={exportDisabled}
+                  title={`Download ${f.label}`}
+                  className="h-full px-3 border-l border-border text-xs font-semibold text-text hover:bg-soft transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  {exporting === f.key ? '…' : f.label}
+                </button>
+              ))}
+            </div>
           </div>
         }
       />

@@ -655,7 +655,6 @@ export default function CRMReportsPage() {
             <ReportBlock
               title="Conversion Summary"
               subtitle="Key conversion metrics"
-              actions={<ExportButtons onExport={exportConversion} />}
               columns={['Metric', 'Value']}
               rows={conversionTableRows}
               empty="No leads available yet."

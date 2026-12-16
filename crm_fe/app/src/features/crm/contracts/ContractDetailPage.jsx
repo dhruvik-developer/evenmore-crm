@@ -38,6 +38,14 @@ import {
   getContractDisplayStatus,
 } from '../../../services/contractService';
 
+/** `YYYY-MM-DD` of the day after `isoDate` (local calendar, no TZ shift). */
+function nextIsoDay(isoDate) {
+  const [y, m, d] = String(isoDate).split('-').map(Number);
+  if (!y || !m || !d) return undefined;
+  const next = new Date(y, m - 1, d + 1);
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
+}
+
 function statusTone(status) {
   if (/^(active|accepted)$/i.test(status)) return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
   if (/expiring/i.test(status)) return 'bg-amber-50 text-amber-700 border border-amber-200';
@@ -529,6 +537,7 @@ export default function ContractDetailPage() {
   }
 
   function openRenew() {
+    if (!canRenewContract) return;
     setFormError('');
     setRenew({ startDate: contract.endDate || '', endDate: '', amount: contract.amount ?? '' });
     setRenewOpen(true);
@@ -536,23 +545,56 @@ export default function ContractDetailPage() {
 
   async function submitRenew(event) {
     event.preventDefault();
-    if (busy) return;
-    setBusy(true);
+    if (busy || !canRenewContract) return;
     setFormError('');
+    if (!contract.dealId || !deal) {
+      setFormError('This contract is not linked to a deal, so it cannot be renewed. Link it to a deal first.');
+      return;
+    }
+    if (!renew.startDate || !renew.endDate) {
+      setFormError('New start date and end date are required.');
+      return;
+    }
+    if (renew.endDate <= renew.startDate) {
+      setFormError('New end date must be after the new start date.');
+      return;
+    }
+    setBusy(true);
+    let renewed = null;
     try {
-      const renewed = await createContract({
+      renewed = await createContract({
         dealId: contract.dealId, customerId: contract.customerId, customer: contract.customer, contractType: contract.contractType,
         amount: renew.amount, startDate: renew.startDate, endDate: renew.endDate,
         description: contract.description, terms: contract.terms, template: contract.template,
         status: 'Active',
       });
+    } catch (failure) {
+      setFormError(describeError(failure) || 'The renewal could not be created.');
+      setBusy(false);
+      return;
+    }
+    try {
       await updateContract(contract.dealId, contract.id, { status: 'Closed' });
-      await appendDealActivity(contract.dealId, `Contract ${contract.contractNumber} renewed as ${renewed.contractNumber}.`);
-      setRenewOpen(false);
-      setNotice(`Contract renewed as ${renewed.contractNumber}.`);
-      navigate(`/crm/contracts/${encodeURIComponent(renewed.id)}`);
-    } catch (failure) { setFormError(describeError(failure)); }
-    finally { setBusy(false); }
+    } catch (closeFailure) {
+      // Renewal is all-or-nothing: without closing the original, undo the new
+      // contract so two active contracts never cover the same deal.
+      const reason = describeError(closeFailure) || 'unknown error';
+      try {
+        await deleteContract(contract.dealId, renewed.id);
+        setFormError(`Renewal cancelled: the original contract could not be closed (${reason}). No changes were saved.`);
+      } catch {
+        setRenewOpen(false);
+        setError(`Renewal ${renewed.contractNumber} was created, but ${contract.contractNumber} could not be closed (${reason}). Close ${contract.contractNumber} manually to avoid two active contracts.`);
+        refresh({ keepError: true });
+      }
+      setBusy(false);
+      return;
+    }
+    await appendDealActivity(contract.dealId, `Contract ${contract.contractNumber} renewed as ${renewed.contractNumber}.`);
+    setRenewOpen(false);
+    setBusy(false);
+    setNotice(`Contract renewed as ${renewed.contractNumber}.`);
+    navigate(`/crm/contracts/${encodeURIComponent(renewed.id)}`);
   }
 
   async function handleDelete() {
@@ -647,6 +689,15 @@ export default function ContractDetailPage() {
   const isTerminalStatus = /^(closed|cancelled)$/i.test(contract.status || '');
   const workflowLocked = /^(accepted|declined|cancelled|closed)$/i.test(contract.status || '');
   const canCloseContract = canManageContracts && !isTerminalStatus;
+  const isRenewBlockedStatus = /^(closed|cancelled|declined)$/i.test(contract.status || '');
+  const canRenewContract = canManageContracts && !isRenewBlockedStatus && Boolean(contract.dealId);
+  const renewTitle = canRenewContract
+    ? 'Renew this contract'
+    : !canManageContracts
+      ? 'You do not have permission to renew contracts'
+      : isRenewBlockedStatus
+        ? `Contract is ${contract.status}`
+        : 'Link this contract to a deal before renewing';
 
   const infoRows = [
     ['Contract Number', contract.contractNumber],
@@ -716,7 +767,9 @@ export default function ContractDetailPage() {
               <summary className="btn-outline btn-sm cursor-pointer list-none"><MoreHorizontal size={15} /> More</summary>
               <div className="absolute z-10 top-full right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs">
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openEdit(); }}><Pencil size={14} /> Edit Contract</button>
-                <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openRenew(); }}><RefreshCw size={14} /> Renew Contract</button>
+                {canRenewContract && (
+                  <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openRenew(); }}><RefreshCw size={14} /> Renew Contract</button>
+                )}
                 {canCloseContract && (
                   <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openCloseContract}><CheckCircle2 size={14} /> Close Contract</button>
                 )}
@@ -898,7 +951,7 @@ export default function ContractDetailPage() {
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={() => printContract(contract, deal)}><Printer size={14} /> Print</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={openEmailModal}><Mail size={14} /> Send Email</button>
                     <button type="button" className="btn-outline btn-sm justify-start" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
+                    <button type="button" className="btn-outline btn-sm justify-start disabled:opacity-50 disabled:cursor-not-allowed" disabled={!canRenewContract} title={renewTitle} onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
                     <button type="button" className="btn-outline btn-sm justify-start disabled:opacity-50 disabled:cursor-not-allowed" disabled={!canCloseContract} title={canCloseContract ? 'Close this contract' : (isTerminalStatus ? `Contract is already ${contract.status}` : 'You do not have permission to close contracts')} onClick={openCloseContract}><X size={14} /> Close Contract</button>
                   </div>
                 </Panel>
@@ -1121,7 +1174,7 @@ export default function ContractDetailPage() {
             </label>
             <label className="space-y-1.5 font-semibold text-slate-600">
               New End Date *
-              <input type="date" required value={renew.endDate} onChange={(e) => setRenew({ ...renew, endDate: e.target.value })} className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400" />
+              <input type="date" required min={renew.startDate ? nextIsoDay(renew.startDate) : undefined} value={renew.endDate} onChange={(e) => setRenew({ ...renew, endDate: e.target.value })} className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400" />
 
             </label>
           </div>

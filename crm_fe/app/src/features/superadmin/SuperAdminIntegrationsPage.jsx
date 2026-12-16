@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Plus,
@@ -179,17 +179,23 @@ export default function SuperAdminIntegrationsPage() {
     }
   }, [search, providerFilter, statusFilter]);
 
+  // Only the latest request may update the panel: switching tenants quickly
+  // must not let a slower, older response overwrite the new tenant's data.
+  const tenantRequestRef = useRef(0);
   const loadTenantIntegrations = useCallback(async (clientId) => {
+    const requestId = ++tenantRequestRef.current;
     setTenantLoading(true);
     try {
       const res = await superadminService.listTenantIntegrations(clientId);
+      if (requestId !== tenantRequestRef.current) return;
       const list = res.results || res.data || res || [];
       setTenantIntegrations(Array.isArray(list) ? list : []);
       setTenantAllowed(Array.isArray(res.allowedIntegrations) ? res.allowedIntegrations : []);
     } catch (err) {
+      if (requestId !== tenantRequestRef.current) return;
       setError(err?.message || 'Failed to load tenant integrations.');
     } finally {
-      setTenantLoading(false);
+      if (requestId === tenantRequestRef.current) setTenantLoading(false);
     }
   }, []);
 
@@ -203,23 +209,27 @@ export default function SuperAdminIntegrationsPage() {
     loadAllIntegrations();
   };
 
+  // The `?tenant=` URL param is the single source of truth for which tenant
+  // is open; selecting a tenant only writes the URL and the effect below
+  // loads it, so state and URL can never race each other.
+  const paramTenantId = searchParams.get('tenant') || '';
+
   const openTenant = useCallback((tenant) => {
+    if (!tenant?.id) return;
+    // Show the heading straight away (also covers tenants not in the list).
     setSelectedTenant(tenant);
-    if (tenant?.id) {
-      setSearchParams({ tenant: tenant.id }, { replace: true });
-      loadTenantIntegrations(tenant.id);
-    }
-  }, [loadTenantIntegrations, setSearchParams]);
+    setSearchParams({ tenant: String(tenant.id) }, { replace: true });
+  }, [setSearchParams]);
 
   useEffect(() => {
-    const paramTenantId = searchParams.get('tenant');
-    if (paramTenantId && tenants.length > 0 && selectedTenant?.id !== paramTenantId) {
-      const match = tenants.find((t) => String(t.id) === String(paramTenantId));
-      if (match) {
-        openTenant(match);
-      }
+    if (!paramTenantId) {
+      setSelectedTenant(null);
+      return;
     }
-  }, [searchParams, tenants, selectedTenant?.id, openTenant]);
+    const match = tenants.find((t) => String(t.id) === paramTenantId);
+    if (match) setSelectedTenant(match);
+    loadTenantIntegrations(paramTenantId);
+  }, [paramTenantId, tenants, loadTenantIntegrations]);
 
   const isProviderSubscribed = (providerKey) => {
     if (!selectedTenant) return true;
@@ -257,11 +267,12 @@ export default function SuperAdminIntegrationsPage() {
         is_active: true,
         subscribe_tenant: assignModal.subscribeTenant,
       });
-      const targetTenant = tenants.find((t) => t.id === assignModal.tenantId) || selectedTenant;
+      const targetTenant = tenants.find((t) => String(t.id) === String(assignModal.tenantId)) || selectedTenant;
       setAssignModal((prev) => ({ ...prev, open: false }));
       if (targetTenant) {
-        setSelectedTenant(targetTenant);
-        loadTenantIntegrations(targetTenant.id);
+        openTenant(targetTenant);
+        // Same tenant already open: the URL does not change, so reload here.
+        if (String(targetTenant.id) === paramTenantId) loadTenantIntegrations(targetTenant.id);
       }
       loadAllIntegrations();
     } catch (err) {
@@ -449,14 +460,11 @@ export default function SuperAdminIntegrationsPage() {
           </div>
           <div className="flex items-center gap-2">
             <select
-              value={selectedTenant?.id || ''}
+              value={paramTenantId}
               onChange={(e) => {
-                const t = tenants.find((c) => c.id === e.target.value);
+                const t = tenants.find((c) => String(c.id) === String(e.target.value));
                 if (t) openTenant(t);
-                else {
-                  setSelectedTenant(null);
-                  setSearchParams({}, { replace: true });
-                }
+                else setSearchParams({}, { replace: true });
               }}
               className="px-3 py-1.5 rounded-xl border border-border bg-card text-text text-xs font-medium focus:outline-none focus:border-primary"
             >

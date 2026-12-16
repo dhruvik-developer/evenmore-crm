@@ -377,9 +377,13 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
   };
   const notifyFailure = (failure) => onNotify(describeError(failure) || 'Unable to save changes.');
   const memberId = (name) => teamMembers.find((m) => String(m.name || '').trim().toLowerCase() === String(name || '').trim().toLowerCase())?.id;
-  /** Save fields on the deal row and log what changed on its activity feed. */
-  function save(patch, title) {
-    onUpdate(patch);
+  /**
+   * Save fields on the deal row and log what changed on its activity feed.
+   * Resolves once the server accepted the change and rejects with its error,
+   * so callers never report success for a save that did not persist.
+   */
+  async function save(patch, title) {
+    await onUpdate(patch);
     pushDealActivity(deal.id, { type: 'deal-updated', title })
       .then(loadActivities)
       .catch((err) => console.warn('[CRM] deal activity not saved:', err?.message || err));
@@ -393,7 +397,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
         const taxRate = Number(editor.taxRate || 0);
         const subtotal = dealTotals(products).subtotal;
         if (!Number.isFinite(discount) || discount < 0 || discount > subtotal || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) throw new Error('Discount must be within the subtotal and tax must be between 0 and 100%.');
-        save({ discount, taxRate, price: dealTotals(products, discount, taxRate).total }, 'Discount and tax updated');
+        await save({ discount, taxRate, price: dealTotals(products, discount, taxRate).total }, 'Discount and tax updated');
         setEditor(null);
         return;
       }
@@ -424,11 +428,11 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
           // A product of the source lead is edited on the lead, where it lives.
           await useLeadDetailStore.getState().update(sourceLeadId, 'products', current.leadProductId, { name: item.name, itemId: item.itemId || undefined, qty: item.qty, price: item.rate });
           const totals = dealTotals(products.map((product) => (product.id === item.id ? item : product)), deal.discount, deal.taxRate);
-          save({ discount: totals.discount, price: totals.total }, 'Lead product and deal value updated');
+          await save({ discount: totals.discount, price: totals.total }, 'Lead product and deal value updated');
         } else {
           const updatedOwn = editor.id ? ownProducts.map((product) => (product.id === editor.id ? item : product)) : [...ownProducts, item];
           const totals = dealTotals([...updatedOwn, ...leadProducts], deal.discount, deal.taxRate);
-          save({ products: updatedOwn, discount: totals.discount, price: totals.total }, 'Products and deal value updated');
+          await save({ products: updatedOwn, discount: totals.discount, price: totals.total }, 'Products and deal value updated');
         }
         setTab('Products');
       } else if (editor.type === 'Contract') {
@@ -442,7 +446,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
         onNotify('Contract draft saved');
         setTab('Related');
       } else if (editor.type === 'Summary') {
-        save({ description: title }, 'Summary updated');
+        await save({ description: title }, 'Summary updated');
       } else {
         await pushDealActivity(deal.id, { type: editor.activityType || 'Note Added', title, description: editor.description || '' });
         await loadActivities();
@@ -461,7 +465,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
       // Stored as an uploaded file; the deal keeps only the reference.
       const fileId = await uploadFileToBackend(file, file.name, 'crm_lead');
       if (!fileId) throw new Error('Sign in to upload documents.');
-      save({ documents: [...dealDocuments, { id: fileId, fileId, name: file.name, size: file.size, mimeType: file.type, uploadedBy: actor, createdAt: new Date().toISOString() }] }, `Document added: ${file.name}`);
+      await save({ documents: [...dealDocuments, { id: fileId, fileId, name: file.name, size: file.size, mimeType: file.type, uploadedBy: actor, createdAt: new Date().toISOString() }] }, `Document added: ${file.name}`);
     } catch (failure) { notifyFailure(failure); }
   }
   function removeRecord() {
@@ -471,16 +475,16 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
         const totals = dealTotals(remaining, deal.discount, deal.taxRate);
         if (removal.item._fromLead && sourceLeadId != null) {
           useLeadDetailStore.getState().remove(sourceLeadId, 'products', removal.item.leadProductId).catch(notifyFailure);
-          save({ discount: totals.discount, price: totals.total }, 'Product removed from source lead');
+          save({ discount: totals.discount, price: totals.total }, 'Product removed from source lead').catch(notifyFailure);
         } else {
-          save({ products: remaining.filter((item) => !item._fromLead), discount: totals.discount, price: totals.total }, 'Product removed');
+          save({ products: remaining.filter((item) => !item._fromLead), discount: totals.discount, price: totals.total }, 'Product removed').catch(notifyFailure);
         }
       } else if (removal.type === 'Document') {
         if (removal.item._fromLead && sourceLeadId != null) {
           useLeadDetailStore.getState().remove(sourceLeadId, 'files', removal.item.id).catch(notifyFailure);
           onNotify('Document removed');
         } else {
-          save({ documents: dealDocuments.filter((item) => item.id !== removal.item.id) }, 'Document removed');
+          save({ documents: dealDocuments.filter((item) => item.id !== removal.item.id) }, 'Document removed').catch(notifyFailure);
         }
       } else {
         useCrmStore.getState().deleteTask(removal.item.id).catch(notifyFailure);

@@ -245,17 +245,18 @@ export default function MasterTasksPage() {
 
   function submitForm(e) {
     e.preventDefault();
-    if (!form.name.trim()) {
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
       setFormError('Task name is required.');
       return;
     }
     if (editingId) {
-      commitTasks((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...form, name: form.name.trim(), dueIn: Number(form.dueIn) || 0 } : t)));
+      commitTasks((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...form, name: trimmedName, title: trimmedName, dueIn: Number(form.dueIn) || 0 } : t)));
     } else {
       const maxOrder = tasks.reduce((m, t) => Math.max(m, t.order || 0), 0);
       commitTasks((prev) => [
         ...prev,
-        { id: `mt-${Date.now()}`, order: maxOrder + 1, ...form, name: form.name.trim(), dueIn: Number(form.dueIn) || 0 },
+        { id: `mt-${Date.now()}`, order: maxOrder + 1, ...form, name: trimmedName, title: trimmedName, dueIn: Number(form.dueIn) || 0 },
       ]);
     }
     setModalOpen(false);
@@ -268,7 +269,7 @@ export default function MasterTasksPage() {
     const maxOrder = tasks.reduce((m, t) => Math.max(m, t.order || 0), 0);
     // A copy joins the library only: carrying the stages over would have the
     // server create stage tasks for it, i.e. duplicate tasks on every lead.
-    const copy = { ...src, id: `mt-${Date.now()}`, order: maxOrder + 1, name: `${src.name} Copy`, stages: [], inTaskRoles: false };
+    const copy = { ...src, id: `mt-${Date.now()}`, order: maxOrder + 1, name: `${src.name} Copy`, title: `${src.name} Copy`, stages: [], inTaskRoles: false };
     commitTasks((prev) => [...prev, copy]);
     setMenuId(null);
   }

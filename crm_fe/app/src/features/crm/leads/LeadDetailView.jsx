@@ -1323,6 +1323,13 @@ function FilesTab({ lead, onCountsChange, onActivity }) {
     setViewFile(file);
   }
 
+  // PDFs preview inline (the file endpoint serves them framable, same origin).
+  const viewFileUrl = viewFile ? (viewFile.downloadUrl || viewFile.preview || '') : '';
+  const viewFileIsPdf = Boolean(viewFile) && (
+    [viewFile.mimeType, viewFile.contentType, viewFile.type].some((t) => String(t || '').toLowerCase() === 'application/pdf')
+    || /\.pdf$/i.test(String(viewFile.name || viewFile.fileName || ''))
+  );
+
   function handleDownloadFile(file) {
     const url = file.downloadUrl || file.preview;
     if (!url) return;
@@ -1383,10 +1390,14 @@ function FilesTab({ lead, onCountsChange, onActivity }) {
       </div>
       {viewFile && (
         <div className="modal-overlay" role="presentation" onClick={() => setViewFile(null)}>
-          <div className="card p-4" style={{ maxWidth: 560, width: '90%' }} onClick={(e) => e.stopPropagation()}>
+          <div className="card p-4" style={{ maxWidth: viewFileIsPdf ? 860 : 560, width: '90%' }} onClick={(e) => e.stopPropagation()}>
             <h4 className="font-bold text-sm">{viewFile.name}</h4>
             <p className="text-xs text-slate-500">{viewFile.description}</p>
-            {viewFile.preview && <img src={viewFile.preview} alt={viewFile.name} style={{ width: '100%', borderRadius: 8, marginTop: 8 }} />}
+            {viewFileIsPdf && viewFileUrl ? (
+              <iframe src={viewFileUrl} title={viewFile.name} className="w-full rounded-lg mt-2 border border-slate-200" style={{ height: '70vh' }} />
+            ) : (
+              viewFile.preview && <img src={viewFile.preview} alt={viewFile.name} style={{ width: '100%', borderRadius: 8, marginTop: 8 }} />
+            )}
             <div className="flex justify-end gap-2" style={{ marginTop: 12 }}>
               <button type="button" className="btn-ghost btn-sm" onClick={() => setViewFile(null)}>Close</button>
               <button type="button" className="btn-primary btn-sm" onClick={() => handleDownloadFile(viewFile)}>Download</button>

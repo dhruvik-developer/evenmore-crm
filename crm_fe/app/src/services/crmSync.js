@@ -402,7 +402,8 @@ export const CRM_RESOURCES = {
   masterTasks: {
     path: '/crm/master-tasks/',
     toApi: (t) => compact({
-      title: t.title || t.name,
+      // `name` is what the page edits; `title` may be a stale copy from the server.
+      title: t.name || t.title,
       description: t.description || undefined,
       role: t.role || t.assigneeRole || undefined,
       department: t.department || undefined,
