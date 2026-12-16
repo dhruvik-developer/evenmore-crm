@@ -353,3 +353,23 @@ class TenantCurrencyTests(TestCase):
         self.assertEqual(profile.json()["currency"], "EUR")
         with bypass_rls_context():
             self.assertEqual(CompanyProfile.objects.get(client=tenant).currency, "EUR")
+
+    def test_migration_backfills_inr_profiles_of_non_inr_tenants(self):
+        from apps.core.models import CompanyProfile
+        from apps.core.tenancy import bypass_rls_context
+
+        migration = importlib.import_module("apps.core.migrations.0003_sync_company_profile_currency")
+        with bypass_rls_context():
+            usd = Client.objects.create(slug="usd-co", name="USD Co", currency="USD")
+            eur = Client.objects.create(slug="eur-co", name="EUR Co", currency="EUR")
+            inr = Client.objects.create(slug="inr-co", name="INR Co", currency="INR")
+            CompanyProfile.objects.create(client=usd, legal_name="USD Co", currency="INR")
+            CompanyProfile.objects.create(client=eur, legal_name="EUR Co", currency="GBP")
+            CompanyProfile.objects.create(client=inr, legal_name="INR Co", currency="INR")
+
+            migration.sync_currency(django_apps, None)
+
+            currency = dict(CompanyProfile.objects.values_list("client__slug", "currency"))
+        self.assertEqual(currency["usd-co"], "USD")  # stale INR default fixed
+        self.assertEqual(currency["eur-co"], "GBP")  # explicit choice kept
+        self.assertEqual(currency["inr-co"], "INR")
