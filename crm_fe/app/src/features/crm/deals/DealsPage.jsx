@@ -45,6 +45,7 @@ import {
 
 import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
 import { useCrmStore } from '../../../stores/crmStore';
+import { isServerId } from '../../../services/resourceSync';
 import { useERP } from '../../../context/ERPContext';
 import { useAppStore } from '../../../stores/appStore';
 import { sessionCan } from '../../../services/lazyModules';
@@ -840,10 +841,19 @@ export default function DealsPage() {
         if (!linkedDeal && (!crmStatus.loaded || crmStatus.loading || dealsRefreshing)) {
           return <PageLoadingSkeleton />;
         }
-        return <DealDetailView key={linkedDealId} deal={linkedDeal} initialTab={searchParams.get('tab') || undefined} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={(patch) => {
-        const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
-        setDeals(updated);
-        saveDeals(updated);
+        return <DealDetailView key={linkedDealId} deal={linkedDeal} initialTab={searchParams.get('tab') || undefined} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={async (patch) => {
+        const current = loadDeals().find((item) => String(item.id) === linkedDealId);
+        if (!current) throw new Error('Deal was not found.');
+        if (!isServerId(current.id)) {
+          // Not on the server yet: the collection sync creates it.
+          const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
+          setDeals(updated);
+          await saveDeals(updated);
+          return;
+        }
+        // Patch the one deal and let the error reach the editor; the store
+        // applies the server copy (or rolls back) and `deals` mirrors it.
+        return useCrmStore.getState().updateRecord('deals', current.id, { ...current, ...patch });
       }} onDuplicate={(deal) => {
         const copy = buildDeal({ name: `${deal.name} (copy)`, client: deal.client, phone: deal.phone, price: deal.price, product: deal.product, products: deal.products, source: deal.source, assignedUser: deal.assignedUser, team: deal.team, description: deal.description, stage: 'Draft', createdAt: new Date().toISOString() }, `dl-${crypto.randomUUID()}`);
         const updated = [copy, ...loadDeals()];

@@ -195,7 +195,9 @@ export default function SuperAdminPlansPage() {
       if (!featuresMap[f.key]) return sum;
       return sum + Number(pricesMap[f.key] ?? f.defaultPrice ?? 0);
     }, 0);
-    return { priceMonthly: monthly, priceYearly: monthly * 10 };
+    // Round to cents so fractional prices (e.g. 9.99) do not drift into float noise.
+    const roundCents = (n) => Math.round(n * 100) / 100;
+    return { priceMonthly: roundCents(monthly), priceYearly: roundCents(monthly * 10) };
   };
 
   const toggleFeature = (key) => {
@@ -550,6 +552,7 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
+                    step="0.01"
                     value={form.priceMonthly}
                     onChange={(e) => setForm({ ...form, priceMonthly: Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
@@ -562,6 +565,7 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
+                    step="0.01"
                     value={form.priceYearly}
                     onChange={(e) => setForm({ ...form, priceYearly: Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
@@ -586,6 +590,7 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
+                    step="0.01"
                     disabled={Number(form.maxUsers) === 0}
                     value={Number(form.maxUsers) === 0 ? 0 : form.pricePerExtraUser}
                     onChange={(e) =>
@@ -696,6 +701,7 @@ export default function SuperAdminPlansPage() {
                                 <input
                                   type="number"
                                   min="0"
+                                  step="0.01"
                                   value={form.featurePrices[f.key] ?? defaultPriceIn(f, form.currency)}
                                   onChange={(e) => updateFeaturePrice(f.key, e.target.value)}
                                   className="w-16 px-2 py-1 text-xs font-semibold rounded-lg border border-border bg-card text-text text-right"

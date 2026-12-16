@@ -15,7 +15,6 @@ import { completeTaskWithOutcome, resolveLeadForTask, NEXT_ACTION_LABELS } from 
 import CompleteTaskModal from './CompleteTaskModal';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
-import { describeError } from '../../../services/crmSync';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { computeCrmKpis } from '../common/crmKpis';
 import { isTaskOpen, isTaskOverdue, taskDisplayStatus } from '../common/crmTaskStatus';
@@ -38,7 +37,6 @@ export default function TasksPage() {
       expected: formatCurrency(k.revenueExpected, currency),
     };
   }, [leads, tasks, deals]);
-  const updateTask = useCrmStore((s) => s.updateTask);
   const permissions = useAppStore((s) => s.permissions) || [];
   const canViewTasks = ['view_all_crm_tasks', 'view_own_crm_tasks', '*'].some((code) => permissions.includes(code));
   const [activeStatus, setActiveStatus] = useState('All');
@@ -58,17 +56,9 @@ export default function TasksPage() {
   ];
 
   function toggleComplete(task) {
-    if (task.status === 'Completed') {
-      // Re-opening is an ordinary edit; completing goes through the modal so
-      // the server can apply the outcome and next action.
-      updateTask(task.id, {
-        status: 'Open',
-        outcome: null,
-        nextAction: null,
-        completionNote: null,
-      }).catch((err) => console.warn('[CRM] task not reopened:', describeError(err)));
-      return;
-    }
+    // A completed task is final here; completing goes through the modal so
+    // the server can apply the outcome and next action.
+    if (task.status === 'Completed') return;
     const lead = resolveLeadForTask(task);
     setCompleteTarget({ task, lead });
   }
@@ -296,12 +286,13 @@ export default function TasksPage() {
           <button
             type="button"
             onClick={() => toggleComplete(row)}
-            title={row.status === 'Completed' ? 'Reopen task' : 'Complete task'}
-            aria-label={row.status === 'Completed' ? `Reopen task ${row.title || ''}` : `Complete task ${row.title || ''}`}
-            className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition cursor-pointer ${
+            disabled={row.status === 'Completed'}
+            title={row.status === 'Completed' ? 'Task completed' : 'Complete task'}
+            aria-label={row.status === 'Completed' ? 'Task completed' : `Complete task ${row.title || ''}`}
+            className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition ${
               row.status === 'Completed'
-                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
-                : 'bg-card text-muted border-border hover:bg-card-hover hover:text-emerald-600'
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 cursor-default'
+                : 'bg-card text-muted border-border hover:bg-card-hover hover:text-emerald-600 cursor-pointer'
             }`}
           >
             <CheckCircle2 size={15} />

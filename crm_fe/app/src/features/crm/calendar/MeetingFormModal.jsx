@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Calendar, Clock, Link2, MapPin, Phone, Trash2, Users, Video } from 'lucide-react';
 import { Modal } from '../../../components/ui/Modal';
+import { OptionSelect } from '../../../components/ui/OptionSelect';
 import { useCrmStore } from '../../../stores/crmStore';
 import { createMeeting, deleteMeeting, updateMeeting } from '../../../services/crmCalendarService';
 import { describeError } from '../../../services/crmSync';
@@ -73,6 +74,16 @@ export default function MeetingFormModal({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
+  // Recomputed whenever the modal opens, so it stays correct past midnight.
+  const today = useMemo(() => (isOpen ? toLocalDateStr(new Date()) : ''), [isOpen]);
+
+  const leadOptions = useMemo(
+    () => leads.map((l) => ({ value: l.id, label: l.company ? `${l.name} (${l.company})` : l.name })),
+    [leads],
+  );
+  const dealOptions = useMemo(() => deals.map((d) => ({ value: d.id, label: d.title })), [deals]);
+  const organizerOptions = useMemo(() => teamMembers.map((u) => ({ value: u.id, label: u.name })), [teamMembers]);
+
   useEffect(() => {
     if (isOpen) {
       setForm(buildInitialState(meeting, defaultDate));
@@ -113,6 +124,12 @@ export default function MeetingFormModal({
     }
     if (endDt <= startDt) {
       setError('End time must be after start time.');
+      return;
+    }
+    // New meetings cannot be booked in the past; existing ones stay editable
+    // (e.g. marking yesterday's meeting Completed).
+    if (!isEdit && startDt < new Date()) {
+      setError('Meetings cannot be scheduled in the past. Pick a future date and start time.');
       return;
     }
 
@@ -279,6 +296,7 @@ export default function MeetingFormModal({
             <input
               type="date"
               value={form.date}
+              min={!isEdit ? today : undefined}
               onChange={(e) => setForm((p) => ({ ...p, date: e.target.value }))}
               className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-text outline-none focus:border-primary"
               required
@@ -342,35 +360,27 @@ export default function MeetingFormModal({
             <label className="mb-1.5 block text-xs font-semibold text-text-secondary">
               Related Lead (Optional)
             </label>
-            <select
+            <OptionSelect
               value={form.leadId}
-              onChange={(e) => setForm((p) => ({ ...p, leadId: e.target.value }))}
-              className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-text outline-none focus:border-primary"
-            >
-              <option value="">-- None --</option>
-              {leads.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.name} {l.company ? `(${l.company})` : ''}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setForm((p) => ({ ...p, leadId: v }))}
+              options={leadOptions}
+              emptyLabel="-- None --"
+              searchPlaceholder="Search leads..."
+              aria-label="Related lead"
+            />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-text-secondary">
               Related Deal (Optional)
             </label>
-            <select
+            <OptionSelect
               value={form.dealId}
-              onChange={(e) => setForm((p) => ({ ...p, dealId: e.target.value }))}
-              className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-text outline-none focus:border-primary"
-            >
-              <option value="">-- None --</option>
-              {deals.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.title}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setForm((p) => ({ ...p, dealId: v }))}
+              options={dealOptions}
+              emptyLabel="-- None --"
+              searchPlaceholder="Search deals..."
+              aria-label="Related deal"
+            />
           </div>
         </div>
 
@@ -379,18 +389,14 @@ export default function MeetingFormModal({
             <label className="mb-1.5 block text-xs font-semibold text-text-secondary">
               Organizer
             </label>
-            <select
+            <OptionSelect
               value={form.organizerId}
-              onChange={(e) => setForm((p) => ({ ...p, organizerId: e.target.value }))}
-              className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-text outline-none focus:border-primary"
-            >
-              <option value="">Me (Current User)</option>
-              {teamMembers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.name}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => setForm((p) => ({ ...p, organizerId: v }))}
+              options={organizerOptions}
+              emptyLabel="Me (Current User)"
+              searchPlaceholder="Search team..."
+              aria-label="Organizer"
+            />
           </div>
 
           <div>
