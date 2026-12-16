@@ -28,6 +28,7 @@ import {
   KeyRound,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
+import { describeError } from '../../services/resourceSync';
 import { useAppStore } from '../../stores/appStore';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
@@ -41,6 +42,40 @@ import {
   normalizeCurrencyCode,
   roundCurrencyAmount,
 } from '../../utils/currencyUtils';
+
+/** `first_name` / `firstName` -> `First name`. */
+function humanizeField(key) {
+  const words = String(key).replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/**
+ * The API's specific reason for a failed request. A 400 carries its detail in
+ * `field_errors` while `message` is only the generic "Some fields need
+ * attention.", so every field error is listed, e.g.
+ * "Password: This password is too common."
+ */
+function formatApiError(err, fallback) {
+  const lines = [];
+  const walk = (value, path) => {
+    if (value == null || value === '') return;
+    if (Array.isArray(value)) {
+      value.forEach((item) => walk(item, path));
+      return;
+    }
+    if (typeof value === 'object') {
+      Object.entries(value).forEach(([key, nested]) => walk(nested, [...path, key]));
+      return;
+    }
+    const field = path.filter((key) => !/^(non_field_errors|__all__|detail|\d+)$/.test(key)).map(humanizeField).join(' ');
+    const line = field ? `${field}: ${value}` : String(value);
+    if (!lines.includes(line)) lines.push(line);
+  };
+  walk(err?.payload?.field_errors, []);
+  walk(err?.payload?.non_field_errors, []);
+  if (lines.length) return lines.join(' ');
+  return describeError(err) || fallback;
+}
 
 const STATUS_BADGE = {
   active: 'bg-emerald-500/10 text-success-text border-emerald-500/20',
@@ -247,7 +282,7 @@ export default function SuperAdminTenantsPage() {
         setCreateForm((prev) => ({ ...prev, plan_id: (activePlans[0] || pList[0]).id }));
       }
     } catch (err) {
-      setError(err?.message || 'Failed to load tenants.');
+      setError(formatApiError(err, 'Failed to load tenants.'));
     } finally {
       setLoading(false);
     }
@@ -265,7 +300,7 @@ export default function SuperAdminTenantsPage() {
       setRenewalRequests(Array.isArray(res?.results) ? res.results : []);
       setPendingRenewalCount(res?.pendingCount || 0);
     } catch (err) {
-      setError(err?.message || 'Failed to load renewal requests.');
+      setError(formatApiError(err, 'Failed to load renewal requests.'));
     } finally {
       setRenewalLoading(false);
     }
@@ -278,7 +313,7 @@ export default function SuperAdminTenantsPage() {
       await superadminService.approveRenewalRequest(reqItem.id, {});
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to confirm renewal request.');
+      setError(formatApiError(err, 'Failed to confirm renewal request.'));
     } finally {
       setProcessingRequestId(null);
     }
@@ -293,7 +328,7 @@ export default function SuperAdminTenantsPage() {
       });
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to decline renewal request.');
+      setError(formatApiError(err, 'Failed to decline renewal request.'));
     } finally {
       setProcessingRequestId(null);
     }
@@ -352,7 +387,7 @@ export default function SuperAdminTenantsPage() {
       setDetailPasswordSuccess(res?.detail || 'Password updated successfully.');
       setDetailPasswordForm((f) => ({ ...f, newPassword: '', confirmPassword: '' }));
     } catch (err) {
-      setDetailPasswordError(err?.message || 'Failed to update password.');
+      setDetailPasswordError(formatApiError(err, 'Failed to update password.'));
     } finally {
       setChangingDetailPassword(false);
     }
@@ -377,7 +412,7 @@ export default function SuperAdminTenantsPage() {
       setExtraTimeModalTenant(null);
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to update extra time.');
+      setError(formatApiError(err, 'Failed to update extra time.'));
     } finally {
       setSavingExtraTime(false);
     }
@@ -605,7 +640,7 @@ export default function SuperAdminTenantsPage() {
       setPlanModalTenant(null);
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to assign subscription plan.');
+      setError(formatApiError(err, 'Failed to assign subscription plan.'));
     } finally {
       setAssigning(false);
     }
@@ -620,7 +655,7 @@ export default function SuperAdminTenantsPage() {
       }
       await loadData();
     } catch (err) {
-      setError(err?.message || 'Failed to update tenant status.');
+      setError(formatApiError(err, 'Failed to update tenant status.'));
     }
   };
 
@@ -642,7 +677,7 @@ export default function SuperAdminTenantsPage() {
         roles: Array.isArray(roles) ? roles : [],
       });
     } catch (err) {
-      setError(err?.message || 'Failed to load tenant users.');
+      setError(formatApiError(err, 'Failed to load tenant users.'));
     }
   };
 
@@ -704,7 +739,7 @@ export default function SuperAdminTenantsPage() {
       setAddEmployeeForm({ name: '', email: '', password: '', phone: '', department: '', roleId: '', add_extra_seat: false });
       setAddEmployeeOpen(false);
     } catch (err) {
-      setAddEmployeeError(err?.message || 'Failed to add employee.');
+      setAddEmployeeError(formatApiError(err, 'Failed to add employee.'));
     } finally {
       setAddingEmployee(false);
     }
@@ -745,7 +780,7 @@ export default function SuperAdminTenantsPage() {
         });
       }
     } catch (err) {
-      setRoleError(err?.message || 'Failed to load tenant roles.');
+      setRoleError(formatApiError(err, 'Failed to load tenant roles.'));
       setRolesModal((prev) => ({ ...prev, loading: false }));
     }
   };
@@ -783,7 +818,7 @@ export default function SuperAdminTenantsPage() {
         roles: prev.roles.map((r) => (r.id === updated.id ? updated : r)),
       }));
     } catch (err) {
-      setRoleError(err?.message || 'Failed to update role.');
+      setRoleError(formatApiError(err, 'Failed to update role.'));
     } finally {
       setSavingRole(false);
     }
@@ -814,7 +849,7 @@ export default function SuperAdminTenantsPage() {
       setNewRoleForm({ name: '', description: '', permissions: [] });
       setNewRoleOpen(false);
     } catch (err) {
-      setRoleError(err?.message || 'Failed to create role.');
+      setRoleError(formatApiError(err, 'Failed to create role.'));
     } finally {
       setSavingRole(false);
     }
@@ -842,7 +877,7 @@ export default function SuperAdminTenantsPage() {
         });
       }
     } catch (err) {
-      setRoleError(err?.message || 'Failed to delete role.');
+      setRoleError(formatApiError(err, 'Failed to delete role.'));
     } finally {
       setSavingRole(false);
     }
@@ -867,7 +902,7 @@ export default function SuperAdminTenantsPage() {
         window.location.href = '/crm/dashboard';
       }
     } catch (err) {
-      setError(err?.message || 'Failed to switch into tenant workspace.');
+      setError(formatApiError(err, 'Failed to switch into tenant workspace.'));
     }
   };
 

@@ -24,13 +24,16 @@ function useUserOptions() {
   }, [members]);
 }
 
-/** Product names from the item master. */
+/** Same rule as LineItemEditor: inactive products are not offered for new leads. */
+const isActiveItem = (item) => item && item.isActive !== false && item.is_active !== false && item.status !== 'Inactive';
+
+/** Active product names from the item master. */
 function useProductOptions() {
   const { items } = useERP() || {};
   const planFeatures = useAppStore((s) => s.planFeatures);
   const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
   return useMemo(
-    () => (hasPartiesProducts ? [...new Set((items || []).map((item) => item?.name).filter(Boolean))] : []),
+    () => (hasPartiesProducts ? [...new Set((items || []).filter(isActiveItem).map((item) => item.name).filter(Boolean))] : []),
     [items, hasPartiesProducts],
   );
 }

@@ -74,8 +74,12 @@ export default function MeetingFormModal({
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
 
-  // Recomputed whenever the modal opens, so it stays correct past midnight.
-  const today = useMemo(() => (isOpen ? toLocalDateStr(new Date()) : ''), [isOpen]);
+  // "Now" for the pickers' lower bounds; refreshed when the modal opens and
+  // whenever the date changes, so it does not go stale while the form is open.
+  const { today, nowTime } = useMemo(() => {
+    const now = new Date();
+    return { today: isOpen ? toLocalDateStr(now) : '', nowTime: toLocalTimeStr(now) };
+  }, [isOpen, form.date]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const leadOptions = useMemo(
     () => leads.map((l) => ({ value: l.id, label: l.company ? `${l.name} (${l.company})` : l.name })),
@@ -128,8 +132,8 @@ export default function MeetingFormModal({
     }
     // New meetings cannot be booked in the past; existing ones stay editable
     // (e.g. marking yesterday's meeting Completed).
-    if (!isEdit && startDt < new Date()) {
-      setError('Meetings cannot be scheduled in the past. Pick a future date and start time.');
+    if (!isEdit && startDt.getTime() < Date.now()) {
+      setError('Cannot schedule a meeting in the past. Pick a future date and start time.');
       return;
     }
 
@@ -309,6 +313,7 @@ export default function MeetingFormModal({
             <input
               type="time"
               value={form.startTime}
+              min={!isEdit && form.date === today ? nowTime : undefined}
               onChange={(e) => setForm((p) => ({ ...p, startTime: e.target.value }))}
               className="w-full rounded-lg border border-border bg-card px-3 py-2 text-sm text-text outline-none focus:border-primary"
               required

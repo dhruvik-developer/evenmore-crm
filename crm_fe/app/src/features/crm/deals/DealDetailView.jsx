@@ -17,8 +17,9 @@ import { uploadFileToBackend } from '../../../services/fileUploadService';
 import { inventoryService } from '../../../services/domainServices';
 import { hasPlanFeature } from '../../../utils/navAccess';
 import { toISODate } from '../../../utils/dateUtils';
+import { formatTenantAmount, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
-const money = (value) => `₹ ${Number(value || 0).toLocaleString('en-IN')}`;
+const money = (value) => formatTenantAmount(value, { maxDecimals: 3 });
 const date = (value) => {
   if (!value) return 'Not specified';
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
@@ -141,7 +142,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
         value: `item-${item.id}`,
         itemId: item.id,
         name: item.name,
-        label: `${item.name}${item.sku ? ` (${item.sku})` : ''}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+        label: `${item.name}${item.sku ? ` (${item.sku})` : ''}${rate > 0 ? ` — ${formatTenantAmount(rate, { space: false, maxDecimals: 3 })}` : ''}`,
         description: item.description || '',
         rate,
         unit: item.unit || item.uom || 'Qty',
@@ -161,7 +162,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
             value: `lead-${p.id || index}`,
             itemId: p.id,
             name: pName,
-            label: `${pName}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+            label: `${pName}${rate > 0 ? ` — ${formatTenantAmount(rate, { space: false, maxDecimals: 3 })}` : ''}`,
             description: p.description || '',
             rate,
             unit: p.unit || 'Qty',
@@ -183,7 +184,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
               key: `other-lead-${lead.id}-${idx}`,
               value: `other-lead-${lead.id}-${idx}`,
               name: pName,
-              label: `${pName}${rate > 0 ? ` — ₹${rate.toLocaleString('en-IN')}` : ''}`,
+              label: `${pName}${rate > 0 ? ` — ${formatTenantAmount(rate, { space: false, maxDecimals: 3 })}` : ''}`,
               description: p.description || '',
               rate,
               unit: p.unit || 'Qty',
@@ -607,7 +608,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
           <>
             <label>Description<textarea rows={2} value={editor.description || ''} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label>
             <div className="deal-form-grid">
-              {[['qty', 'Quantity', 'number'], ['rate', 'Rate (₹)', 'number'], ['unit', 'Unit', 'text']].map(([key, label, type]) => (
+              {[['qty', 'Quantity', 'number'], ['rate', `Rate (${tenantCurrencySymbol()})`, 'number'], ['unit', 'Unit', 'text']].map(([key, label, type]) => (
                 <label key={key}>
                   {label}
                   <input
@@ -624,7 +625,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
           </>
         )}
         {editor.type === 'Task' && <><label>Assigned to{(teamMembers || []).length ? <select value={editor.assigneeId ? String(editor.assigneeId) : ''} onChange={(event) => { const member = teamMembers.find((m) => String(m.id) === event.target.value); setEditor({ ...editor, assigneeId: member?.id || '', owner: member?.name || '' }); }}><option value="">{editor.id ? 'Unassigned' : `Deal owner${deal.assignedUser ? ` (${deal.assignedUser})` : ''}`}</option>{teamMembers.map((member) => <option key={member.id} value={String(member.id)}>{member.name}{member.department ? ` — ${member.department}` : ''}</option>)}{editor.assigneeId && !teamMembers.some((m) => String(m.id) === String(editor.assigneeId)) && <option value={String(editor.assigneeId)}>{editor.owner || 'Current assignee'}</option>}</select> : <input placeholder="Team member name" value={editor.owner || ''} onChange={(event) => setEditor({ ...editor, owner: event.target.value, assigneeId: '' })} />}</label><div className="deal-form-grid"><label>Due date *<input required type="date" value={editor.dueDate || ''} onChange={(event) => setEditor({ ...editor, dueDate: event.target.value })} /></label><label>Priority<select value={editor.priority || 'Medium'} onChange={(event) => setEditor({ ...editor, priority: event.target.value })}>{['Low', 'Medium', 'High', 'Urgent'].map((priority) => <option key={priority}>{priority}</option>)}</select></label></div><label>Status<select value={editor.status || 'Open'} onChange={(event) => setEditor({ ...editor, status: event.target.value })}>{['Open', 'In Progress', 'Waiting', 'Completed'].map((status) => <option key={status}>{status}</option>)}</select></label></>}
-        {editor.type === 'Pricing' && <div className="deal-form-grid"><label>Discount (₹)<input aria-label="Discount" type="number" min="0" step="0.01" value={editor.discount} onChange={(event) => setEditor({ ...editor, discount: event.target.value })} /></label><label>Tax (%)<input aria-label="Tax rate" type="number" min="0" max="100" step="0.01" value={editor.taxRate} onChange={(event) => setEditor({ ...editor, taxRate: event.target.value })} /></label></div>}
+        {editor.type === 'Pricing' && <div className="deal-form-grid"><label>Discount ({tenantCurrencySymbol()})<input aria-label="Discount" type="number" min="0" step="0.01" value={editor.discount} onChange={(event) => setEditor({ ...editor, discount: event.target.value })} /></label><label>Tax (%)<input aria-label="Tax rate" type="number" min="0" max="100" step="0.01" value={editor.taxRate} onChange={(event) => setEditor({ ...editor, taxRate: event.target.value })} /></label></div>}
         {editor.type === 'Activity' && <><label>Activity type<select value={editor.activityType || 'Note Added'} onChange={(event) => setEditor({ ...editor, activityType: event.target.value })}>{['Note Added', 'Call Completed', 'Meeting', 'Follow-up', 'Email'].map((type) => <option key={type}>{type}</option>)}</select></label><label>Details<textarea rows={3} value={editor.description || ''} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label></>}
         {editor.type === 'Contract' && <><label>Contract type<select value={editor.contractType || 'Other'} onChange={(event) => setEditor({ ...editor, contractType: event.target.value })}>{CONTRACT_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label><div className="deal-form-grid"><label>Start date *<input required type="date" value={editor.startDate || ''} onChange={(event) => setEditor({ ...editor, startDate: event.target.value })} /></label><label>End date *<input required type="date" value={editor.endDate || ''} onChange={(event) => setEditor({ ...editor, endDate: event.target.value })} /></label></div><label>Terms *<textarea required rows={6} value={editor.terms || ''} onChange={(event) => setEditor({ ...editor, terms: event.target.value })} /></label></>}
         {error && <p role="alert" className="text-rose-600">{error}</p>}<div className="deal-form-footer"><button type="button" className="btn-outline btn-sm" onClick={() => setEditor(null)}>Cancel</button><button className="btn-primary btn-sm" type="submit">Save {editor.type === 'Contract' ? 'Draft' : editor.type}</button></div></form>}

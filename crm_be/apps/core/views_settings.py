@@ -154,7 +154,11 @@ class CompanyProfileView(APIView):
     def _profile(self, request):
         profile, _ = CompanyProfile.objects.get_or_create(
             client_id=request.client_id,
-            defaults={"legal_name": request.user.client.name, "state": ""},
+            defaults={
+                "legal_name": request.user.client.name,
+                "state": "",
+                "currency": (request.user.client.currency or "INR").upper(),
+            },
         )
         return profile
 

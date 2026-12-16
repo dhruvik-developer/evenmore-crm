@@ -55,6 +55,7 @@ import StageTaskFormModal from './StageTaskFormModal';
 import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview';
 import { dealTotals } from './DealTabContent';
 import { useLeadDetailStore } from '../../../stores/leadDetailStore';
+import { formatTenantAmount, formatTenantCompact, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
 const DEFAULT_DEAL_STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
@@ -79,10 +80,7 @@ function inDateRange(deal, range) {
 }
 
 function formatCompactINR(value) {
-  const n = Number(value) || 0;
-  if (n >= 10000000) return `₹ ${(n / 10000000).toFixed(2)} Cr`;
-  if (n >= 100000) return `₹ ${(n / 100000).toFixed(1)} Lakh`;
-  return `₹ ${Math.round(n).toLocaleString('en-IN')}`;
+  return formatTenantCompact(value, { lakhLabel: 'Lakh' });
 }
 
 const STAGE_STYLES = {
@@ -152,8 +150,7 @@ const STAGE_STYLES = {
 };
 
 function formatPriceINR(value) {
-  const n = Number(value) || 0;
-  return `₹ ${n.toLocaleString('en-IN')}`;
+  return formatTenantAmount(value, { maxDecimals: 3 });
 }
 
 function escapeHtml(value) {
@@ -167,14 +164,7 @@ function escapeHtml(value) {
 
 function formatStageSummary(totalAmount, count) {
   const n = Number(totalAmount) || 0;
-  let formatted = '';
-  if (n >= 10000000) {
-    formatted = `₹ ${(n / 10000000).toFixed(2)} Cr`;
-  } else if (n >= 100000) {
-    formatted = `₹ ${(n / 100000).toFixed(1)} Lakh`;
-  } else {
-    formatted = `₹ ${n.toLocaleString('en-IN')}`;
-  }
+  const formatted = n >= 100000 ? formatTenantCompact(n, { lakhLabel: 'Lakh' }) : formatTenantAmount(n, { maxDecimals: 3 });
   return `${count} ${count === 1 ? 'deal' : 'deals'} • ${formatted}`;
 }
 
@@ -925,7 +915,7 @@ export default function DealsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{stats.openDeals} open</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Total Value" value={stats.totalValue} symbol="₹" tone="emerald">
+        <CrmKpiCard label="Total Value" value={stats.totalValue} symbol={tenantCurrencySymbol()} tone="emerald">
           <div className="text-[11px] mt-0.5 text-muted">across all stages</div>
         </CrmKpiCard>
 
@@ -1442,7 +1432,7 @@ export default function DealsPage() {
                   <th className="py-3.5 px-4">Client</th>
                   <th className="py-3.5 px-4">Product</th>
                   <th className="py-3.5 px-4">Stage</th>
-                  <th className="py-3.5 px-4 text-right">Value (₹)</th>
+                  <th className="py-3.5 px-4 text-right">Value ({tenantCurrencySymbol()})</th>
                   <th className="py-3.5 px-4">Date</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
@@ -1641,7 +1631,7 @@ export default function DealsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Price (₹)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Price ({tenantCurrencySymbol()})</label>
                   <input
                     type="number"
                     min="0"

@@ -51,6 +51,16 @@ try {
 // tenant's own currency) exactly 1.
 let baseCurrency = 'INR';
 
+/**
+ * The display-currency string the app stores (`'INR (₹)'`, `'USD ($)'` ...)
+ * for a tenant currency code.
+ */
+export function currencyDisplayLabel(code) {
+  const key = String(code || '').toUpperCase().slice(0, 3);
+  const config = CURRENCY_CONFIGS[key] || CURRENCY_CONFIGS.INR;
+  return `${config.code} (${config.symbol})`;
+}
+
 /** Set from `companyProfile.currency` once the profile loads. */
 export function setBaseCurrency(code) {
   const key = String(code || '').toUpperCase().slice(0, 3);
@@ -59,6 +69,70 @@ export function setBaseCurrency(code) {
 
 export function getBaseCurrency() {
   return baseCurrency;
+}
+
+// First paint, before the profile request returns: the tenant currency the
+// last profile load stored (ERPContext keeps `evenmore_currency` in sync).
+try {
+  const stored = localStorage.getItem('evenmore_currency');
+  if (stored) setBaseCurrency(stored);
+} catch (e) {}
+
+// ── Tenant-currency formatting ──────────────────────────────────────────────
+//
+// CRM amounts are stored in the tenant's own currency, so these format without
+// converting. They read the base currency at call time, which lets
+// module-level helpers (outside React) follow the signed-in tenant.
+
+/** `{ symbol, locale, code }` of the signed-in tenant's currency. */
+export function tenantCurrency() {
+  return CURRENCY_CONFIGS[baseCurrency] || CURRENCY_CONFIGS.INR;
+}
+
+/** The tenant currency symbol: '₹', '$', '€' ... */
+export function tenantCurrencySymbol() {
+  return tenantCurrency().symbol;
+}
+
+/**
+ * `₹ 1,23,456` / `$ 123,456.5` -- an amount in the tenant currency.
+ * Options: `maxDecimals` (2), `minDecimals` (0), `space` between symbol and
+ * number (true; always on for letter symbols like 'AED').
+ */
+export function formatTenantAmount(value, { maxDecimals = 2, minDecimals = 0, space = true } = {}) {
+  const config = tenantCurrency();
+  const num = Number(value) || 0;
+  const formatted = Math.abs(num).toLocaleString(config.locale, {
+    minimumFractionDigits: Math.min(minDecimals, maxDecimals),
+    maximumFractionDigits: maxDecimals,
+  });
+  const gap = space || /[A-Za-z]$/.test(config.symbol) ? ' ' : '';
+  return `${num < 0 ? '-' : ''}${config.symbol}${gap}${formatted}`;
+}
+
+/**
+ * Short amounts for cards and chart labels: Cr / L for INR (Indian
+ * grouping), B / M / K for every other currency.
+ * Options: `space` between symbol and number (true), `lakhLabel` ('L' -> 2
+ * decimals, e.g. 'Lakh' -> 1), `thousands` (also shorten >= 1,000 to 'k'),
+ * `fullDecimals` (decimals for amounts printed in full, 0).
+ */
+export function formatTenantCompact(value, { space = true, lakhLabel = 'L', thousands = false, fullDecimals = 0 } = {}) {
+  const config = tenantCurrency();
+  const n = Number(value) || 0;
+  const abs = Math.abs(n);
+  const gap = space || /[A-Za-z]$/.test(config.symbol) ? ' ' : '';
+  const sym = `${n < 0 ? '-' : ''}${config.symbol}${gap}`;
+  if (config.code === 'INR') {
+    if (abs >= 1e7) return `${sym}${(abs / 1e7).toFixed(2)} Cr`;
+    if (abs >= 1e5) return `${sym}${(abs / 1e5).toFixed(lakhLabel === 'L' ? 2 : 1)} ${lakhLabel}`;
+  } else {
+    if (abs >= 1e9) return `${sym}${(abs / 1e9).toFixed(2)}B`;
+    if (abs >= 1e6) return `${sym}${(abs / 1e6).toFixed(2)}M`;
+    if (abs >= 1e5) return `${sym}${(abs / 1e3).toFixed(1)}K`;
+  }
+  if (thousands && abs >= 1e3) return `${sym}${(abs / 1e3).toFixed(1)}k`;
+  return `${sym}${abs.toLocaleString(config.locale, { minimumFractionDigits: fullDecimals, maximumFractionDigits: fullDecimals })}`;
 }
 
 /** The rate for `code`, preferring a freshly fetched table. */

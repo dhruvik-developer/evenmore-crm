@@ -9,6 +9,7 @@ import { uploadFileToBackend } from '../../services/fileUploadService';
 import { CompanyAvatar } from '../../components/common/CompanyBrand';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath } from '../../utils/navAccess';
+import { currencyDisplayLabel } from '../../utils/currencyUtils';
 
 /** Fiscal-year spans a company can pick; India's statutory year is April to March. */
 const FISCAL_YEAR_OPTIONS = [
@@ -154,7 +155,8 @@ export const SettingsPage = () => {
             setPhone(companyProfile.phone || '');
             setCompanyState(companyProfile.state || '');
             if (companyProfile.currency) {
-                setCurrency('INR (₹)');
+                // Keep the tenant's currency; saving settings writes it back.
+                setCurrency(currencyDisplayLabel(companyProfile.currency));
             }
         }
     }, [companyProfile]);
