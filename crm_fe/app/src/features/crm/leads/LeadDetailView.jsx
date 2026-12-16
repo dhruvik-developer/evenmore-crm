@@ -4,7 +4,7 @@ import CrmKpiCard from '../common/CrmKpiCard';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useERP } from '../../../context/ERPContext';
-import { formatCurrency } from '../../../utils/currencyUtils';
+import { formatCurrency, formatTenantAmount } from '../../../utils/currencyUtils';
 import {
   BriefcaseBusiness,
   CalendarDays,
@@ -3094,7 +3094,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                       <option value="">Select a product from inventory...</option>
                       {sortedInventoryItems.map((it) => (
                         <option key={it.id} value={it.id}>
-                          {it.name} {it.sku ? `(${it.sku})` : ''} {it.sellingPrice ? `- ₹${Number(it.sellingPrice).toLocaleString('en-IN')}` : ''}
+                          {it.name} {it.sku ? `(${it.sku})` : ''} {it.sellingPrice ? `- ${formatTenantAmount(it.sellingPrice, { space: false, maxDecimals: 3 })}` : ''}
                         </option>
                       ))}
                       <option value="__custom__">+ Enter custom product...</option>
@@ -3284,7 +3284,7 @@ function UsersProductsTab({ lead, onCountsChange, onActivity }) {
                       <option value="">Select a product from inventory...</option>
                       {sortedInventoryItems.map((it) => (
                         <option key={it.id} value={it.id}>
-                          {it.name} {it.sku ? `(${it.sku})` : ''} {it.sellingPrice ? `- ₹${Number(it.sellingPrice).toLocaleString('en-IN')}` : ''}
+                          {it.name} {it.sku ? `(${it.sku})` : ''} {it.sellingPrice ? `- ${formatTenantAmount(it.sellingPrice, { space: false, maxDecimals: 3 })}` : ''}
                         </option>
                       ))}
                       <option value="__custom__">+ Enter custom product...</option>

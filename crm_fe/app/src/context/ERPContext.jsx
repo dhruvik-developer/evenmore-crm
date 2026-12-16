@@ -5,7 +5,7 @@ import { useAppStore } from '../stores/appStore';
 import { canOpenPath, canUse } from '../utils/navAccess';
 import { publishEstimates } from '../services/estimateStore';
 import { formatDateDDMMYYYY, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
-import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, setBaseCurrency } from '../utils/currencyUtils';
+import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, setBaseCurrency, currencyDisplayLabel } from '../utils/currencyUtils';
 import { calculateWarrantyCoverageStatus } from '../utils/warrantyUtils';
 import { isQuotationConvertible } from '../utils/quotationDocument';
 import { invoiceBaseOf, splitTotalOf } from '../utils/salesSplit';
@@ -462,6 +462,16 @@ export const ERPProvider = ({ children, }) => {
         // Amounts arrive already denominated in this currency, so it is the
         // base every conversion is measured from (api.md §1.6).
         setBaseCurrency(profile.currency);
+        // Display in the tenant's own currency too: a stale 'INR (₹)' left in
+        // localStorage (another tenant, or the default) would otherwise show
+        // ₹ to a USD tenant and convert its amounts.
+        if (profile.currency) {
+            const label = currencyDisplayLabel(profile.currency);
+            setCurrencyState(label);
+            try {
+                localStorage.setItem('evenmore_currency', label);
+            } catch (e) {}
+        }
         setBackendStatus((prev) => (prev.connected ? prev : { ...prev, connected: true }));
         return profile;
     }, []);

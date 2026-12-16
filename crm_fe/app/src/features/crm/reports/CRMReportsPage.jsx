@@ -25,14 +25,15 @@ import { getLeadStageOrder, DEFAULT_STAGE_ORDER, loadLeadRows } from '../../../s
 import { CRM_EVENT } from '../../../services/leadStageAutomation';
 import { useCrmStore } from '../../../stores/crmStore';
 import { fetchWonRevenueAttribution } from '../../../services/upgradeService';
-import { formatCurrency } from '../../../utils/currencyUtils';
+import { formatTenantAmount, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 import { computeCrmKpis, isLeadWon, isLeadLost } from '../common/crmKpis';
 import { isTaskOpen, isTaskOverdue, taskDueISO } from '../common/crmTaskStatus';
 
 
-// One currency style across CRM: the ₹ symbol, Indian digit grouping (BUG-031).
+// One currency style across CRM: the tenant's symbol and digit grouping (BUG-031).
+// Amounts are already in the tenant currency, so they are never converted.
 function formatINR(value) {
-  return formatCurrency(Number(value) || 0, 'INR (₹)', { noDecimals: true });
+  return formatTenantAmount(Math.round(Number(value) || 0), { space: false, maxDecimals: 0 });
 }
 
 function formatPct(value) {
@@ -74,7 +75,8 @@ function isRightAlignedCell(cell, header) {
   if (typeof cell === 'number') return true;
   if (!cell) return false;
   const str = String(cell).trim();
-  if (/^-?₹\s?[\d,]+(\.\d+)?$/.test(str)) return true;
+  const symbol = tenantCurrencySymbol().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`^-?${symbol}\\s?[\\d,]+(\\.\\d+)?$`).test(str)) return true;
   if (/^\d+(\.\d+)?%$/.test(str)) return true;
   if (/^\d+$/.test(str)) return true;
   return false;

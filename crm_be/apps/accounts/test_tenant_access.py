@@ -299,3 +299,77 @@ class PlanTierEnforcementTests(TenantAccessBase):
         self.assertEqual(refreshed["totalAllowedUsers"], 4)
         self.assertEqual(refreshed["extraUsersMonthlyCost"], 598.0)
         self.assertEqual(refreshed["effectiveMonthlyPrice"], 1598.0)
+
+
+class TenantCurrencyTests(TestCase):
+    """A tenant created in USD shows money in USD, not the INR default."""
+
+    def setUp(self):
+        cache.clear()
+        sync_permissions()
+
+    def test_provisioned_profile_uses_tenant_currency(self):
+        from apps.accounts.superadmin import provision_tenant
+        from apps.core.models import CompanyProfile
+        from apps.core.tenancy import bypass_rls_context
+
+        client, admin = provision_tenant({
+            "name": "Dollar Co",
+            "currency": "usd",
+            "admin_name": "Dollar Admin",
+            "admin_email": "admin@dollar.test",
+            "admin_password": PASSWORD,
+        })
+        with bypass_rls_context():
+            self.assertEqual(CompanyProfile.objects.get(client=client).currency, "USD")
+
+        resp = APIClient().post(
+            f"{API}/auth/login/", {"email": admin.email, "password": PASSWORD}, format="json"
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+        profile = api.get(f"{API}/settings/company-profile/")
+        self.assertEqual(profile.status_code, 200, profile.content)
+        self.assertEqual(profile.json()["currency"], "USD")
+
+    def test_profile_created_on_first_read_uses_tenant_currency(self):
+        from apps.core.models import CompanyProfile
+        from apps.core.tenancy import bypass_rls_context
+
+        tenant = Client.objects.create(slug="euro-co", name="Euro Co", currency="EUR")
+        seed_roles(tenant)
+        user = User.objects.create_user(
+            email="admin@euro.test", password=PASSWORD, client=tenant, name="Euro Admin",
+            role=Role.objects.get(client=tenant, code="AD"),
+        )
+        resp = APIClient().post(
+            f"{API}/auth/login/", {"email": user.email, "password": PASSWORD}, format="json"
+        )
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {resp.json()['access']}")
+        profile = api.get(f"{API}/settings/company-profile/")
+        self.assertEqual(profile.status_code, 200, profile.content)
+        self.assertEqual(profile.json()["currency"], "EUR")
+        with bypass_rls_context():
+            self.assertEqual(CompanyProfile.objects.get(client=tenant).currency, "EUR")
+
+    def test_migration_backfills_inr_profiles_of_non_inr_tenants(self):
+        from apps.core.models import CompanyProfile
+        from apps.core.tenancy import bypass_rls_context
+
+        migration = importlib.import_module("apps.core.migrations.0003_sync_company_profile_currency")
+        with bypass_rls_context():
+            usd = Client.objects.create(slug="usd-co", name="USD Co", currency="USD")
+            eur = Client.objects.create(slug="eur-co", name="EUR Co", currency="EUR")
+            inr = Client.objects.create(slug="inr-co", name="INR Co", currency="INR")
+            CompanyProfile.objects.create(client=usd, legal_name="USD Co", currency="INR")
+            CompanyProfile.objects.create(client=eur, legal_name="EUR Co", currency="GBP")
+            CompanyProfile.objects.create(client=inr, legal_name="INR Co", currency="INR")
+
+            migration.sync_currency(django_apps, None)
+
+            currency = dict(CompanyProfile.objects.values_list("client__slug", "currency"))
+        self.assertEqual(currency["usd-co"], "USD")  # stale INR default fixed
+        self.assertEqual(currency["eur-co"], "GBP")  # explicit choice kept
+        self.assertEqual(currency["inr-co"], "INR")

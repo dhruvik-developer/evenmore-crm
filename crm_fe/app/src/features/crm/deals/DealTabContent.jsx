@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom';
 import { Building2, CheckCircle2, Download, Eye, FileText, Flag, FolderPlus, Pencil, Phone, Printer, Trash2, Users } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import { resolveFileUrl } from '../../../services/api';
+import { formatTenantAmount } from '../../../utils/currencyUtils';
 
-export const formatDealMoney = (value) => `₹ ${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+export const formatDealMoney = (value) => formatTenantAmount(value);
 export function formatDealDate(value) {
   if (!value) return 'Not specified';
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);

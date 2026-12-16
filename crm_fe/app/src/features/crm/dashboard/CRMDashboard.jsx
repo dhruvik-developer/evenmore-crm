@@ -16,6 +16,7 @@ import { toISODate, getCurrentISODate } from "../../../utils/dateUtils";
 import { computeCrmKpis } from "../common/crmKpis";
 import Pagination from "../../../components/ui/Pagination";
 import { isTaskOverdue, taskDueISO, normaliseTaskStatus } from "../common/crmTaskStatus";
+import { formatTenantCompact } from '../../../utils/currencyUtils';
 // The Deals board's stages: every lead has a deal here, moved with the lead.
 const DEAL_STAGES = ["Draft", "Sent", "Open", "Revised", "Declined", "Won", "Lost"];
 const CLOSED_DEAL_STAGES = ["Won", "Lost", "Declined"];
@@ -99,13 +100,9 @@ function statusPill(status) {
   if (s.includes("lost")) return { bg: "#fee2e2", fg: "#b91c1c" };
   return { bg: "#f1f5f9", fg: "#475569" };
 }
+// The tenant's own currency symbol everywhere in CRM -- never "Rs" (BUG-031).
 function formatShortINR(value) {
-  const n = Number(value) || 0;
-  // ₹ everywhere in CRM — never "Rs" (BUG-031).
-  if (n >= 10000000) return "₹" + (n / 10000000).toFixed(2) + " Cr";
-  if (n >= 100000) return "₹" + (n / 100000).toFixed(2) + " L";
-  if (n >= 1000) return "₹" + (n / 1000).toFixed(1) + "k";
-  return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
+  return formatTenantCompact(value, { space: false, thousands: true, fullDecimals: 2 });
 }
 export default function DashboardView() {
   const { formatCurrency, items } = useERP() || {};
