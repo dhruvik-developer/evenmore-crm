@@ -468,8 +468,12 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
             pms_advance_payment_percentage: Number(formData.pmsAdvancePaymentPercentage) || 0,
             shippingAddress: sameAsBilling ? { ...formData.billingAddress } : formData.shippingAddress,
         };
-        onSave(payload);
-
+        try {
+            await onSave(payload);
+        } catch {
+            // The page has shown why; keep the form open so it can be fixed.
+            return;
+        }
         onClose();
     };
 

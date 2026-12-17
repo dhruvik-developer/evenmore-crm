@@ -160,6 +160,41 @@ class PartyOwnerScopeTests(MastersBase):
         )
 
 
+class PartyStaleOwnerEditTests(MastersBase):
+    """Editing a party re-sends its ownerId; a departed owner must not block it."""
+
+    slug = "masters-stale-owner"
+
+    def setUp(self):
+        super().setUp()
+        self.party = Party.objects.create(
+            client=self.tenant, code="CUST-STALE", type="Customer", name="Aarav Sharma", owner=self.se2
+        )
+        # The owner leaves: soft-deleted and deactivated.
+        from django.utils import timezone
+        User.objects.filter(pk=self.se2.pk).update(deleted_at=timezone.now(), status="Inactive")
+
+    def test_unchanged_deleted_owner_does_not_block_edit(self):
+        resp = self.api.patch(
+            f"{PARTIES}/{self.party.id}/",
+            {"name": "Aarav Sharma Traders", "phone": "9876543210", "ownerId": str(self.se2.pk)},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(resp.json()["name"], "Aarav Sharma Traders")
+        self.party.refresh_from_db()
+        self.assertEqual(self.party.owner_id, self.se2.pk)
+
+    def test_assigning_a_deleted_user_is_still_rejected(self):
+        other = Party.objects.create(
+            client=self.tenant, code="CUST-OTHER", type="Customer", name="Other", owner=self.se1
+        )
+        resp = self.api.patch(
+            f"{PARTIES}/{other.id}/", {"ownerId": str(self.se2.pk)}, format="json"
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+
 class PartyContactTests(MastersBase):
     slug = "masters-contacts"
 

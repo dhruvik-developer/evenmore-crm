@@ -4,6 +4,7 @@ import { PageHeader } from '../../components/common/PageHeader';
 import { PartyWizardModal } from '../../components/common/PartyWizardModal';
 import { Button } from '../../components/ui/Button';
 import { partiesService } from '../../services/domainServices';
+import { describeError } from '../../services/resourceSync';
 import { useAppStore } from '../../stores/appStore';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.results || res?.data || []);
@@ -69,6 +70,11 @@ export default function PartiesPage() {
         party_type: payload.party_type || 'Customer',
       };
       if (editingParty?.id) {
+        // Only send the owner when it was changed: re-sending an owner who
+        // has since left would fail validation and block unrelated edits.
+        if (String(customerPayload.ownerId ?? '') === String(editingParty.ownerId ?? '')) {
+          delete customerPayload.ownerId;
+        }
         await partiesService.updateParty(editingParty.id, customerPayload);
         showToast?.('Customer updated', 'success');
       } else {
@@ -79,7 +85,7 @@ export default function PartiesPage() {
       setEditingParty(null);
       await loadParties();
     } catch (err) {
-      showToast?.(err?.message || 'Failed to save customer', 'error');
+      showToast?.(describeError(err) || 'Failed to save customer', 'error');
       throw err;
     }
   };
