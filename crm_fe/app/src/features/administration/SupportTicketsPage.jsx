@@ -25,6 +25,15 @@ import { api } from '../../services/api';
 import { useAppStore } from '../../stores/appStore';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/dateUtils';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
+import Pagination from '../../components/ui/Pagination';
+
+/** Local-calendar `YYYY-MM-DD` of a timestamp, or '' when it is missing/invalid. */
+function localDay(value) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 /**
  * The API answers in camelCase (`createdAt`, `raisedByName`, …) while this
@@ -47,6 +56,11 @@ export default function SupportTicketsPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  // Inclusive `YYYY-MM-DD` bounds on the ticket's created date (local day).
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [updating, setUpdating] = useState(false);
   const [editStatus, setEditStatus] = useState('Open');
@@ -118,6 +132,12 @@ export default function SupportTicketsPage() {
   // Filtered tickets
   const filteredTickets = useMemo(() => {
     return tickets.filter((t) => {
+      if (fromDate || toDate) {
+        const day = localDay(t.created_at);
+        if (!day) return false;
+        if (fromDate && day < fromDate) return false;
+        if (toDate && day > toDate) return false;
+      }
       const matchesStatus = statusFilter === 'ALL' || (t.status || '').toUpperCase() === statusFilter.toUpperCase();
       const term = searchTerm.toLowerCase().trim();
       if (!term) return matchesStatus;
@@ -130,7 +150,20 @@ export default function SupportTicketsPage() {
         (t.raised_by_email && t.raised_by_email.toLowerCase().includes(term));
       return matchesStatus && matchSearch;
     });
-  }, [tickets, statusFilter, searchTerm]);
+  }, [tickets, statusFilter, searchTerm, fromDate, toDate]);
+
+  // Any filter change starts again from the first page.
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, statusFilter, fromDate, toDate]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredTickets.length / perPage));
+  const safePage = Math.min(page, totalPages);
+  const pagedTickets = useMemo(
+    () => filteredTickets.slice((safePage - 1) * perPage, safePage * perPage),
+    [filteredTickets, safePage, perPage],
+  );
+  const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate);
 
   const getStatusBadge = (status) => {
     const s = (status || 'Open').toLowerCase();
@@ -302,6 +335,41 @@ export default function SupportTicketsPage() {
             </button>
           ))}
         </div>
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0" role="group" aria-label="Filter by created date">
+          <span className="text-xs text-muted-foreground flex items-center gap-1">
+            <Calendar size={12} /> Date:
+          </span>
+          <input
+            type="date"
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={(e) => setFromDate(e.target.value)}
+            aria-label="From date"
+            title="From date"
+            className="h-8 px-2 text-xs rounded-lg border border-border bg-slate-50/60 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+          />
+          <span className="text-xs text-muted-foreground">to</span>
+          <input
+            type="date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(e) => setToDate(e.target.value)}
+            aria-label="To date"
+            title="To date"
+            className="h-8 px-2 text-xs rounded-lg border border-border bg-slate-50/60 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+          />
+          {(fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => { setFromDate(''); setToDate(''); }}
+              className="h-8 px-2 inline-flex items-center gap-1 text-xs font-medium rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              title="Clear date filter"
+            >
+              <X size={13} /> Clear
+            </button>
+          )}
+          {dateRangeInvalid && <span role="alert" className="text-[11px] text-rose-600">From date is after To date.</span>}
+        </div>
       </div>
 
       {/* Tickets List / Table Container */}
@@ -354,7 +422,7 @@ export default function SupportTicketsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filteredTickets.map((ticket) => (
+                  {pagedTickets.map((ticket) => (
                     <tr key={ticket.id} className="hover:bg-slate-50/70 transition">
                       <td className="py-3.5 px-4 font-mono font-bold text-blue-600 whitespace-nowrap">
                         #{ticket.ticket_number || `SPT-${ticket.id.slice(0, 8).toUpperCase()}`}
@@ -441,7 +509,7 @@ export default function SupportTicketsPage() {
 
             {/* Mobile Card View (< 768px) */}
             <div className="block md:hidden divide-y divide-border">
-              {filteredTickets.map((ticket) => (
+              {pagedTickets.map((ticket) => (
                 <div key={ticket.id} className="p-4 space-y-3 hover:bg-slate-50/50 transition">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-mono font-bold text-xs text-blue-600">
@@ -498,6 +566,16 @@ export default function SupportTicketsPage() {
                   </div>
                 </div>
               ))}
+            </div>
+            <div className="border-t border-border px-2 py-1">
+              <Pagination
+                total={filteredTickets.length}
+                page={safePage}
+                pageSize={perPage}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(size) => { setPerPage(size); setPage(1); }}
+                onChange={setPage}
+              />
             </div>
           </>
         )}

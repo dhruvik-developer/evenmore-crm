@@ -286,6 +286,24 @@ class PartyAddressSerializer(BaseModelSerializer):
         return attrs
 
 
+class PartyOwnerField(TenantPrimaryKeyRelatedField):
+    """``ownerId`` that tolerates re-sending the party's current owner.
+
+    The edit form sends every field back, ``ownerId`` included. Looked up
+    normally, an owner who has since been deactivated or soft-deleted would
+    fail as "does not exist" and block saving an unrelated change (name,
+    phone ...). An unchanged owner is therefore kept as-is; picking a
+    *different* owner still goes through the normal tenant-scoped lookup.
+    """
+
+    def to_internal_value(self, data):
+        instance = getattr(self.root, "instance", None)
+        current_id = getattr(instance, "owner_id", None)
+        if current_id is not None and str(data) == str(current_id):
+            return instance.owner
+        return super().to_internal_value(data)
+
+
 class PartySerializer(BaseModelSerializer):
     """The exact shape api.md §4.1 documents.
 
@@ -321,7 +339,7 @@ class PartySerializer(BaseModelSerializer):
     panWarnings = serializers.SerializerMethodField()
     #: The sales person whose account the customer sits in (``Party.owner``).
     #: Who may set or change it is enforced in ``party_owner.apply_owner_rules``.
-    ownerId = TenantPrimaryKeyRelatedField(
+    ownerId = PartyOwnerField(
         source="owner", model="accounts.User", required=False, allow_null=True
     )
     ownerName = serializers.SerializerMethodField()

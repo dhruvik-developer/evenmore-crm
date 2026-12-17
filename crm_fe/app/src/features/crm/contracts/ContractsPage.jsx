@@ -65,8 +65,15 @@ function ContractForm({ form, setForm, deals, availableCustomers = [] }) {
             const found = availableCustomers.find((c) => String(c.id) === val || c.name === val);
             const customerName = found ? found.name : val;
             const customerId = found ? found.id : '';
-            const matchingDeal = deals.find((d) => (customerId && String(d.customerId) === String(customerId)) || (customerName && String(d.client || '').trim().toLowerCase() === customerName.trim().toLowerCase()));
-            setForm((current) => ({ ...current, customer: customerName, customerId: customerId, dealId: current.dealId || matchingDeal?.id || '', amount: current.amount || matchingDeal?.price || matchingDeal?.value || '' }));
+            const belongsToCustomer = (d) => Boolean(d) && ((customerId && String(d.customerId) === String(customerId)) || (customerName && String(d.client || '').trim().toLowerCase() === customerName.trim().toLowerCase()));
+            setForm((current) => {
+              // Keep the chosen deal if it is this customer's; otherwise switch
+              // to one of theirs (or none) and take that deal's value.
+              const currentDeal = deals.find((d) => String(d.id) === String(current.dealId));
+              if (belongsToCustomer(currentDeal)) return { ...current, customer: customerName, customerId };
+              const matchingDeal = deals.find(belongsToCustomer);
+              return { ...current, customer: customerName, customerId, dealId: matchingDeal?.id || '', amount: matchingDeal ? (matchingDeal.price ?? matchingDeal.value ?? '') : '' };
+            });
           }}
             className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
             <option value="">Select customer</option>
@@ -92,7 +99,7 @@ function ContractForm({ form, setForm, deals, availableCustomers = [] }) {
             const dealId = e.target.value;
             const deal = deals.find((item) => String(item.id) === dealId);
             const dealCustomer = deal ? (availableCustomers.find((c) => (deal.customerId && String(c.id) === String(deal.customerId)) || (deal.client && c.name.toLowerCase() === deal.client.toLowerCase())) || { id: deal.customerId || '', name: deal.client || '' }) : null;
-            setForm((current) => ({ ...current, dealId, customer: dealCustomer?.name || current.customer || '', customerId: dealCustomer?.id || current.customerId || '', amount: current.amount || deal?.price || deal?.value || '' }));
+            setForm((current) => ({ ...current, dealId, customer: dealCustomer?.name || current.customer || '', customerId: dealCustomer?.id || current.customerId || '', amount: deal ? (deal.price ?? deal.value ?? '') : '' }));
           }}
             className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
             <option value="">Select a deal</option>

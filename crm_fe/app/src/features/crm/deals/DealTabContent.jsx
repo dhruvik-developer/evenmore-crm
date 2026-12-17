@@ -24,9 +24,9 @@ function Status({ value }) {
   return <span className="deal-record-status" data-status={String(value || 'Draft').toLowerCase().replaceAll(' ', '-')}>{value || 'Draft'}</span>;
 }
 
-export function ProductsTable({ products, discount, taxRate, onEdit, onRemove, onPricing }) {
+export function ProductsTable({ products, discount, taxRate, onEdit, onRemove }) {
   const totals = dealTotals(products, discount, taxRate);
-  return <><Table columns={['#', 'Product', 'Description', 'Qty', 'Unit', 'Rate', 'Amount', 'Actions']} count={products.length} empty="No products added yet.">{products.map((item, index) => <tr key={item.id}><td>{index + 1}</td><td className="deal-cell-primary">{item.name}</td><td className="deal-cell-description">{item.details || item.description || '—'}</td><td>{item.qty}</td><td>{item.unit || 'Qty'}</td><td>{formatDealMoney(item.rate)}</td><td>{formatDealMoney(item.qty * item.rate)}</td><td><div className="deal-row-actions"><button aria-label={`Edit ${item.name}`} onClick={() => onEdit(item)}><Pencil size={14} /></button><button className="deal-delete-action" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item)}><Trash2 size={14} /></button></div></td></tr>)}</Table><div className="deal-totals"><dl><div><dt>Subtotal</dt><dd>{formatDealMoney(totals.subtotal)}</dd></div><div><dt>Discount</dt><dd>− {formatDealMoney(totals.discount)}</dd></div><div><dt>Tax ({Number(taxRate) || 0}%)</dt><dd>{formatDealMoney(totals.tax)}</dd></div><div className="deal-grand-total"><dt>Grand Total</dt><dd>{formatDealMoney(totals.total)}</dd></div></dl><button className="deal-text-action" onClick={onPricing}><Pencil size={12} />Edit discount & tax</button></div></>;
+  return <><Table columns={['#', 'Product', 'Description', 'Qty', 'Unit', 'Rate', 'Amount', 'Actions']} count={products.length} empty="No products added yet.">{products.map((item, index) => <tr key={item.id}><td>{index + 1}</td><td className="deal-cell-primary">{item.name}</td><td className="deal-cell-description">{item.details || item.description || '—'}</td><td>{item.qty}</td><td>{item.unit || 'Qty'}</td><td>{formatDealMoney(item.rate)}</td><td>{formatDealMoney(item.qty * item.rate)}</td><td><div className="deal-row-actions"><button aria-label={`Edit ${item.name}`} onClick={() => onEdit(item)}><Pencil size={14} /></button><button className="deal-delete-action" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item)}><Trash2 size={14} /></button></div></td></tr>)}</Table><div className="deal-totals"><dl><div><dt>Subtotal</dt><dd>{formatDealMoney(totals.subtotal)}</dd></div><div><dt>Discount</dt><dd>− {formatDealMoney(totals.discount)}</dd></div><div><dt>Tax ({Number(taxRate) || 0}%)</dt><dd>{formatDealMoney(totals.tax)}</dd></div><div className="deal-grand-total"><dt>Grand Total</dt><dd>{formatDealMoney(totals.total)}</dd></div></dl></div></>;
 }
 
 export function ActivitiesTimeline({ activities }) {
@@ -91,8 +91,9 @@ export function QuotationsTable({ quotations, onPreview }) {
   })}</Table>;
 }
 
-export function TasksTable({ tasks, onEdit, onRemove }) {
-  return <Table columns={['#', 'Task', 'Assignee', 'Due Date', 'Status', 'Actions']} count={tasks.length} empty="No tasks linked to this deal yet.">{tasks.map((task, index) => <tr key={task.id}><td>{index + 1}</td><td className="deal-cell-primary">{task.title}</td><td>{task.owner || 'Unassigned'}</td><td>{formatDealDate(task.dueDate)}</td><td><Status value={task.status} /></td><td><div className="deal-row-actions"><button aria-label={`Edit task ${task.title}`} onClick={() => onEdit(task)}><Pencil size={14} /></button><button className="deal-delete-action" aria-label={`Remove task ${task.title}`} onClick={() => onRemove(task)}><Trash2 size={14} /></button></div></td></tr>)}</Table>;
+/** View-only: deal tasks are managed from the Tasks module. */
+export function TasksTable({ tasks }) {
+  return <Table columns={['#', 'Task', 'Assignee', 'Due Date', 'Status']} count={tasks.length} empty="No tasks linked to this deal yet.">{tasks.map((task, index) => <tr key={task.id}><td>{index + 1}</td><td className="deal-cell-primary">{task.title}</td><td>{task.owner || 'Unassigned'}</td><td>{formatDealDate(task.dueDate)}</td><td><Status value={task.status} /></td></tr>)}</Table>;
 }
 
 export function RelatedCards({ deal, project, customer, onCreateProject }) {

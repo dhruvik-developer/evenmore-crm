@@ -3125,10 +3125,18 @@ export const ERPProvider = ({ children, }) => {
             };
         };
 
+        // Send the owner only when it changed: a stale owner (since
+        // deactivated) would otherwise fail validation for unrelated edits.
+        const currentParty = parties.find((p) => p.id === id || p.code === id);
+        const serverUpdates = { ...updates };
+        if (currentParty && String(serverUpdates.ownerId ?? '') === String(currentParty.ownerId ?? '')) {
+            delete serverUpdates.ownerId;
+        }
+
         setParties((prev) => prev.map(applyUpdate));
         setCustomers((prev) => prev.map(applyUpdate));
         setVendors((prev) => prev.map(applyUpdate));
-        persistUpdate('parties', id, updates, setParties, {
+        persistUpdate('parties', id, serverUpdates, setParties, {
             also: [
                 { setter: setCustomers, map: partyAsCustomer },
                 { setter: setVendors, map: partyAsVendor },

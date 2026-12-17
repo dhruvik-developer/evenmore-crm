@@ -22,10 +22,15 @@ function parseDateValue(dateString) {
   return new Date(year, month - 1, day).getTime();
 }
 
+/** Fields the form actually shows: hidden fields are not counted. */
 function getFieldCount(form) {
-  if (typeof form.fieldsCount === "number") return form.fieldsCount;
-  if (!Array.isArray(form.sections)) return 0;
-  return form.sections.reduce((total, section) => total + (section.fields?.length || 0), 0);
+  if (Array.isArray(form.sections)) {
+    return form.sections.reduce(
+      (total, section) => total + (section.fields || []).filter((field) => field && !field.hidden).length,
+      0,
+    );
+  }
+  return typeof form.fieldsCount === "number" ? form.fieldsCount : 0;
 }
 
 /** At a time only one form is active. */
