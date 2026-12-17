@@ -10,6 +10,7 @@ import { CustomLeadFieldInput } from './CustomLeadFieldInput';
 import { validateEmail, validatePhone } from '../../../utils/validators';
 import { useAppStore } from '../../../stores/appStore';
 import { canOpenPath, hasPlanFeature } from '../../../utils/navAccess';
+import { inventoryService } from '../../../services/domainServices';
 
 /** Who a lead can be assigned to, from `/crm/team-roster/` (one row per person). */
 function useUserOptions() {
@@ -24,17 +25,43 @@ function useUserOptions() {
   }, [members]);
 }
 
-/** Same rule as LineItemEditor: inactive products are not offered for new leads. */
-const isActiveItem = (item) => item && item.isActive !== false && item.is_active !== false && item.status !== 'Inactive';
+/** Archived/inactive inventory products cannot be assigned to a new lead. */
+const isActiveItem = (item) => {
+  if (!item || item.isActive === false || item.is_active === false) return false;
+  const lifecycle = item.lifecycleStatus ?? item.lifecycle_status;
+  if (lifecycle != null && String(lifecycle).toLowerCase() !== 'active') return false;
+  return String(item.status || '').toLowerCase() !== 'inactive';
+};
 
 /** Active product names from the item master. */
-function useProductOptions() {
+function useProductOptions(isOpen) {
   const { items } = useERP() || {};
   const planFeatures = useAppStore((s) => s.planFeatures);
   const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
+  const [latestItems, setLatestItems] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen || !hasPartiesProducts) return undefined;
+    let cancelled = false;
+    setLatestItems(null);
+    inventoryService.getItems({ page_size: 500 })
+      .then((response) => {
+        if (!cancelled) {
+          setLatestItems(Array.isArray(response) ? response : response?.results || response?.data || []);
+        }
+      })
+      .catch(() => {
+        // The ERP context remains a safe fallback if this refresh is unavailable.
+        if (!cancelled) setLatestItems(items || []);
+      });
+    return () => { cancelled = true; };
+  }, [isOpen, hasPartiesProducts, items]);
+
   return useMemo(
-    () => (hasPartiesProducts ? [...new Set((items || []).filter(isActiveItem).map((item) => item.name).filter(Boolean))] : []),
-    [items, hasPartiesProducts],
+    () => (hasPartiesProducts
+      ? [...new Set(((isOpen ? latestItems : items) || []).filter(isActiveItem).map((item) => item.name).filter(Boolean))]
+      : []),
+    [isOpen, items, latestItems, hasPartiesProducts],
   );
 }
 
@@ -170,7 +197,7 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
   // The lookups the form offers, as configured on the server.
   const sources = useCrmStore((s) => s.sources);
   const userOptions = useUserOptions();
-  const productOptions = useProductOptions();
+  const productOptions = useProductOptions(isOpen);
   const [ownerId, setOwnerId] = useState("");
   const [createdOn, setCreatedOn] = useState("");
   const [taskDate, setTaskDate] = useState("");

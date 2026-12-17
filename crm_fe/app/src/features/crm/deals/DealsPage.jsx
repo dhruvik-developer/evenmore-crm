@@ -47,7 +47,6 @@ import {
 
 import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
 import { useCrmStore } from '../../../stores/crmStore';
-import { isServerId } from '../../../services/resourceSync';
 import { useERP } from '../../../context/ERPContext';
 import { useAppStore } from '../../../stores/appStore';
 import { sessionCan } from '../../../services/lazyModules';
@@ -56,7 +55,6 @@ import { api } from '../../../services/api';
 import StageTaskFormModal from './StageTaskFormModal';
 import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview';
 import { dealTotals } from './DealTabContent';
-import { useLeadDetailStore } from '../../../stores/leadDetailStore';
 import { formatTenantAmount, formatTenantCompact, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
 const DEFAULT_DEAL_STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
