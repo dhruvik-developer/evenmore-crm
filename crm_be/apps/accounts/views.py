@@ -103,14 +103,11 @@ def _hash_otp(user_id, otp):
 def _me_payload(user, request=None):
     """The ``/auth/me/`` body (api.md §2).
 
-    A superuser or administrator passes every server check, so the UI is told they hold the
-    whole catalogue -- otherwise client-side gating would hide the app from
-    the one account that can do everything.
+    A superuser passes every server check; a tenant administrator or founder
+    receives every permission included in their tenant's active plan.
     """
-    if user.is_superuser or (user.role and user.role.code in ("AD", "FC")):
-        permissions = sorted(Permission.objects.values_list("id", flat=True))
-    else:
-        permissions = sorted(user.effective_permissions())
+    from .plans import plan_allowed_permission_ids
+
     client = getattr(request, "client", None)
     if client is None and request is not None:
         req_client_id = getattr(request, "client_id", None)
@@ -118,6 +115,15 @@ def _me_payload(user, request=None):
             with bypass_rls_context():
                 client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
     client = client or user.client
+
+    if user.is_superuser:
+        permissions = sorted(Permission.objects.values_list("id", flat=True))
+    elif user.role and user.role.code in ("AD", "FC"):
+        permissions = sorted(
+            plan_allowed_permission_ids(client.id if client else user.client_id)
+        )
+    else:
+        permissions = sorted(user.effective_permissions())
     return {
         "user": MeUserSerializer(user).data,
         "permissions": permissions,
@@ -1228,13 +1234,25 @@ class UserViewSet(TenantModelViewSet):
     @action(detail=True, methods=["get", "post"], url_path="permissions")
     def permissions(self, request, pk=None):
         """Per-user overrides on top of the role (api.md §3.1)."""
+        from .plans import plan_allowed_permission_ids
+
         user = self.get_object()
+        plan_allowed = (
+            plan_allowed_permission_ids(user.client_id)
+            if user.client_id
+            else set(Permission.objects.values_list("id", flat=True))
+        )
         if request.method == "GET":
             overrides = UserPermission.objects.filter(user=user)
+            role_perms = (
+                sorted(user.role.permission_ids() & plan_allowed)
+                if user.role_id
+                else []
+            )
             return Response(
                 {
                     "effective": sorted(user.effective_permissions()),
-                    "role": sorted(user.role.permission_ids()) if user.role_id else [],
+                    "role": role_perms,
                     "grant": sorted(
                         o.permission_id for o in overrides if o.effect == "grant"
                     ),
@@ -1247,7 +1265,15 @@ class UserViewSet(TenantModelViewSet):
         serializer.is_valid(raise_exception=True)
         actor = request.user
         if not actor.is_superuser:
-            beyond = sorted(set(serializer.validated_data.get("grant", [])) - granted_permissions(actor))
+            grant_ids = set(serializer.validated_data.get("grant", []))
+            outside_plan = sorted(grant_ids - plan_allowed)
+            if outside_plan:
+                raise PermissionDenied(
+                    "Some permissions are not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Not in your plan: {', '.join(outside_plan)}.",
+                )
+            beyond = sorted(grant_ids - granted_permissions(actor))
             if beyond:
                 raise PermissionDenied(
                     "You cannot grant permissions you don't hold.",
@@ -1277,16 +1303,6 @@ class UserViewSet(TenantModelViewSet):
 # ---------------------------------------------------------------------------
 class RoleViewSet(TenantModelViewSet):
     required_feature = "administration"
-    feature_map = {
-        "list": "administration",
-        "retrieve": "administration",
-        "create": "custom_roles",
-        "update": "custom_roles",
-        "partial_update": "custom_roles",
-        "destroy": "custom_roles",
-        "activate": "custom_roles",
-        "deactivate": "custom_roles",
-    }
     queryset = Role.objects.all()
     serializer_class = RoleSerializer
     audit_entity_type = "Role"
@@ -1315,7 +1331,18 @@ class RoleViewSet(TenantModelViewSet):
     # can only be given what its editor holds, and a role that grants more
     # than its editor holds is out of their reach.
     def _guard_role_change(self, role, requested):
+        from .plans import plan_allowed_permission_ids
+
         actor = self.request.user
+        client_id = getattr(self.request, "client_id", None)
+        if not actor.is_superuser and client_id and requested is not None:
+            outside_plan = sorted(set(requested) - plan_allowed_permission_ids(client_id))
+            if outside_plan:
+                raise PermissionDenied(
+                    "Some permissions are not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Not in your plan: {', '.join(outside_plan)}.",
+                )
         if (
             role is not None
             and role.pk == actor.role_id
@@ -1546,11 +1573,28 @@ class PermissionCatalogueView(APIView):
     required_permissions = ["manage_roles"]
 
     def get(self, request):
+        from .permission_catalogue import is_permission_allowed_for_features
+        from .plans import resolve_client_features_by_id
+
+        allowed_features = None
+        if not getattr(request.user, "is_superuser", False) and getattr(
+            request, "client_id", None
+        ):
+            allowed_features = resolve_client_features_by_id(request.client_id)
+
         flat = request.query_params.get("flat") == "true"
         if flat:
-            rows = PermissionSerializer(Permission.objects.all(), many=True).data
+            qs = Permission.objects.all()
+            if allowed_features is not None:
+                allowed_ids = [
+                    p.id
+                    for p in qs
+                    if is_permission_allowed_for_features(p.id, allowed_features)
+                ]
+                qs = Permission.objects.filter(id__in=allowed_ids)
+            rows = PermissionSerializer(qs, many=True).data
             return Response(envelope(rows))
-        return Response({"modules": grouped_catalogue()})
+        return Response({"modules": grouped_catalogue(allowed_features=allowed_features)})
 
 # ---------------------------------------------------------------------------
 # api.md §3.3 -- Clients (tenants)

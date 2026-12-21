@@ -159,7 +159,7 @@ export function PermissionPicker({ modules = [], selected = [], onChange, readOn
 
     if (on) {
       Object.entries(MODULE_MENUS).forEach(([menuKey, featureIds]) => {
-        if (featureIds.some((fid) => next.has(fid))) {
+        if (allIds.includes(menuKey) && featureIds.some((fid) => next.has(fid))) {
           next.add(menuKey);
         }
       });

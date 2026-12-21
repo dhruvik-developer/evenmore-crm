@@ -251,7 +251,7 @@ const ROUTE_FEATURES = [
   ['/products', 'parties_products'],
   ['/staff', 'administration'],
   ['/administration/users', 'administration'],
-  ['/administration/roles', 'custom_roles'],
+  ['/administration/roles', 'administration'],
   ['/administration/clients', 'administration'],
   ['/administration/custom-fields', 'custom_fields'],
   ['/administration/settings', 'administration'],

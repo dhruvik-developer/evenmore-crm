@@ -142,8 +142,14 @@ class PlanTierEnforcementTests(TenantAccessBase):
         self.assert_plan_blocked(api.get(f"{API}/hrms/attendance/"))
         self.assert_plan_blocked(api.get(f"{API}/hrms/leave/balances/"))
         self.assert_plan_blocked(api.get(f"{API}/crm/integrations/ai-gen-post/connect/"))
+        # Tenant admin on Starter CAN create roles with Starter permissions,
+        # but CANNOT grant permissions from excluded modules (e.g. contracts).
         self.assert_plan_blocked(
-            api.post(f"{API}/admin/roles/", {"name": "Custom", "code": "CR"}, format="json")
+            api.post(
+                f"{API}/admin/roles/",
+                {"name": "Custom", "code": "CR", "permissions": ["manage_contracts"]},
+                format="json",
+            )
         )
 
     def test_growth_plan_unlocks_sales_features_but_blocks_enterprise_features(self):
@@ -203,6 +209,84 @@ class PlanTierEnforcementTests(TenantAccessBase):
         self.assertFalse(me.json()["tenant"]["features"]["calling_pools"])
         self.assertEqual(api.get(f"{API}/crm/contracts/").status_code, 200)
         self.assert_plan_blocked(api.get(f"{API}/crm/calling-pools/"))
+
+    def test_tenant_admin_sees_and_edits_only_plan_permissions_and_employee_is_scoped(self):
+        self.subscribe_tier("starter")
+        admin_api, _ = self.sign_in()
+
+        # 1. Permission catalogue is filtered to Starter plan modules only
+        cat_resp = admin_api.get(f"{API}/admin/permissions/")
+        self.assertEqual(cat_resp.status_code, 200, cat_resp.content)
+        starter_perm_ids = {
+            p["id"]
+            for mod in cat_resp.json()["modules"]
+            for grp in mod["groups"]
+            for p in grp["permissions"]
+        }
+        self.assertIn("view_lead", starter_perm_ids)
+        self.assertIn("view_task", starter_perm_ids)
+        self.assertNotIn("view_contracts", starter_perm_ids)
+        self.assertNotIn("mark_attendance", starter_perm_ids)
+        self.assertNotIn("manage_webhooks", starter_perm_ids)
+
+        # 2. Tenant admin can create and edit a role using Starter plan permissions
+        create_resp = admin_api.post(
+            f"{API}/admin/roles/",
+            {
+                "name": "Starter Telecaller",
+                "code": "STC",
+                "permissions": ["menu_crm", "view_lead", "create_lead"],
+            },
+            format="json",
+        )
+        self.assertEqual(create_resp.status_code, 201, create_resp.content)
+        role_id = create_resp.json()["id"]
+
+        patch_resp = admin_api.patch(
+            f"{API}/admin/roles/{role_id}/",
+            {"permissions": ["menu_crm", "view_lead"]},
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, 200, patch_resp.content)
+        self.assertEqual(patch_resp.json()["permissions"], ["menu_crm", "view_lead"])
+
+        # 3. Employee with that role sees only granted Starter permissions
+        emp = User.objects.create_user(
+            email="emp@access.test",
+            password=PASSWORD,
+            client=self.tenant,
+            name="Employee",
+            role_id=role_id,
+        )
+        emp_login = APIClient().post(
+            f"{API}/auth/login/",
+            {"email": emp.email, "password": PASSWORD},
+            format="json",
+        )
+        self.assertEqual(emp_login.status_code, 200, emp_login.content)
+        emp_api = APIClient()
+        emp_api.credentials(HTTP_AUTHORIZATION=f"Bearer {emp_login.json()['access']}")
+
+        me = emp_api.get(f"{API}/auth/me/")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.json()["permissions"], ["menu_crm", "view_lead"])
+        self.assertEqual(emp_api.get(f"{API}/crm/leads/").status_code, 200)
+        self.assertEqual(emp_api.post(f"{API}/crm/leads/", {"name": "New"}, format="json").status_code, 403)
+        self.assert_plan_blocked(emp_api.get(f"{API}/crm/contracts/"))
+
+        # 4. Upgrading to Growth unlocks Growth permissions in /admin/permissions/
+        self.subscribe_tier("growth")
+        growth_cat = admin_api.get(f"{API}/admin/permissions/")
+        self.assertEqual(growth_cat.status_code, 200)
+        growth_perm_ids = {
+            p["id"]
+            for mod in growth_cat.json()["modules"]
+            for grp in mod["groups"]
+            for p in grp["permissions"]
+        }
+        self.assertIn("view_contracts", growth_perm_ids)
+        self.assertIn("manage_contracts", growth_perm_ids)
+        self.assertNotIn("mark_attendance", growth_perm_ids)
 
     def test_extra_staff_seats_and_extra_payment(self):
         """Plan max_users + Subscription.extra_users enforces seat limits & extra payment."""

@@ -392,6 +392,25 @@ def resolve_client_features_by_id(client_id):
     return resolve_client_features(client)
 
 
+def plan_allowed_permission_ids(client_or_id):
+    """Return the set of ``Permission.id`` values included in the tenant's plan."""
+    from .models import Client, Permission
+    from .permission_catalogue import is_permission_allowed_for_features
+
+    if client_or_id is None:
+        return set(Permission.objects.values_list("id", flat=True))
+    features = (
+        resolve_client_features(client_or_id)
+        if isinstance(client_or_id, Client)
+        else resolve_client_features_by_id(client_or_id)
+    )
+    return {
+        pid
+        for pid in Permission.objects.values_list("id", flat=True)
+        if is_permission_allowed_for_features(pid, features)
+    }
+
+
 def get_allowed_integrations_for_client(client):
     """Return allowed integration provider keys for ``client``.
 

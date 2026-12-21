@@ -473,9 +473,7 @@ class RoleSerializer(BaseModelSerializer):
         return role.users.filter(deleted_at__isnull=True).count()
 
     def get_permissions(self, role):
-        return sorted(
-            RolePermission.objects.filter(role=role).values_list("permission_id", flat=True)
-        )
+        return sorted(role.permission_ids())
 
     def validate_code(self, value):
         client_id = self.context.get("client_id")

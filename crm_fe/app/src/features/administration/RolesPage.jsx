@@ -83,6 +83,8 @@ export function RolesPage() {
   // follows suit so nobody fills in a form that cannot be saved.
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const planName = tenantSubscription?.planName || currentUser?.tenant?.plan || null;
   const canManage = Boolean(
     currentUser?.isSuperuser ||
     currentUser?.isAdmin ||
@@ -489,6 +491,11 @@ export function RolesPage() {
           <h1 className="text-2xl font-bold text-[#0f172a] tracking-tight">Manage Roles</h1>
           <p className="text-xs md:text-sm text-slate-500 mt-0.5">
             Create and manage user roles with granular permissions across modules.
+            {planName && (
+              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary/10 text-primary">
+                Plan: {planName}
+              </span>
+            )}
           </p>
         </div>
 
@@ -524,7 +531,9 @@ export function RolesPage() {
         </KpiCard>
 
         <KpiCard label="Total Permissions" value={stats.totalPermissions} icon={Shield} tone="sky" loading={!catalogueLoaded}>
-            <div className="text-[11px] text-slate-400 mt-1">in the permission catalogue</div>
+            <div className="text-[11px] text-slate-400 mt-1">
+              {planName ? `included in ${planName} plan` : 'in the permission catalogue'}
+            </div>
         </KpiCard>
 
         <KpiCard label="Active Modules" value={stats.activeModules} icon={Clock} tone="purple" loading={!catalogueLoaded}>

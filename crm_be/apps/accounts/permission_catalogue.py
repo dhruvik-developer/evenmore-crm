@@ -206,6 +206,114 @@ def all_permission_ids():
     return [permission_id for permission_id, *_ in iter_permissions()]
 
 
+#: Maps each permission id to the SaaS plan feature key (or tuple of keys,
+#: meaning any one of them enables the permission) from ``plans.py``.
+PERMISSION_FEATURE_MAP = {
+    # CRM Dashboard & Core Leads/Deals
+    "show_crm_dashboard": "leads_deals",
+    "create_lead": "leads_deals",
+    "view_lead": "leads_deals",
+    "edit_lead": "leads_deals",
+    "delete_lead": "leads_deals",
+    "move_lead": "leads_deals",
+    "manage_deals": "leads_deals",
+    "approve_lead": "leads_deals",
+    "approve_deal": "leads_deals",
+    "menu_crm": "leads_deals",
+    # Public Lead Forms
+    "manage_lead_forms": "public_forms",
+    # CRM System Setup / Pipelines
+    "manage_pipeline": "crm_setup",
+    "create_pipeline": "crm_setup",
+    "edit_pipeline": "crm_setup",
+    "delete_pipeline": "crm_setup",
+    # Tasks & Reminders
+    "view_task": "tasks_reminders",
+    "create_task": "tasks_reminders",
+    "edit_task": "tasks_reminders",
+    "delete_task": "tasks_reminders",
+    "assign_task": "tasks_reminders",
+    "view_all_crm_tasks": "tasks_reminders",
+    "view_own_crm_tasks": "tasks_reminders",
+    "approve_crm_task": "tasks_reminders",
+    # Team Roster & Allocations
+    "manage_task_allocation": "team_allocations",
+    "manage_user_allocations": "team_allocations",
+    # Calendar & Meetings
+    "view_crm_calendar": "calendar_meetings",
+    "view_meetings": "calendar_meetings",
+    "manage_meetings": "calendar_meetings",
+    # Calling Pools
+    "manage_calling_pool": "calling_pools",
+    "reassign_crm_task": "calling_pools",
+    "view_calling_report": "calling_pools",
+    # Contracts & Projects
+    "view_contracts": "contracts",
+    "manage_contracts": "contracts",
+    "manage_crm_projects": "projects",
+    # User Location Tracking
+    "view_user_locations": "user_locations",
+    # Communication & Engagement
+    "use_live_chat": "live_chat",
+    "use_team_chat": "live_chat",
+    "view_greetings": "greeting_templates",
+    "manage_greetings": "greeting_templates",
+    # Reports & Integrations
+    "view_crm_reports": "reports_export",
+    "export_excel": "reports_export",
+    "manage_integrations": ("webhooks", "ai_gen_post"),
+    "manage_webhooks": "webhooks",
+    # Masters & Product Inventory
+    "view_masters": "parties_products",
+    "view_parties": "parties_products",
+    "manage_items": "parties_products",
+    "manage_parties": "parties_products",
+    "manage_masters": "parties_products",
+    "view_inventory": "parties_products",
+    "edit_inventory": "parties_products",
+    "manage_bom": "parties_products",
+    "manage_party_addresses": "parties_products",
+    # Administration & Staff
+    "view_staff": "administration",
+    "create_staff": "administration",
+    "edit_staff": "administration",
+    "delete_staff": "administration",
+    "manage_roles": "administration",
+    "reset_staff_password": "administration",
+    "impersonate_customer": "administration",
+    "menu_admin": "administration",
+    "manage_company_profile": "administration",
+    # HRMS
+    "mark_attendance": "hrms_attendance",
+    "view_team_attendance": "hrms_attendance",
+    "view_attendance_report": "hrms_attendance",
+    "apply_leave": "hrms_leave",
+    "approve_leave": "hrms_leave",
+    "manage_leave_types": "hrms_leave",
+    "menu_hrms": ("hrms_attendance", "hrms_leave"),
+    # Other Modules
+    "view_audit_logs": "audit_logs",
+    "system_backup": "audit_logs",
+    "view_support_tickets": "support_tickets",
+    "manage_support_tickets": "support_tickets",
+    "view_custom_fields": "custom_fields",
+    "manage_custom_fields": "custom_fields",
+    "send_omnichannel_notification": "omnichannel",
+}
+
+
+def is_permission_allowed_for_features(permission_id, features):
+    """Return True when ``permission_id`` is enabled under ``features``."""
+    if not features:
+        return True
+    req = PERMISSION_FEATURE_MAP.get(permission_id)
+    if req is None:
+        return True
+    if isinstance(req, (tuple, list)):
+        return any(bool(features.get(key, False)) for key in req)
+    return bool(features.get(req, False))
+
+
 def sync_permissions():
     """Upsert the catalogue and remove obsolete permissions. Idempotent -- safe to run on every deploy."""
     from .models import Permission
@@ -245,11 +353,13 @@ def sync_permissions():
     return len(to_create), len(to_update)
 
 
-def grouped_catalogue():
+def grouped_catalogue(allowed_features=None):
     """The exact structure ``GET /admin/permissions/`` returns.
 
     modules -> groups -> permissions, read from the table so a tenant that has
-    added a permission sees it without a frontend release.
+    added a permission sees it without a frontend release. When
+    ``allowed_features`` is provided, only permissions included in the tenant's
+    plan features are returned.
     """
     from .models import Permission
 
@@ -260,6 +370,10 @@ def grouped_catalogue():
     rows = []
     for row in Permission.objects.all():
         if row.id not in placed:
+            continue
+        if allowed_features is not None and not is_permission_allowed_for_features(
+            row.id, allowed_features
+        ):
             continue
         module, group, label, sort_order = placed[row.id]
         rows.append((module, sort_order, row.id, group, label, row.description))

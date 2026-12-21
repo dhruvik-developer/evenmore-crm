@@ -109,10 +109,15 @@ class Role(TenantModel):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
-    def permission_ids(self):
-        return set(
+    def permission_ids(self, *, plan_scoped=True):
+        raw = set(
             RolePermission.objects.filter(role=self).values_list("permission_id", flat=True)
         )
+        if plan_scoped and self.client_id:
+            from .plans import plan_allowed_permission_ids
+
+            raw &= plan_allowed_permission_ids(self.client_id)
+        return raw
 
 
 class Department(TenantModel):
@@ -302,9 +307,18 @@ class User(AbstractBaseUser, PermissionsMixin, AuditedModel):
 
     # -- permissions -------------------------------------------------------
     def effective_permissions(self):
-        """Role grants union user grants minus user denies (db.md §2.2)."""
-        if self.is_superuser or (self.role and self.role.code in ("AD", "FC")):
+        """Role grants union user grants minus user denies, scoped to tenant plan."""
+        from .plans import plan_allowed_permission_ids
+
+        if self.is_superuser:
             return set(Permission.objects.values_list("id", flat=True))
+        plan_allowed = (
+            plan_allowed_permission_ids(self.client_id)
+            if self.client_id
+            else set(Permission.objects.values_list("id", flat=True))
+        )
+        if self.role and self.role.code in ("AD", "FC"):
+            return plan_allowed
         granted = set()
         if self.role_id and getattr(self.role, "is_active", True):
             granted |= set(
@@ -320,7 +334,7 @@ class User(AbstractBaseUser, PermissionsMixin, AuditedModel):
                 granted.add(permission_id)
             else:
                 granted.discard(permission_id)
-        return granted
+        return granted & plan_allowed
     @property
     def display_role(self):
         return self.role.name if self.role_id else None
