@@ -1301,11 +1301,12 @@ class UserAllocationSerializer(BaseModelSerializer):
 
 class UserLocationSerializer(BaseModelSerializer):
     userId = serializers.CharField(source="user_id")
+    userName = serializers.CharField(source="user.name", read_only=True, default="")
     recordedAt = serializers.DateTimeField(source="recorded_at")
 
     class Meta:
         model = UserLocation
-        fields = ["id", "userId", "latitude", "longitude", "accuracy", "recordedAt"]
+        fields = ["id", "userId", "userName", "latitude", "longitude", "accuracy", "recordedAt"]
 
 
 class FormSerializer(BaseModelSerializer):

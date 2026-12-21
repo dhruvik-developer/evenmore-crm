@@ -75,6 +75,7 @@ export default function EmployeeLocationMap({
   selectedId = '',
   mapType = 'map',
   focusRequest = null,
+  fitKey = '',
   onSelectStaff,
 }) {
   const wrapperRef = useRef(null);
@@ -125,6 +126,11 @@ export default function EmployeeLocationMap({
       maxZoom: cfg.maxZoom,
     }).addTo(map);
   }, [mapType]);
+
+  // Reset auto-fit when date or filter key changes
+  useEffect(() => {
+    hasFittedRef.current = false;
+  }, [fitKey]);
 
   // Render staff markers
   useEffect(() => {

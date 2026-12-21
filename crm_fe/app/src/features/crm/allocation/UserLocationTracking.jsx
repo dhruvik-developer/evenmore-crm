@@ -120,6 +120,7 @@ function toStaff(member, userPings = []) {
     id: String(member?.id ?? member?.email ?? name),
     name,
     short: name.split(' ')[0] || name,
+    email: member?.email || '',
     dept: member?.department || '',
     role: member?.designation || member?.role || '',
     phone: member?.phone || '',
@@ -199,7 +200,7 @@ export default function UserLocationTracking() {
   const [messageText, setMessageText] = useState('');
   const [historyModalStaff, setHistoryModalStaff] = useState(null);
   const [historyDate, setHistoryDate] = useState(todayISO);
-  const [historyLogs, setHistoryLogs] = useState(null);
+  const [historyRows, setHistoryRows] = useState(null);
 
   const loadLocations = useCallback(async () => {
     try {
@@ -210,6 +211,12 @@ export default function UserLocationTracking() {
       // Keep existing pings visible if a background poll fails.
     }
   }, [date]);
+
+  useEffect(() => {
+    if (!roster || roster.length === 0) {
+      useCrmStore.getState().hydrate?.({ force: true });
+    }
+  }, [roster]);
 
   useEffect(() => {
     loadLocations();
@@ -225,21 +232,58 @@ export default function UserLocationTracking() {
 
   useEffect(() => {
     if (!historyModalStaff) {
-      setHistoryLogs(null);
+      setHistoryRows(null);
       return undefined;
     }
     let cancelled = false;
     listUserLocations({ userId: historyModalStaff.id, date: historyDate })
       .then((rows) => {
-        if (!cancelled) setHistoryLogs(rows.map(toLogEntry));
+        if (!cancelled) setHistoryRows(rows);
       })
       .catch(() => {
-        if (!cancelled) setHistoryLogs([]);
+        if (!cancelled) setHistoryRows([]);
       });
     return () => {
       cancelled = true;
     };
   }, [historyModalStaff, historyDate]);
+
+  const historySummary = useMemo(() => {
+    if (!historyModalStaff) return null;
+    if (historyRows == null) {
+      return {
+        logs: historyModalStaff.logs,
+        dist: historyModalStaff.dist,
+        worked: historyModalStaff.worked,
+        atSite: historyModalStaff.atSite,
+      };
+    }
+    const sorted = [...historyRows].sort(
+      (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()
+    );
+    const latest = sorted[0] || null;
+    const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
+    const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
+    let totalDistKm = 0;
+    for (let i = 1; i < sorted.length; i += 1) {
+      const d = haversineKm(
+        Number(sorted[i].latitude),
+        Number(sorted[i].longitude),
+        Number(sorted[i - 1].latitude),
+        Number(sorted[i - 1].longitude)
+      );
+      if (Number.isFinite(d)) totalDistKm += d;
+    }
+    const oldest = sorted[sorted.length - 1];
+    const workedMs =
+      sorted.length > 1 && oldest ? latestMs - new Date(oldest.recordedAt).getTime() : 0;
+    return {
+      logs: sorted.map(toLogEntry),
+      dist: sorted.length > 1 ? `${totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : '—'),
+      worked: workedMs > 0 ? formatDurationMs(workedMs) : '—',
+      atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : 'No Pings',
+    };
+  }, [historyModalStaff, historyRows]);
 
   const STAFF = useMemo(() => {
     const byUser = new Map();
@@ -250,7 +294,7 @@ export default function UserLocationTracking() {
       byUser.get(uid).push(row);
     }
     const seen = new Set();
-    return (roster || [])
+    const list = (roster || [])
       .filter((m) => {
         const key = String(m?.id ?? m?.email ?? m?.name ?? '');
         if (!key || seen.has(key)) return false;
@@ -258,7 +302,21 @@ export default function UserLocationTracking() {
         return true;
       })
       .map((m) => toStaff(m, byUser.get(String(m?.id ?? '')) || []));
-  }, [roster, pings]);
+
+    // Fallback: if any user has recorded GPS pings (e.g., currentUser or superuser
+    // before/outside team_roster), still display them on the map and table.
+    byUser.forEach((userPings, uid) => {
+      if (seen.has(uid)) return;
+      seen.add(uid);
+      const isMe = currentUser?.id != null && String(currentUser.id) === uid;
+      const fallbackMember = isMe
+        ? currentUser
+        : { id: uid, name: userPings[0]?.userName || `User ${uid.slice(0, 6)}` };
+      list.push(toStaff(fallbackMember, userPings));
+    });
+
+    return list;
+  }, [roster, pings, currentUser]);
   const DEPTS = useMemo(() => [...new Set(STAFF.map((s) => s.dept).filter(Boolean))], [STAFF]);
 
   const showToast = (msg) => {
@@ -493,6 +551,7 @@ export default function UserLocationTracking() {
               selectedId={selected?.id || ''}
               mapType={mapType}
               focusRequest={focusRequest}
+              fitKey={`${date}|${dept}|${status}`}
               onSelectStaff={handleLocateStaff}
             />
           </div>
@@ -733,7 +792,7 @@ export default function UserLocationTracking() {
                   <input type="date" value={historyDate} onChange={(e) => setHistoryDate(e.target.value)} className="bg-white border border-blue-200 rounded-lg px-2 py-1 text-xs text-slate-700 outline-none" />
                 </div>
                 <span className="text-[11px] font-bold text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full">
-                  Status: {historyModalStaff.atSite}
+                  Status: {historySummary?.atSite ?? historyModalStaff.atSite}
                 </span>
               </div>
 
@@ -741,12 +800,12 @@ export default function UserLocationTracking() {
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                   <Footprints size={16} className="mx-auto text-blue-600 mb-1" />
                   <span className="block text-[11px] text-slate-400">Total Distance</span>
-                  <strong className="text-xs font-bold text-slate-800">{historyModalStaff.dist}</strong>
+                  <strong className="text-xs font-bold text-slate-800">{historySummary?.dist ?? historyModalStaff.dist}</strong>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                   <Timer size={16} className="mx-auto text-purple-600 mb-1" />
                   <span className="block text-[11px] text-slate-400 font-medium">Worked Hours</span>
-                  <strong className="text-xs font-bold text-slate-800">{historyModalStaff.worked}</strong>
+                  <strong className="text-xs font-bold text-slate-800">{historySummary?.worked ?? historyModalStaff.worked}</strong>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                   <Clock size={16} className="mx-auto text-amber-600 mb-1" />
@@ -773,10 +832,10 @@ export default function UserLocationTracking() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
-                      {(historyLogs ?? historyModalStaff.logs).length === 0 && (
+                      {(historySummary?.logs ?? historyModalStaff.logs).length === 0 && (
                         <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">No location history for this date.</td></tr>
                       )}
-                      {(historyLogs ?? historyModalStaff.logs).map((log, idx) => (
+                      {(historySummary?.logs ?? historyModalStaff.logs).map((log, idx) => (
                         <tr key={idx} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 font-mono text-slate-500 font-semibold">{log.time}</td>
                           <td className="px-3 py-2.5 font-bold text-slate-800">{log.status}</td>
@@ -790,7 +849,7 @@ export default function UserLocationTracking() {
               </div>
             </div>
             <div className="flex justify-between items-center px-5 py-3.5 bg-slate-50 border-t border-slate-100">
-              <button type="button" onClick={() => downloadCsv(`location_history_${historyModalStaff.id}.csv`, [['Time', 'Status', 'Location', 'Battery'], ...(historyLogs ?? historyModalStaff.logs).map((l) => [l.time, l.status, l.loc, l.battery])])} className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer">
+              <button type="button" onClick={() => downloadCsv(`location_history_${historyModalStaff.id}.csv`, [['Time', 'Status', 'Location', 'Battery'], ...(historySummary?.logs ?? historyModalStaff.logs).map((l) => [l.time, l.status, l.loc, l.battery])])} className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl transition flex items-center gap-1.5 cursor-pointer">
                 <Download size={13} /> Export Route Log
               </button>
               <button type="button" onClick={() => setHistoryModalStaff(null)} className="px-4 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer">

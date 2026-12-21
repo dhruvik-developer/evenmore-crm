@@ -1613,7 +1613,9 @@ class TeamRosterView(APIView):
     # Staff/employee roster is needed for Lead Owner, Deals, and Tasks even on Starter.
     required_feature = None
     # Any CRM/PMS user who can view/create leads, deals, tasks, or projects may list assignees.
-    required_permissions = [("view_lead", "create_lead", "manage_deals", "view_task", "view_pms")]
+    required_permissions = [
+        ("view_lead", "create_lead", "manage_deals", "view_task", "view_pms", "view_user_locations", "view_staff")
+    ]
 
     def get(self, request):
         return Response({"roster": services.team_roster(request.client_id)})
@@ -2562,25 +2564,94 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
         return queryset
 
     def filter_queryset(self, queryset):
+        from datetime import datetime, time, timedelta
+        from datetime import timezone as dt_timezone
+        from django.utils.dateparse import parse_date
+
         queryset = super().filter_queryset(queryset)
         on_date = self.request.query_params.get("date")
         if on_date:
-            queryset = queryset.filter(recorded_at__date=on_date)
+            parsed_date = parse_date(on_date)
+            if parsed_date is None:
+                raise ValidationFailed(
+                    "Invalid date format. Expected YYYY-MM-DD.",
+                    field_errors={"date": ["Use YYYY-MM-DD format."]},
+                )
+            tz_offset = self.request.query_params.get("tzOffset")
+            if tz_offset is not None and tz_offset != "":
+                try:
+                    offset_mins = int(tz_offset)
+                except (TypeError, ValueError):
+                    raise ValidationFailed(
+                        "Invalid tzOffset.",
+                        field_errors={"tzOffset": ["Must be an integer number of minutes."]},
+                    )
+                start_utc = datetime.combine(parsed_date, time.min, tzinfo=dt_timezone.utc) + timedelta(minutes=offset_mins)
+                end_utc = start_utc + timedelta(days=1)
+                queryset = queryset.filter(recorded_at__gte=start_utc, recorded_at__lt=end_utc)
+            else:
+                queryset = queryset.filter(recorded_at__date=parsed_date)
         return queryset
 
     def create(self, request):
         """Mobile ping ``{ userId, lat, lng, accuracy, recordedAt }``."""
-        lat = request.data.get("lat")
-        if lat is None:
-            lat = request.data.get("latitude")
-        lng = request.data.get("lng")
-        if lng is None:
-            lng = request.data.get("longitude")
-        if lat is None or lng is None or lat == "" or lng == "":
+        from decimal import Decimal, InvalidOperation
+        from django.utils.dateparse import parse_datetime
+
+        raw_lat = request.data.get("lat")
+        if raw_lat is None:
+            raw_lat = request.data.get("latitude")
+        raw_lng = request.data.get("lng")
+        if raw_lng is None:
+            raw_lng = request.data.get("longitude")
+        if raw_lat is None or raw_lng is None or raw_lat == "" or raw_lng == "":
             raise ValidationFailed(
                 "Latitude and longitude are required.",
                 field_errors={"lat": ["Provide both lat and lng."]},
             )
+        try:
+            lat = Decimal(str(raw_lat)).quantize(Decimal("0.000001"))
+            lng = Decimal(str(raw_lng)).quantize(Decimal("0.000001"))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationFailed(
+                "Latitude and longitude must be valid numbers.",
+                field_errors={"lat": ["Provide numeric lat and lng."]},
+            )
+        if lat < Decimal("-90") or lat > Decimal("90") or lng < Decimal("-180") or lng > Decimal("180"):
+            raise ValidationFailed(
+                "Coordinates out of range.",
+                field_errors={"lat": ["lat must be in [-90, 90] and lng in [-180, 180]."]},
+            )
+
+        raw_acc = request.data.get("accuracy")
+        accuracy = None
+        if raw_acc is not None and raw_acc != "":
+            try:
+                accuracy = Decimal(str(raw_acc)).quantize(Decimal("0.01"))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValidationFailed(
+                    "Accuracy must be a valid number.",
+                    field_errors={"accuracy": ["Provide a numeric accuracy."]},
+                )
+            if accuracy < 0 or accuracy > Decimal("9999999.99"):
+                raise ValidationFailed(
+                    "Accuracy out of range.",
+                    field_errors={"accuracy": ["Accuracy must be between 0 and 9999999.99."]},
+                )
+
+        raw_recorded_at = request.data.get("recordedAt")
+        if raw_recorded_at:
+            recorded_at = parse_datetime(str(raw_recorded_at))
+            if recorded_at is None:
+                raise ValidationFailed(
+                    "Invalid recordedAt timestamp.",
+                    field_errors={"recordedAt": ["Use ISO-8601 datetime format."]},
+                )
+            if timezone.is_naive(recorded_at):
+                recorded_at = timezone.make_aware(recorded_at, timezone.get_current_timezone())
+        else:
+            recorded_at = timezone.now()
+
         user_id = request.data.get("userId") or request.user.id
         if str(user_id) != str(request.user.id):
             # Recording someone else's position is a manager's action, and the
@@ -2602,8 +2673,8 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
             user_id=user_id,
             latitude=lat,
             longitude=lng,
-            accuracy=request.data.get("accuracy"),
-            recorded_at=request.data.get("recordedAt") or timezone.now(),
+            accuracy=accuracy,
+            recorded_at=recorded_at,
         )
         return Response(
             UserLocationSerializer(row).data, status=status.HTTP_201_CREATED

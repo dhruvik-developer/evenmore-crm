@@ -76,7 +76,7 @@ function defer(fn) {
  * ago. Returns nothing: callers are renders, and the data arrives as a store
  * update.
  */
-export function ensureModule(name) {
+export function ensureModule(name, options) {
   if (!name) return;
   // No session → no server. `useModuleHydration` empties the stores on sign-out;
   // hydrating here would only bounce state on every render of the login screen.
@@ -88,14 +88,19 @@ export function ensureModule(name) {
   const currentUser = useAppStore.getState().currentUser;
   // Employees without PMS access still load the projects they are assigned to.
   if (name === 'pms' && !canOpenPath('/pms', permissions, currentUser) && !canOpenPath('/pms/my-tasks', permissions, currentUser)) return;
-  if (name === 'crm' && !canOpenPath('/crm', permissions, currentUser) && !canOpenPath('/crm/tasks', permissions, currentUser)) return;
+  if (
+    name === 'crm' &&
+    !canOpenPath('/crm', permissions, currentUser) &&
+    !canOpenPath('/crm/tasks', permissions, currentUser) &&
+    !canOpenPath('/crm/user-allocation', permissions, currentUser)
+  ) return;
 
   const mod = entry(name);
   if (!mod.hydrate || mod.loaded || mod.promise) return;
   if (mod.failedAt && Date.now() - mod.failedAt < RETRY_AFTER_MS) return;
 
   mod.promise = Promise.resolve()
-    .then(() => mod.hydrate())
+    .then(() => mod.hydrate(options))
     .then(() => {
       mod.loaded = true;
       mod.failedAt = 0;
@@ -139,7 +144,7 @@ export function refreshRequestedModules(names) {
     mod.loaded = false;
     mod.promise = null;
     mod.failedAt = 0;
-    ensureModule(name);
+    ensureModule(name, { force: true });
   });
 }
 
@@ -156,7 +161,7 @@ export function requestedModuleNames() {
  * lives.
  */
 export function lazyStore(store, name, hydrate) {
-  entry(name).hydrate = hydrate || (() => store.getState().hydrate?.());
+  entry(name).hydrate = hydrate || ((opts) => store.getState().hydrate?.(opts));
 
   const hook = (...args) => {
     // A failed load is retried on a later read (ensureModule waits out

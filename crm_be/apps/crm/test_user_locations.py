@@ -78,3 +78,30 @@ class UserLocationScopeTests(TestCase):
         )
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertFalse(UserLocation.objects.filter(user=self.outsider).exists())
+
+    def test_high_precision_and_invalid_coordinates(self):
+        ok = as_user(self.sales).post(
+            API, {"lat": 19.07609012345678, "lng": 72.87742612345678, "accuracy": 12.3456}, format="json"
+        )
+        self.assertEqual(ok.status_code, 201, ok.content)
+        bad = as_user(self.sales).post(
+            API, {"lat": "not-a-number", "lng": 72.8}, format="json"
+        )
+        self.assertEqual(bad.status_code, 400, bad.content)
+        oob = as_user(self.sales).post(
+            API, {"lat": 120, "lng": 72.8}, format="json"
+        )
+        self.assertEqual(oob.status_code, 400, oob.content)
+
+    def test_invalid_date_filter_returns_400(self):
+        resp = as_user(self.admin).get(f"{API}?date=not-a-date")
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_team_roster_includes_phone(self):
+        self.sales.phone = "+919876543210"
+        self.sales.save(update_fields=["phone"])
+        resp = as_user(self.admin).get("/api/v1/crm/team-roster/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        members = [p for group in resp.json()["roster"].values() for p in group]
+        sales_row = next(m for m in members if m["id"] == str(self.sales.id))
+        self.assertEqual(sales_row["phone"], "+919876543210")

@@ -127,7 +127,15 @@ const useCrmStoreBase = create((set, get) => ({
         return !featurePath || isFeatureEnabled(featurePath, planFeatures);
       });
       const canSeeLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
-      const canSeeRoster = sessionCan(['view_lead', 'create_lead', 'manage_deals', 'view_task', 'view_pms']);
+      const canSeeRoster = sessionCan([
+        'view_lead',
+        'create_lead',
+        'manage_deals',
+        'view_task',
+        'view_pms',
+        'view_user_locations',
+        'view_staff',
+      ]);
 
       const [collections, roster, stats] = await Promise.all([
         keysToPull.length ? crmSync.pullMany(keysToPull) : Promise.resolve({}),

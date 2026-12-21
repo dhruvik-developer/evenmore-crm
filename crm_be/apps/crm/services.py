@@ -90,10 +90,12 @@ def team_roster(client_id):
             if (employee and employee.department)
             else (user.department or "")
         )
+        phone = (user.phone or "") or (getattr(employee, "phone", None) or "")
         person = {
             "id": str(user.id),
             "name": user.name,
             "email": user.email,
+            "phone": phone,
             "department": department,
             "designation": designation,
             "isProjectManager": role_code == "PM",
