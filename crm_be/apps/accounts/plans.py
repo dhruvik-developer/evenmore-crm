@@ -21,6 +21,14 @@ SAAS_FEATURE_CATALOGUE = [
         "core": True,
     },
     {
+        "key": "calendar_meetings",
+        "label": "Calendar & Meetings",
+        "category": "Core CRM",
+        "description": "Schedule client meetings, view unified CRM calendar, and sync reminders.",
+        "defaultPrice": 199,
+        "core": False,
+    },
+    {
         "key": "parties_products",
         "label": "Parties & Product Inventory",
         "category": "Core CRM",
@@ -40,9 +48,17 @@ SAAS_FEATURE_CATALOGUE = [
         "key": "administration",
         "label": "Administration (Users, Roles & Settings)",
         "category": "Administration",
-        "description": "Manage tenant users, roles, company profile settings, and support tickets.",
+        "description": "Manage tenant users, roles, departments, and company profile settings.",
         "defaultPrice": 299,
         "core": True,
+    },
+    {
+        "key": "support_tickets",
+        "label": "Support Tickets & Helpdesk",
+        "category": "Administration",
+        "description": "Manage customer and internal support tickets and helpdesk workflows.",
+        "defaultPrice": 299,
+        "core": False,
     },
     {
         "key": "contracts",
@@ -85,6 +101,14 @@ SAAS_FEATURE_CATALOGUE = [
         "core": False,
     },
     {
+        "key": "live_chat",
+        "label": "Live Chat & Team Messaging",
+        "category": "Team & Calling",
+        "description": "Real-time direct and group chat rooms for internal team collaboration.",
+        "defaultPrice": 299,
+        "core": False,
+    },
+    {
         "key": "public_forms",
         "label": "Public Lead Forms & Builder",
         "category": "Lead Capture",
@@ -105,6 +129,14 @@ SAAS_FEATURE_CATALOGUE = [
         "label": "Custom Fields Builder",
         "category": "Customization",
         "description": "Add custom fields to leads, deals, and parties.",
+        "defaultPrice": 299,
+        "core": False,
+    },
+    {
+        "key": "greeting_templates",
+        "label": "Greeting Templates & Celebrations",
+        "category": "Customization",
+        "description": "Automated birthday/anniversary greeting templates and celebration tracking.",
         "defaultPrice": 299,
         "core": False,
     },
@@ -189,34 +221,43 @@ def ensure_default_plans():
     starter_features = {
         "leads_deals": True,
         "tasks_reminders": True,
+        "calendar_meetings": True,
         "parties_products": True,
         "crm_setup": True,
         "administration": True,
+        "support_tickets": False,
         "contracts": False,
         "projects": False,
         "stage_tasks": False,
         "calling_pools": False,
         "team_allocations": False,
+        "live_chat": False,
         "public_forms": False,
         "reports_export": False,
         "custom_fields": False,
+        "greeting_templates": False,
         "webhooks": False,
         "ai_gen_post": False,
         "omnichannel": False,
         "user_locations": False,
         "custom_roles": False,
         "audit_logs": False,
+        "hrms_attendance": False,
+        "hrms_leave": False,
     }
     growth_features = {
         **starter_features,
+        "support_tickets": True,
         "contracts": True,
         "projects": True,
         "stage_tasks": True,
         "calling_pools": True,
         "team_allocations": True,
+        "live_chat": True,
         "public_forms": True,
         "reports_export": True,
         "custom_fields": True,
+        "greeting_templates": True,
     }
     enterprise_features = {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
@@ -636,9 +677,13 @@ def get_user_seat_summary(client_or_id):
                 Q(code__iexact=str(client.plan).strip()) | Q(name__iexact=str(client.plan).strip())
             ).first()
 
-        active_users = User.objects.filter(
-            client_id=client.id, deleted_at__isnull=True, status="Active"
-        ).count()
+        active_users = (
+            User.objects.filter(
+                client_id=client.id, deleted_at__isnull=True, status="Active"
+            )
+            .exclude(role__code="CU")
+            .count()
+        )
 
     if plan is None:
         return {**default_summary, "activeUsers": active_users}

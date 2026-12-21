@@ -507,7 +507,7 @@ export function AdministrationDashboardPage() {
               icon={Ticket}
               tone="amber"
               description="Track and reply to support requests raised by your team."
-              canOpen={activeFeature}
+              canOpen={isFeatureEnabled('/administration/support-tickets', planFeatures)}
               required="view_support_tickets / manage_support_tickets"
             />
             <QuickActionCard
@@ -516,7 +516,7 @@ export function AdministrationDashboardPage() {
               icon={FileText}
               tone="indigo"
               description="Add custom fields to leads, deals and parties."
-              canOpen={activeFeature}
+              canOpen={isFeatureEnabled('/administration/custom-fields', planFeatures)}
               required="view_custom_fields / manage_custom_fields"
             />
             <QuickActionCard

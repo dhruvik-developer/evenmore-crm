@@ -104,7 +104,7 @@ class ChatEmployeesView(APIView):
     """GET /api/v1/chat/employees/ — colleagues and distinct departments."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request):
@@ -139,7 +139,7 @@ class ChatRoomListCreateView(APIView):
     """GET / POST /api/v1/chat/rooms/"""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request):
@@ -297,7 +297,7 @@ class ChatRoomDetailView(APIView):
     """GET / PATCH / DELETE /api/v1/chat/rooms/<pk>/"""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     def _get_room(self, request, pk):
@@ -356,7 +356,7 @@ class ChatRoomMembersView(APIView):
     """POST /api/v1/chat/rooms/<pk>/members/ — add employees or a whole department."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
@@ -433,7 +433,7 @@ class ChatRoomMemberRemoveView(APIView):
     """DELETE /api/v1/chat/rooms/<pk>/members/<user_id>/ — remove member or leave group."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
@@ -479,7 +479,7 @@ class ChatMessageListCreateView(APIView):
     """GET / POST /api/v1/chat/rooms/<pk>/messages/"""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     def get(self, request, pk):
@@ -563,7 +563,7 @@ class ChatMessageDeleteView(APIView):
     """DELETE /api/v1/chat/rooms/<pk>/messages/<msg_id>/"""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     @transaction.atomic
@@ -608,7 +608,7 @@ class ChatRoomReadView(APIView):
     """POST /api/v1/chat/rooms/<pk>/read/"""
 
     permission_classes = [HasModulePermission]
-    required_feature = "leads_deals"
+    required_feature = "live_chat"
     required_permissions = [("use_team_chat", "use_live_chat")]
 
     def post(self, request, pk):

@@ -243,6 +243,7 @@ class AiGenPostDisconnectView(APIView):
 class MetaLeadIntegrationStatusView(APIView):
     """Read-only status view for connected Meta Ads lead integrations and inbound lead counts."""
 
+    required_feature = "webhooks"
     permission_classes = [HasModulePermission]
     permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")]}
 
@@ -604,6 +605,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
 class MetaCapiEventsView(APIView):
     """Outbound Meta Conversions API (CAPI) Event Log, test event & retry endpoints."""
 
+    required_feature = "webhooks"
     permission_classes = [HasModulePermission]
     permission_map = {
         "read": [("view_lead", "manage_integrations", "manage_pipeline")],

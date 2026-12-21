@@ -751,6 +751,7 @@ def hsn_for_category(client_id, category_name):
 # ---------------------------------------------------------------------------
 class SupportTicketViewSet(TenantModelViewSet):
     #: The floating help panel: a customer lists and raises its own tickets.
+    required_feature = "support_tickets"
     customer_portal = frozenset({"list", "retrieve", "create"})
     permission_map = {
         "update": ["manage_support_tickets"],

@@ -2147,6 +2147,47 @@ class ContractViewSet(TenantModelViewSet):
             )
         return contract
 
+    @action(detail=True, methods=["post"], url_path="renew")
+    @transaction.atomic
+    def renew(self, request, pk=None):
+        """Atomically create a renewed contract, close the original, and log activity."""
+        original = self.get_object()
+        start_date = request.data.get("startDate") or request.data.get("start_date")
+        end_date = request.data.get("endDate") or request.data.get("end_date")
+        amount = request.data.get("amount", original.value)
+        if not start_date or not end_date:
+            raise ValidationFailed("New startDate and endDate are required.")
+
+        payload = {
+            "dealId": str(original.deal_id) if original.deal_id else None,
+            "customerId": str(original.party_id) if original.party_id else None,
+            "customer": original.customer_name,
+            "contractType": original.contract_type,
+            "amount": amount,
+            "startDate": start_date,
+            "endDate": end_date,
+            "description": original.description,
+            "terms": original.terms,
+            "template": original.template,
+            "status": "Active",
+        }
+        serializer = self.get_serializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        renewed = self.perform_create(serializer)
+
+        original.status = "Closed"
+        original.updated_by = request.user
+        original.save(update_fields=["status", "updated_at", "updated_by"])
+
+        if original.deal_id:
+            DealActivity.objects.create(
+                deal=original.deal,
+                type="contract",
+                description=f"Contract {original.contract_number} renewed as {renewed.contract_number}.",
+                actor=request.user,
+            )
+        return Response(self.get_serializer(renewed).data, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=["get"])
     def templates(self, request):
         """``CONTRACT_TEMPLATES`` (api.md §9.5), served from the server."""
@@ -2837,7 +2878,7 @@ class ReminderView(APIView):
     """``GET /crm/reminders/`` -- the reminder centre feed."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "tasks_reminders"
+    required_feature = "calendar_meetings"
     required_permissions = ["view_task"]
 
     def get(self, request):
@@ -2865,7 +2906,7 @@ class ReminderView(APIView):
 
 
 class MeetingViewSet(TenantModelViewSet):
-    required_feature = "tasks_reminders"
+    required_feature = "calendar_meetings"
     queryset = Meeting.objects.select_related("organizer", "lead", "deal").prefetch_related(
         "attendees"
     )
@@ -2931,7 +2972,7 @@ class CalendarFeedView(APIView):
     """``GET /crm/calendar/`` -- unified feed of Meetings, CRM Tasks and Task Allocations."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "tasks_reminders"
+    required_feature = "calendar_meetings"
     required_permissions = []
 
     def get(self, request):
@@ -3085,7 +3126,7 @@ class CalendarFeedView(APIView):
 class GreetingTemplateViewSet(TenantModelViewSet):
     """Dynamic greeting templates for customers and employees."""
 
-    required_feature = "crm_setup"
+    required_feature = "greeting_templates"
     queryset = GreetingTemplate.objects.all()
     serializer_class = GreetingTemplateSerializer
     audit_entity_type = "GreetingTemplate"
@@ -3278,7 +3319,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
 class GreetingLogViewSet(ReadOnlyTenantViewSet):
     """Read-only delivery history for greetings."""
 
-    required_feature = "crm_setup"
+    required_feature = "greeting_templates"
     queryset = GreetingLog.objects.select_related("template").all()
     serializer_class = GreetingLogSerializer
     permission_map = {
@@ -3290,7 +3331,7 @@ class GreetingLogViewSet(ReadOnlyTenantViewSet):
 class UpcomingCelebrationsView(APIView):
     """``GET /crm/greetings/upcoming/`` -- upcoming employee & customer birthdays/anniversaries."""
 
-    required_feature = "crm_setup"
+    required_feature = "greeting_templates"
     permission_classes = [HasModulePermission]
     required_permissions = [("view_greetings", "manage_greetings", "manage_pipeline")]
 
