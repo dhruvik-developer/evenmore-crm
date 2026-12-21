@@ -271,7 +271,14 @@ export function isTenantAdmin(currentUser) {
   if (currentUser.isSuperuser || currentUser.isAdmin) return true;
   const roleCode = String(currentUser?.role?.code || '').toUpperCase();
   const roleName = String(currentUser?.role?.name || currentUser?.role || '').toLowerCase();
-  return roleCode === 'AD' || roleName === 'admin' || roleName === 'administrator';
+  return (
+    roleCode === 'AD' ||
+    roleCode === 'FC' ||
+    roleName === 'admin' ||
+    roleName === 'administrator' ||
+    roleName.includes('founder') ||
+    roleName.includes('chairman')
+  );
 }
 
 function isAdminOnlyPath(path) {
@@ -291,7 +298,7 @@ export function routeFeature(path) {
 
 export function hasPlanFeature(featureKey, planFeatures = null) {
   if (!featureKey || !planFeatures || typeof planFeatures !== 'object') return true;
-  return planFeatures[featureKey] !== false;
+  return Boolean(planFeatures[featureKey]);
 }
 
 export function isFeatureEnabled(path, planFeatures = null) {

@@ -593,6 +593,15 @@ export function UsersPage() {
     if (isSubmitting) return;
     setCreateModalError('');
 
+    const totalAllowed = tenantSubscription?.totalAllowedUsers || 0;
+    const currentSeats = usersLoaded ? stats.active : (tenantSubscription?.activeUsers ?? stats.active);
+    if (totalAllowed > 0 && currentSeats >= totalAllowed) {
+      const msg = `User seat limit reached (${currentSeats}/${totalAllowed}). Upgrade your plan or add extra seats.`;
+      setCreateModalError(msg);
+      showNotification(msg);
+      return;
+    }
+
     if (!userForm.name || !userForm.name.trim()) {
       const msg = 'Full Name is required.';
       setCreateModalError(msg);
@@ -671,8 +680,8 @@ export function UsersPage() {
         department: (userForm.department || '').trim() || undefined,
         status: userForm.status || 'Active',
         reportingManagerId: !isCustomerRole ? (userForm.reportingManagerId || null) : undefined,
-        // Empty = no password; the server emails an activation link instead.
-        password: userForm.password || undefined,
+        // Password is required in UI so accounts work even when SMTP is not configured.
+        password: userForm.password,
       });
     } catch (err) {
       const msg = `User not created — ${describeError(err)}`;
@@ -753,6 +762,9 @@ export function UsersPage() {
       useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
+        try {
+          localStorage.setItem('evenmore_perms_updated_at', String(Date.now()));
+        } catch {}
       }
       setIsEditModalOpen(false);
       setEditModalError('');
@@ -865,6 +877,9 @@ export function UsersPage() {
       setIsPermissionsModalOpen(false);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
+        try {
+          localStorage.setItem('evenmore_perms_updated_at', String(Date.now()));
+        } catch {}
       }
       showNotification(`Permissions saved for "${userToModify.name}" (${effective.length} effective).`);
     } catch (err) {

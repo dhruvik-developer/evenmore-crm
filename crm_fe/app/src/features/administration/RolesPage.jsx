@@ -306,6 +306,9 @@ export function RolesPage() {
           }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
+            try {
+              localStorage.setItem('evenmore_perms_updated_at', String(Date.now()));
+            } catch {}
           }
         } catch (sessionErr) {
           console.warn('[RolesPage] Failed to refresh current session:', sessionErr);
