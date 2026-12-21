@@ -1,5 +1,7 @@
 // ── Universal Currency & Live Market Exchange Utilities for Evenmore ERP ─────
 
+import { api, getAuthToken } from '../services/api';
+
 export const DEFAULT_RATES = {
   USD: 1.0,
   EUR: 0.92,
@@ -22,21 +24,84 @@ export const CURRENCY_CONFIGS = {
   AED: { symbol: 'AED', rate: 3.6725, label: 'AED (د.إ) - UAE Dirham', locale: 'en-AE', code: 'AED' }
 };
 
-// Baseline market exchange rates (offline / no external USD API calling)
-export async function fetchLiveExchangeRates() {
-  return DEFAULT_RATES;
+const LIVE_RATES_STORAGE_KEY = 'evenmore_live_rates';
+const LIVE_RATES_TTL_MS = 15 * 60 * 1000;
+let liveRatesCache = null;
+let liveRatesFetchedAt = 0;
+let inFlightRatesPromise = null;
+
+function applyLiveRates(rates) {
+  const merged = { ...DEFAULT_RATES };
+  if (rates && typeof rates === 'object') {
+    for (const code of Object.keys(CURRENCY_CONFIGS)) {
+      const value = Number(rates[code]);
+      if (Number.isFinite(value) && value > 0) {
+        CURRENCY_CONFIGS[code].rate = value;
+        merged[code] = value;
+      }
+    }
+  }
+  return merged;
+}
+
+function currentConfiguredRates() {
+  const rates = {};
+  for (const code of Object.keys(CURRENCY_CONFIGS)) {
+    rates[code] = CURRENCY_CONFIGS[code].rate;
+  }
+  return rates;
+}
+
+/**
+ * Fetch live USD-quoted exchange rates from the backend (`/settings/exchange-rates/`).
+ * Falls back to cached/default rates when unauthenticated or if the provider is unreachable.
+ */
+export async function fetchLiveExchangeRates({ force = false } = {}) {
+  const now = Date.now();
+  if (!force && liveRatesCache && now - liveRatesFetchedAt < LIVE_RATES_TTL_MS) {
+    return liveRatesCache;
+  }
+  if (!getAuthToken()) {
+    return currentConfiguredRates();
+  }
+  if (!force && inFlightRatesPromise) {
+    return inFlightRatesPromise;
+  }
+
+  const run = (async () => {
+    try {
+      const data = await api.get('/settings/exchange-rates/');
+      const rates = data?.rates;
+      if (rates && typeof rates === 'object' && Object.keys(rates).length > 0 && !data.stale) {
+        const merged = applyLiveRates(rates);
+        liveRatesCache = merged;
+        liveRatesFetchedAt = Date.now();
+        try {
+          localStorage.setItem(LIVE_RATES_STORAGE_KEY, JSON.stringify(merged));
+        } catch (e) {}
+        return merged;
+      }
+    } catch (e) {
+      // Fall back to cached or baseline rates when offline/unavailable.
+    }
+    return currentConfiguredRates();
+  })();
+
+  inFlightRatesPromise = run;
+  try {
+    return await run;
+  } finally {
+    if (inFlightRatesPromise === run) {
+      inFlightRatesPromise = null;
+    }
+  }
 }
 
 // Load cached live rates on bootstrap
 try {
-  const cached = localStorage.getItem('evenmore_live_rates');
+  const cached = localStorage.getItem(LIVE_RATES_STORAGE_KEY);
   if (cached) {
-    const parsed = JSON.parse(cached);
-    if (parsed.EUR) CURRENCY_CONFIGS.EUR.rate = parsed.EUR;
-    if (parsed.GBP) CURRENCY_CONFIGS.GBP.rate = parsed.GBP;
-    if (parsed.INR) CURRENCY_CONFIGS.INR.rate = parsed.INR;
-    if (parsed.CAD) CURRENCY_CONFIGS.CAD.rate = parsed.CAD;
-    if (parsed.AED) CURRENCY_CONFIGS.AED.rate = parsed.AED;
+    applyLiveRates(JSON.parse(cached));
   }
 } catch (e) {}
 

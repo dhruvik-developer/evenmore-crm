@@ -441,7 +441,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
       setRemoval(null);
     } catch (failure) { notifyFailure(failure); }
   }
-  const productTable = <ProductsTable products={products} discount={deal.discount} taxRate={deal.taxRate} onEdit={(item) => openEditor('Product', { ...item, title: item.name, description: item.details || item.description || '' })} onRemove={(item) => setRemoval({ type: 'Product', item })} />;
+  const productTable = <ProductsTable products={products} discount={deal.discount} taxRate={deal.taxRate} onEdit={(item) => openEditor('Product', { ...item, title: item.name, description: item.details || item.description || '' })} />;
 
   return <div className="crm-deal-detail">
     <DealProjectHandoff deal={deal} onNotify={onNotify} renderTrigger={({ open, project, referenceError }) => {

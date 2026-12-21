@@ -38,5 +38,8 @@
     "puppeteer-core": "^25.18.1",
     "tailwindcss": "^4.3.3",
     "vite": "^6.2.3"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.71.1"
   }
 }

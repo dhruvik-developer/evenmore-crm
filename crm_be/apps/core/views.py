@@ -37,7 +37,13 @@ from .models import (
     WebhookEndpoint,
 )
 from .pagination import envelope
-from .permissions import AllowPublic, HasModulePermission, has_permission, is_portal_customer
+from .permissions import (
+    AllowPublic,
+    HasModulePermission,
+    IsAuthenticatedUser,
+    has_permission,
+    is_portal_customer,
+)
 from .serializers_platform import (
     AuditLogDetailSerializer,
     CustomFieldDefinitionSerializer,
@@ -822,6 +828,8 @@ class ExchangeRatesView(APIView):
     third-party rate limits, and two users seeing different rates for the same
     document. Cached for a day (api.md §12.4).
     """
+
+    permission_classes = [IsAuthenticatedUser]
 
     def get(self, request):
         cached = cache.get("exchange_rates")

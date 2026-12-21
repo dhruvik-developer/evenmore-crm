@@ -29,6 +29,7 @@ import {
   XCircle,
   Send,
   FileText,
+  Eye,
   Edit2,
   Phone,
   Globe,
@@ -877,7 +878,11 @@ export default function DealsPage() {
         }
         // Patch the one deal and let the error reach the editor; the store
         // applies the server copy (or rolls back) and `deals` mirrors it.
-        return useCrmStore.getState().updateRecord('deals', current.id, { ...current, ...patch });
+        // PATCH only the fields changed in the detail view. Re-sending the
+        // whole cached deal can include stale foreign-key ids (for example an
+        // owner/customer that was removed), causing an unrelated summary edit
+        // to fail with "Invalid pk ... object does not exist".
+        return useCrmStore.getState().updateRecord('deals', current.id, patch);
       }} onDuplicate={(deal) => {
         const copy = buildDeal({ name: `${deal.name} (copy)`, client: deal.client, phone: deal.phone, price: deal.price, product: deal.product, products: deal.products, source: deal.source, assignedUser: deal.assignedUser, team: deal.team, description: deal.description, stage: 'Draft', createdAt: new Date().toISOString() }, `dl-${crypto.randomUUID()}`);
         const updated = [copy, ...loadDeals()];
@@ -1515,7 +1520,7 @@ export default function DealsPage() {
                           title="View Quotation"
                           aria-label={`View quotation for ${deal.name}`}
                         >
-                          <FileText size={13} />
+                          <Eye size={13} />
                         </button>
                         {hasPartiesProducts && (
                           <button
@@ -1534,7 +1539,7 @@ export default function DealsPage() {
                           title="View Deal"
                           aria-label={`View deal ${deal.name}`}
                         >
-                          <Edit2 size={13} />
+                          <Eye size={13} />
                         </button>
                       </div>
                     </td>

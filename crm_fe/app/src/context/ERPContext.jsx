@@ -5,7 +5,7 @@ import { useAppStore } from '../stores/appStore';
 import { canOpenPath, canUse } from '../utils/navAccess';
 import { publishEstimates } from '../services/estimateStore';
 import { formatDateDDMMYYYY, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
-import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, setBaseCurrency, currencyDisplayLabel } from '../utils/currencyUtils';
+import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, fetchLiveExchangeRates, setBaseCurrency, currencyDisplayLabel } from '../utils/currencyUtils';
 import { calculateWarrantyCoverageStatus } from '../utils/warrantyUtils';
 import { isQuotationConvertible } from '../utils/quotationDocument';
 import { invoiceBaseOf, splitTotalOf } from '../utils/salesSplit';
@@ -525,7 +525,10 @@ export const ERPProvider = ({ children, }) => {
         // On mount only the company profile is read: currency formatting and the
         // letterhead are needed on every screen, and it is a single request.
         // Every collection waits to be asked for.
-        if (isBackendEnabled()) loadCompanyProfile();
+        if (isBackendEnabled()) {
+            loadCompanyProfile();
+            fetchLiveExchangeRates();
+        }
 
         // Signing out empties the tab, so the next person to sign in here never
         // sees (or re-pulls) the previous user's data. A sign-in needs nothing
@@ -547,6 +550,7 @@ export const ERPProvider = ({ children, }) => {
         };
         const onAuthorized = () => {
             if (!companyProfileLoadedRef.current && isBackendEnabled()) loadCompanyProfile();
+            if (isBackendEnabled()) fetchLiveExchangeRates();
         };
         window.addEventListener('evenmore:unauthorized', onSignedOut);
         window.addEventListener('evenmore:authorized', onAuthorized);

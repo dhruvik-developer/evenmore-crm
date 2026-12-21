@@ -137,6 +137,25 @@ class IsAuthenticatedInTenant(BasePermission):
         return True
 
 
+class IsAuthenticatedUser(BasePermission):
+    """Authenticated and active (either a tenant user or a platform superuser)."""
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            raise NotAuthenticated()
+        if getattr(request, "client_id", None) is None and not getattr(
+            user, "is_superuser", False
+        ):
+            raise NotAuthenticated("Your account is not attached to a tenant.")
+        status = getattr(user, "status", "Active")
+        if str(status).capitalize() not in ("Active",):
+            raise PermissionDenied(
+                "This account is not active.", code="ACCOUNT_INACTIVE"
+            )
+        return True
+
+
 class AllowPublic(BasePermission):
     """Unauthenticated endpoints: public quotation, proof approval, careers, forms."""
 
