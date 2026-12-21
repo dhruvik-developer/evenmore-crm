@@ -3374,5 +3374,29 @@ class UpcomingCelebrationsView(APIView):
                         }
                     )
 
+        end_date = today + timedelta(days=days)
+        for tpl in GreetingTemplate.objects.filter(
+            client_id=client_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            trigger_mode="auto_daily",
+            greeting_type__in=["festival", "custom"],
+            scheduled_date__gte=today,
+            scheduled_date__lte=end_date,
+        ):
+            items.append(
+                {
+                    "id": str(tpl.id),
+                    "recipientType": "template",
+                    "audience": tpl.audience,
+                    "occasion": tpl.greeting_type,
+                    "name": tpl.name,
+                    "email": "",
+                    "date": tpl.scheduled_date.isoformat(),
+                    "daysUntil": (tpl.scheduled_date - today).days,
+                    "years": None,
+                }
+            )
+
         items.sort(key=lambda row: (row["daysUntil"], row["name"]))
         return Response({"results": items})

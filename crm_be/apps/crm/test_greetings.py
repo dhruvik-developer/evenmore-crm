@@ -103,3 +103,50 @@ class GreetingTemplateTests(TestCase):
         upcoming_res = api.get("/api/v1/crm/greetings/upcoming/")
         self.assertEqual(upcoming_res.status_code, 200)
         self.assertGreaterEqual(len(upcoming_res.data["results"]), 3)
+
+    def test_scheduled_festival_auto_daily_and_upcoming(self):
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(self.employee)['access']}")
+        festival_date = timezone.localdate() + timedelta(days=5)
+
+        create_res = api.post(
+            "/api/v1/crm/greeting-templates/",
+            {
+                "name": "Diwali Auto Greeting",
+                "audience": "both",
+                "greetingType": "festival",
+                "channel": "email",
+                "triggerMode": "auto_daily",
+                "scheduledDate": festival_date.isoformat(),
+                "subject": "Happy Diwali, {{name}}!",
+                "bodyHtml": "<p>Happy Diwali from {{company_name}}</p>",
+                "bodyText": "Happy Diwali from {{company_name}}",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, 201)
+        self.assertEqual(create_res.data["scheduledDate"], festival_date.isoformat())
+
+        # Appears in upcoming celebrations within 14 days
+        upcoming_res = api.get("/api/v1/crm/greetings/upcoming/")
+        self.assertEqual(upcoming_res.status_code, 200)
+        self.assertTrue(
+            any(
+                row["recipientType"] == "template" and row["name"] == "Diwali Auto Greeting"
+                for row in upcoming_res.data["results"]
+            )
+        )
+
+        # Does not send before scheduled_date
+        before_summary = run_daily_greetings(target_date=festival_date - timedelta(days=1), client_id=self.client_obj.id)
+        self.assertEqual(before_summary["sent"], 0)
+
+        # Sends to employee + customer contact on scheduled_date
+        on_day_summary = run_daily_greetings(target_date=festival_date, client_id=self.client_obj.id)
+        self.assertEqual(on_day_summary["sent"], 2)
+        self.assertEqual(on_day_summary["failed"], 0)
+
+        # Running again on the same day skips duplicates
+        repeat_summary = run_daily_greetings(target_date=festival_date, client_id=self.client_obj.id)
+        self.assertEqual(repeat_summary["sent"], 0)
+        self.assertEqual(repeat_summary["skipped"], 2)

@@ -1383,6 +1383,7 @@ class GreetingTemplateSerializer(BaseModelSerializer):
             "greeting_type",
             "channel",
             "trigger_mode",
+            "scheduled_date",
             "subject",
             "body_html",
             "body_text",

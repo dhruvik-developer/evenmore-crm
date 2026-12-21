@@ -67,6 +67,7 @@ const EMPTY_FORM = {
   greetingType: 'festival',
   channel: 'email',
   triggerMode: 'manual',
+  scheduledDate: '',
   subject: '',
   bodyHtml: '',
   bodyText: '',
@@ -162,6 +163,7 @@ export default function GreetingTemplatesPage() {
       greetingType: tpl.greetingType || 'custom',
       channel: tpl.channel || 'email',
       triggerMode: tpl.triggerMode || 'manual',
+      scheduledDate: tpl.scheduledDate || '',
       subject: tpl.subject || '',
       bodyHtml: tpl.bodyHtml || '',
       bodyText: tpl.bodyText || '',
@@ -190,13 +192,25 @@ export default function GreetingTemplatesPage() {
       showToast('Template name is required', 'error');
       return;
     }
+    if (
+      form.triggerMode === 'auto_daily' &&
+      (form.greetingType === 'festival' || form.greetingType === 'custom') &&
+      !form.scheduledDate
+    ) {
+      showToast('Scheduled date is required for automatic festival/custom greetings', 'error');
+      return;
+    }
+    const payload = {
+      ...form,
+      scheduledDate: form.scheduledDate || null,
+    };
     setSaving(true);
     try {
       if (editing === 'new') {
-        await createGreetingTemplate(form);
+        await createGreetingTemplate(payload);
         showToast('Greeting template created');
       } else {
-        await updateGreetingTemplate(editing.id, form);
+        await updateGreetingTemplate(editing.id, payload);
         showToast('Greeting template updated');
       }
       setEditing(null);
@@ -293,6 +307,19 @@ export default function GreetingTemplatesPage() {
   };
 
   const handleQuickCelebrate = async (item) => {
+    if (item.recipientType === 'template') {
+      setSendingId(item.id);
+      try {
+        const res = await sendGreetingNow(item.id, { sendAllAudience: true });
+        showToast(`Sent "${item.name}" (${res?.sent || 0} delivered, ${res?.failed || 0} failed)`);
+        await loadAll();
+      } catch (err) {
+        showToast(err?.message || 'Failed to send greeting', 'error');
+      } finally {
+        setSendingId(null);
+      }
+      return;
+    }
     const match = templates.find(
       (t) =>
         t.isActive &&
@@ -461,6 +488,7 @@ export default function GreetingTemplatesPage() {
                         <p className="text-xs text-slate-500 mt-1">
                           {labelFor(TYPE_OPTIONS, tpl.greetingType)} &bull; {labelFor(CHANNEL_OPTIONS, tpl.channel)} &bull;{' '}
                           {labelFor(TRIGGER_OPTIONS, tpl.triggerMode)}
+                          {tpl.scheduledDate ? ` • Scheduled: ${tpl.scheduledDate}` : ''}
                         </p>
                       </div>
                       <button
@@ -566,7 +594,9 @@ export default function GreetingTemplatesPage() {
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{item.name}</div>
                       <div className="text-xs text-slate-500">
-                        {item.partyName || item.department || item.email || 'No email'}
+                        {item.recipientType === 'template'
+                          ? `Scheduled automatic greeting (${item.date})`
+                          : item.partyName || item.department || item.email || 'No email'}
                       </div>
                     </td>
                     <td className="px-4 py-3">
@@ -758,6 +788,22 @@ export default function GreetingTemplatesPage() {
                     ))}
                   </select>
                 </div>
+                {(form.greetingType === 'festival' || form.greetingType === 'custom') && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">
+                      Scheduled Date {form.triggerMode === 'auto_daily' ? '*' : '(Optional)'}
+                    </label>
+                    <input
+                      type="date"
+                      value={form.scheduledDate || ''}
+                      onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Set Trigger Mode to Automatic (Daily Date Match) to auto-send on this date.
+                    </p>
+                  </div>
+                )}
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">Accent Color</label>
                   <div className="flex items-center gap-2">

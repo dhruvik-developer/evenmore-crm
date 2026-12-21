@@ -1188,6 +1188,7 @@ class GreetingTemplate(TenantModel):
     greeting_type = models.TextField(choices=GREETING_TYPES, default="custom")
     channel = models.TextField(choices=GREETING_CHANNELS, default="email")
     trigger_mode = models.TextField(choices=GREETING_TRIGGER_MODES, default="manual")
+    scheduled_date = models.DateField(null=True, blank=True)
     subject = models.TextField(blank=True, default="")
     body_html = models.TextField(blank=True, default="")
     body_text = models.TextField(blank=True, default="")

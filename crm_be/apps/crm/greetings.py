@@ -317,7 +317,9 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
         deleted_at__isnull=True,
         is_active=True,
         trigger_mode="auto_daily",
-        greeting_type__in=["birthday", "work_anniversary", "wedding_anniversary"],
+    ).filter(
+        Q(greeting_type__in=["birthday", "work_anniversary", "wedding_anniversary"])
+        | Q(greeting_type__in=["festival", "custom"], scheduled_date=today)
     )
     if client_id is not None:
         templates = templates.filter(client_id=client_id)
@@ -325,9 +327,12 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
     for tpl in templates.select_related("client"):
         cid = tpl.client_id
         company_name = get_company_name(cid)
+        is_scheduled_occasion = tpl.greeting_type in ("festival", "custom")
 
         # Employee recipients
-        if tpl.audience in ("employee", "both") and tpl.greeting_type in ("birthday", "work_anniversary"):
+        if tpl.audience in ("employee", "both") and (
+            is_scheduled_occasion or tpl.greeting_type in ("birthday", "work_anniversary")
+        ):
             users_qs = User.objects.filter(
                 client_id=cid,
                 deleted_at__isnull=True,
@@ -338,7 +343,7 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
             )
             if tpl.greeting_type == "birthday":
                 users_qs = users_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
-            else:
+            elif tpl.greeting_type == "work_anniversary":
                 users_qs = users_qs.filter(
                     joined_date__month=today.month,
                     joined_date__day=today.day,
@@ -375,7 +380,9 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
                 summary[log.status] = summary.get(log.status, 0) + 1
 
         # Customer recipients
-        if tpl.audience in ("customer", "both") and tpl.greeting_type in ("birthday", "wedding_anniversary"):
+        if tpl.audience in ("customer", "both") and (
+            is_scheduled_occasion or tpl.greeting_type in ("birthday", "wedding_anniversary")
+        ):
             contacts_qs = PartyContact.objects.filter(
                 client_id=cid,
                 deleted_at__isnull=True,
@@ -386,7 +393,7 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
             ).select_related("party")
             if tpl.greeting_type == "birthday":
                 contacts_qs = contacts_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
-            else:
+            elif tpl.greeting_type == "wedding_anniversary":
                 contacts_qs = contacts_qs.filter(anniversary_date__month=today.month, anniversary_date__day=today.day)
 
             for contact in contacts_qs:
