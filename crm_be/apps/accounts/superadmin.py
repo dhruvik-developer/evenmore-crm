@@ -26,6 +26,12 @@ from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans, get_subscriptio
 from .serializers import ClientSerializer, RoleSerializer, UserSerializer
 
 
+FREE_PLAN_ERROR = (
+    "Free subscription plans (price_monthly and price_yearly both zero) are not "
+    "allowed. Set a positive price or contact the platform team to configure a complimentary plan."
+)
+
+
 class IsPlatformSuperAdmin(BasePermission):
     """Allow access only to active platform superusers (``is_superuser=True``)."""
 
@@ -88,6 +94,21 @@ class PlanSerializer(serializers.ModelSerializer):
             "createdAt",
             "updatedAt",
         ]
+
+    def validate(self, attrs):
+        price_monthly = attrs.get("price_monthly")
+        price_yearly = attrs.get("price_yearly")
+        if price_monthly is not None and price_monthly < 0:
+            raise serializers.ValidationError(
+                {"priceMonthly": "Monthly price cannot be negative."}
+            )
+        if price_yearly is not None and price_yearly < 0:
+            raise serializers.ValidationError(
+                {"priceYearly": "Yearly price cannot be negative."}
+            )
+        if price_monthly == 0 and price_yearly == 0:
+            raise serializers.ValidationError(FREE_PLAN_ERROR)
+        return attrs
 
     def get_tenantCount(self, plan):
         return plan.subscriptions.filter(client__deleted_at__isnull=True).count()

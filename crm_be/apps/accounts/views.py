@@ -1673,11 +1673,12 @@ class TenantSubscriptionRenewRequestView(APIView):
         with bypass_rls_context():
             ensure_default_plans()
             existing = PlanRenewalRequest.objects.filter(
-                client=client, status="pending"
+                client=client, status__in=["pending", "approved"]
             ).first()
             if existing:
                 raise ValidationFailed(
-                    "A plan renewal request is already pending SuperAdmin confirmation.",
+                    "A plan renewal request is already "
+                    f"{existing.status} and awaiting or completed SuperAdmin confirmation.",
                     code="RENEWAL_ALREADY_PENDING",
                 )
 
