@@ -58,7 +58,7 @@ import {
 } from 'lucide-react';
 import LeadAvatar from './LeadAvatar';
 import NotesDrawer from './NotesDrawer';
-import { exportToCSV } from '../../../services/exportUtils';
+import { exportToCSV, exportToPDF } from '../../../services/exportUtils';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useDialogA11y } from '../../../hooks/useDialogA11y';
 import { formatActivityTime, formatDisplayDate, formatDisplayDateTime } from '../../../utils/dateUtils';
@@ -436,18 +436,6 @@ function downloadLeadAsExcel(lead) {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
-}
-
-function printLeadAsPdf(lead) {
-  const printWindow = window.open('', '_blank', 'width=900,height=700');
-  if (!printWindow) return;
-  const rows = leadExportRows(lead).map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value)}</td></tr>`).join('');
-  printWindow.document.write(`<!doctype html><html><head><title>${escapeHtml(lead.name)} - Lead Details</title><style>body{font-family:Arial,sans-serif;color:#172033;padding:40px}h1{margin:0 0 8px;font-size:24px}p{color:#64748b;margin:0 0 24px}table{border-collapse:collapse;width:100%;max-width:700px}th,td{border:1px solid #dbe2ea;padding:10px;text-align:left;font-size:14px}th{background:#f1f5f9;width:35%}</style></head><body><h1>${escapeHtml(lead.name)}</h1><p>Lead Details</p><table>${rows}</table></body></html>`);
-  printWindow.document.close();
-  printWindow.focus();
-  setTimeout(() => {
-    printWindow.print();
-  }, 250);
 }
 
 function metricCards(counts) {
@@ -1290,12 +1278,28 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
 }
 
 // ── Files Tab ───────────────────────────────────────────────
+const ALLOWED_LEAD_FILE_EXT = /\.(pdf|xls|xlsx|jpe?g)$/i;
+const ALLOWED_LEAD_FILE_MIMES = new Set([
+  'application/pdf',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'image/jpeg',
+]);
+
+function isAllowedLeadFile(file) {
+  const nameOk = ALLOWED_LEAD_FILE_EXT.test(String(file?.name || ''));
+  if (!nameOk) return false;
+  const mime = String(file?.type || '').toLowerCase();
+  return !mime || ALLOWED_LEAD_FILE_MIMES.has(mime);
+}
+
 function FilesTab({ lead, onCountsChange, onActivity }) {
   const initialState = useLeadDetailState(lead);
   const { files } = initialState;
   const [fileSearch, setFileSearch] = useState('');
   const [fileType, setFileType] = useState('All');
   const [viewFile, setViewFile] = useState(null);
+  const [uploadError, setUploadError] = useState('');
 
   const visibleFiles = useMemo(() => files.filter((f) => {
     if (fileType !== 'All' && f.type !== fileType) return false;
@@ -1311,8 +1315,19 @@ function FilesTab({ lead, onCountsChange, onActivity }) {
     const selected = Array.from(event.target.files || []);
     if (selected.length === 0) return;
     event.target.value = '';
+    setUploadError('');
+
+    const validFiles = selected.filter(isAllowedLeadFile);
+    const rejectedFiles = selected.filter((file) => !isAllowedLeadFile(file));
+    if (rejectedFiles.length > 0) {
+      const msg = `Only PDF, Excel (.xls, .xlsx), and JPG files can be uploaded. Skipped: ${rejectedFiles.map((f) => f.name).join(', ')}`;
+      setUploadError(msg);
+      onActivity?.(msg, '#ef4444');
+    }
+    if (validFiles.length === 0) return;
+
     // Each file is uploaded (`/files/…`), then attached to the lead by its id.
-    const results = await Promise.all(selected.map(async (file) => {
+    const results = await Promise.all(validFiles.map(async (file) => {
       try {
         const fileId = await uploadFileToBackend(file, file.name, 'crm_lead');
         if (!fileId) throw new Error('Sign in to upload files.');
@@ -1369,10 +1384,21 @@ function FilesTab({ lead, onCountsChange, onActivity }) {
           </select>
           <label className="btn-primary btn-sm flex items-center gap-1 cursor-pointer">
             <Upload size={13} /> Upload
-            <input type="file" multiple hidden onChange={handleUploadFiles} />
+            <input
+              type="file"
+              multiple
+              hidden
+              accept=".pdf,.xls,.xlsx,.jpg,.jpeg,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,image/jpeg"
+              onChange={handleUploadFiles}
+            />
           </label>
         </div>
       </div>
+      {uploadError && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+          {uploadError}
+        </div>
+      )}
       <div className="table-scroll">
         <table className="data-table text-xs min-w-[640px] lg:min-w-0">
           <thead><tr><th>Name</th><th>Size</th><th>Sent On</th><th>Sent By</th><th style={{ textAlign: 'center' }}>Action</th></tr></thead>
@@ -3781,7 +3807,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
       downloadLeadAsExcel(effectiveLead);
     }
     if (format === 'PDF') {
-      printLeadAsPdf(effectiveLead);
+      exportToPDF(filename, `${effectiveLead.name || 'Lead'} - Lead Details`, ['Field', 'Value'], leadExportRows(effectiveLead));
     }
     setIsExportOpen(false);
   }

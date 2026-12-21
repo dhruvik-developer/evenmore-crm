@@ -18,8 +18,9 @@ import InfoBanner from '../common/InfoBanner';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee } from 'lucide-react';
-import { computeCrmKpis } from '../common/crmKpis';
+import { computeCrmKpis, isLeadNew } from '../common/crmKpis';
 import { isTaskOpen, taskDueISO } from '../common/crmTaskStatus';
+import { toISODate, getCurrentISODate } from '../../../utils/dateUtils';
 import { useCrmStore } from '../../../stores/crmStore';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { describeError } from '../../../services/crmSync';
@@ -287,9 +288,38 @@ export default function LeadsPage() {
       return true;
     });
 
-    if (!appliedSort.field) return filtered;
+    const todayISO = getCurrentISODate();
+    const isFreshNewLead = (lead) => {
+      if (!isLeadNew(lead)) return false;
+      const createdISO = toISODate(lead.created_at || lead.createdOn);
+      return Boolean(createdISO) && createdISO >= todayISO;
+    };
+    const createdTimestamp = (lead) => {
+      const ts = new Date(lead.created_at || lead.createdOn || 0).getTime();
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+
     const dir = appliedSort.direction === 'descending' ? -1 : 1;
     return [...filtered].sort((a, b) => {
+      // 1. Pinned leads always appear at the very top of the list.
+      const pinA = Boolean(a.isPinned);
+      const pinB = Boolean(b.isPinned);
+      if (pinA !== pinB) return pinA ? -1 : 1;
+
+      // 2. Newly arrived leads (New stage created today) appear right after pinned leads.
+      if (!appliedSort.field || appliedSort.field === 'dueDate') {
+        const newA = isFreshNewLead(a);
+        const newB = isFreshNewLead(b);
+        if (newA !== newB) return newA ? -1 : 1;
+        if (newA && newB) {
+          const tsDiff = createdTimestamp(b) - createdTimestamp(a);
+          if (tsDiff !== 0) return tsDiff;
+          return String(b.leadNumber || b.id).localeCompare(String(a.leadNumber || a.id));
+        }
+      }
+
+      if (!appliedSort.field) return 0;
+
       if (appliedSort.field === 'dueDate') {
         const infoA = leadDueMap.get(String(a.id));
         const infoB = leadDueMap.get(String(b.id));
