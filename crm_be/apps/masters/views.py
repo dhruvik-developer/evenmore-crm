@@ -250,7 +250,7 @@ class PartyViewSet(TenantModelViewSet):
         if not code or str(code).startswith("PARTY-"):
             series = "VEND" if serializer.validated_data.get("type") == "Vendor" else "CUST"
             serializer.validated_data["code"] = allocate_number(
-                self.request.user.client, series
+                self.get_client_id(), series
             )
         party_owner.apply_owner_rules(serializer, self.request.user)
         party = serializer.save(**self.create_defaults())

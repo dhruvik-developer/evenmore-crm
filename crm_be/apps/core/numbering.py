@@ -77,7 +77,19 @@ def financial_year_label(client, on_date=None, reset_policy="fy"):
         return f"{on_date.year}{on_date.month:02d}"
     if reset_policy == "yearly":
         return str(on_date.year)
-    fy_start_month = getattr(client, "fy_start_month", 4) or 4
+    if hasattr(client, "fy_start_month"):
+        fy_start_month = getattr(client, "fy_start_month", 4) or 4
+    elif client is not None:
+        from apps.accounts.models import Client
+
+        fy_start_month = (
+            Client.objects.filter(pk=client)
+            .values_list("fy_start_month", flat=True)
+            .first()
+            or 4
+        )
+    else:
+        fy_start_month = 4
     year = on_date.year if on_date.month >= fy_start_month else on_date.year - 1
     return str(year)
 

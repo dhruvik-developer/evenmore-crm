@@ -102,6 +102,26 @@ class LeadCrudTests(CrmBase):
         self.assertTrue(resp.json()["leadNumber"].startswith("L"))
         self.assertEqual(resp.json()["name"], "Acme")
 
+    def test_superuser_create_lead_in_target_tenant_uses_target_series(self):
+        from apps.core.numbering import allocate_number
+
+        # Advance superadmin's own tenant series so a leak would return L00000002.
+        self.assertEqual(allocate_number(self.other, "LEAD"), "L00000001")
+        superadmin = make_user(
+            self.other, "super@crm.test", "Super Admin", "SMH", is_superuser=True
+        )
+        api = as_user(superadmin)
+        resp = api.post(
+            f"{API}/leads/",
+            {"name": "Tenant Lead", "stageId": str(self.new.id)},
+            format="json",
+            HTTP_X_TENANT_ID=str(self.tenant.id),
+        )
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertEqual(resp.json()["leadNumber"], "L00000001")
+        lead = Lead.objects.get(pk=resp.json()["id"])
+        self.assertEqual(lead.client_id, self.tenant.id)
+
     def test_manager_sees_all_leads_sales_person_sees_own(self):
         mine = self.make_lead("Mine", owner=self.se1)
         theirs = self.make_lead("Theirs", owner=self.se2)

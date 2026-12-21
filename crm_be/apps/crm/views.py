@@ -295,7 +295,7 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         serializer.validated_data["lead_number"] = allocate_number(
-            self.request.user.client, "LEAD"
+            self.get_client_id(), "LEAD"
         )
         if not serializer.validated_data.get("stage"):
             first = Stage.objects.filter(
@@ -545,7 +545,7 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         else:
             deal = Deal.objects.create(
                 client_id=request.client_id,
-                deal_number=allocate_number(request.user.client, "DEAL"),
+                deal_number=allocate_number(request.client_id, "DEAL"),
                 title=request.data.get("title") or f"{lead.company or lead.name} opportunity",
                 lead=lead,
                 party=party,
@@ -1298,7 +1298,7 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
         ):
             raise PermissionDenied("You don't have access to that lead.")
         serializer.validated_data["task_number"] = allocate_number(
-            self.request.user.client, "TSK"
+            self.get_client_id(), "TSK"
         )
         serializer.validated_data.setdefault("source", "Manual")
         # No assignee picked: a calling pool that takes this role allocates it.
@@ -1807,12 +1807,12 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
     def perform_create(self, serializer):
         serializer.validated_data["deal_number"] = allocate_number(
-            self.request.user.client, "DEAL"
+            self.get_client_id(), "DEAL"
         )
         if not self.request.data.get("stage"):
             first_stage = (
                 DealStage.objects.filter(
-                    client_id=self.request.user.client_id,
+                    client_id=self.get_client_id(),
                     is_active=True,
                     deleted_at__isnull=True,
                 )
@@ -1891,7 +1891,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         task = serializer.save(
             client_id=request.client_id,
             deal=deal,
-            task_number=allocate_number(request.user.client, "TSK"),
+            task_number=allocate_number(request.client_id, "TSK"),
             created_by=request.user,
         )
         return Response(TaskSerializer(task).data, status=status.HTTP_201_CREATED)
@@ -1922,7 +1922,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         data = serializer.validated_data
         project = serializer.save(
             client_id=request.client_id,
-            code=allocate_number(request.user.client, "CPRJ"),
+            code=allocate_number(request.client_id, "CPRJ"),
             party=data.get("party") or deal.party,
             customer_name=data.get("customer_name") or deal.client_name,
             deal=deal,
@@ -2102,7 +2102,7 @@ class ContractViewSet(TenantModelViewSet):
                     lead = deal.lead if deal and deal.lead_id else None
                     party = Party.objects.create(
                         client_id=self.request.client_id,
-                        code=allocate_number(self.request.user.client, "CUST"),
+                        code=allocate_number(self.get_client_id(), "CUST"),
                         type="Customer",
                         name=candidate_name,
                         phone=lead.phone if lead else None,
@@ -2124,7 +2124,7 @@ class ContractViewSet(TenantModelViewSet):
             kind = data.get("contract_type") or "Contract"
             data["title"] = f"{kind} - {data.get('customer_name') or party.name}"
         data["contract_number"] = allocate_number(
-            self.request.user.client, "CON", data.get("start_date")
+            self.get_client_id(), "CON", data.get("start_date")
         )
         contract = super().perform_create(serializer)
         if deal is not None:
@@ -2409,7 +2409,7 @@ class CrmProjectViewSet(TenantModelViewSet):
         return queryset.filter(pk__in=access.project_ids(self.request.user))
 
     def perform_create(self, serializer):
-        serializer.validated_data["code"] = allocate_number(self.request.user.client, "CPRJ")
+        serializer.validated_data["code"] = allocate_number(self.get_client_id(), "CPRJ")
         deal = serializer.validated_data.get("deal")
         if deal is not None and deal.crm_project_id:
             raise Conflict("This deal already has a project.", code=Codes.ALREADY_DONE)
