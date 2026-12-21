@@ -257,9 +257,16 @@ def fetch_json_records(
     if headers:
         req_headers.update({k: v for k, v in headers.items() if v})
 
+    class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            if not _is_safe_public_url(newurl):
+                raise ValueError(f"Blocked unsafe redirect target: {newurl}")
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    opener = urllib.request.build_opener(_SafeRedirectHandler)
     req = urllib.request.Request(url, headers=req_headers, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             payload = json.loads(raw or "{}")
     except urllib.error.HTTPError as exc:

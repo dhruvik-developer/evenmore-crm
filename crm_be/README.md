@@ -1,24 +1,20 @@
-# Evenmore ERP — Backend
+# Evenmore CRM — Backend
 
-Django + DRF + PostgreSQL implementation of [api.md](api.md) (HTTP contract),
-[db.md](db.md) (schema) and [api-integration.md](api-integration.md) (what the
-React app expects of the server).
+Django + DRF + PostgreSQL backend for Evenmore CRM.
 
-The React app in `sweven-fe/app` now talks to this server. Its side of the
+The React app in `crm_fe/app` talks to this server. Its side of the
 wiring is `src/services/backendSync.js` (the field mapping, one entry per
 entity) plus the `persist*` helpers in `src/context/ERPContext.jsx`, which push
 every create/update/delete and replace the optimistic record with the server's
-copy. The contract is still api.md — the app conforms to it, not the reverse.
+copy.
 
-Run both: `python manage.py runserver` here, `npm run dev` in `sweven-fe/app`.
+Run both: `python manage.py runserver` here, `npm run dev` in `crm_fe/app`.
 The Vite proxy sends `/api` to `http://127.0.0.1:8000`, so `VITE_API_URL` stays
 relative and there is no CORS hop in development.
 
 ---
 
 ## Quick start
-
-For detailed development environment instructions, see [Development Setup Guide](../docs/DEVELOPMENT_SETUP.md).
 
 ```bash
 # 1. Python virtual environment (Python 3.12 recommended; 3.10-3.13 supported)

@@ -374,10 +374,19 @@ export default function UserLocationTracking() {
     showToast('User locations exported to CSV.');
   }
 
+  function escapeHtml(val) {
+    return String(val ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function exportPdf() {
     const w = window.open('', '_blank', 'width=1000,height=700');
     if (!w) return;
-    const rows = filtered.map((s) => `<tr><td>${s.id}</td><td>${s.name}</td><td>${s.dept}</td><td>${s.status}</td><td>${s.lastSeen}</td></tr>`).join('');
+    const rows = filtered.map((s) => `<tr><td>${escapeHtml(s.id)}</td><td>${escapeHtml(s.name)}</td><td>${escapeHtml(s.dept)}</td><td>${escapeHtml(s.status)}</td><td>${escapeHtml(s.lastSeen)}</td></tr>`).join('');
     w.document.write(`<!doctype html><html><head><title>User Locations</title><style>body{font-family:Arial;color:#172033;padding:24px}table{border-collapse:collapse;width:100%;font-size:11px}th,td{border:1px solid #cbd5e1;padding:7px;text-align:left}th{background:#e2e8f0}</style></head><body><h1>User Location Tracking</h1><table><thead><tr><th>ID</th><th>Name</th><th>Department</th><th>Status</th><th>Last Seen</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
     w.document.close();
     w.focus();

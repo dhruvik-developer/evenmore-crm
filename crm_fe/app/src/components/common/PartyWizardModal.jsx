@@ -195,6 +195,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const [step, setStep] = useState(1);
     const [sameAsBilling, setSameAsBilling] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
+    const [submitting, setSubmitting] = useState(false);
     const { companyProfile } = useERP();
     const homeState = companyProfile?.state || '';
     const homeCode = gstStateCode(homeState);
@@ -468,11 +469,15 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
             pms_advance_payment_percentage: Number(formData.pmsAdvancePaymentPercentage) || 0,
             shippingAddress: sameAsBilling ? { ...formData.billingAddress } : formData.shippingAddress,
         };
+        if (submitting) return;
+        setSubmitting(true);
         try {
             await onSave(payload);
         } catch {
             // The page has shown why; keep the form open so it can be fixed.
             return;
+        } finally {
+            setSubmitting(false);
         }
         onClose();
     };
@@ -1343,10 +1348,11 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                             <button
                                 type="button"
                                 onClick={handleSubmit}
-                                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-xs"
+                                disabled={submitting}
+                                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-xs"
                             >
                                 <CheckCircle2 size={16} />
-                                <span>Save Changes</span>
+                                <span>{submitting ? 'Saving...' : 'Save Changes'}</span>
                             </button>
                         )}
                         {step < 6 ? (
@@ -1362,10 +1368,11 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                             <button
                                 type="button"
                                 onClick={handleSubmit}
-                                className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-md shadow-emerald-600/20"
+                                disabled={submitting}
+                                className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-md shadow-emerald-600/20"
                             >
                                 <CheckCircle2 size={16} />
-                                <span>{existingParty ? 'Save & Update Party' : 'Complete Registration'}</span>
+                                <span>{submitting ? 'Saving...' : (existingParty ? 'Save & Update Party' : 'Complete Registration')}</span>
                             </button>
                         )}
                     </div>

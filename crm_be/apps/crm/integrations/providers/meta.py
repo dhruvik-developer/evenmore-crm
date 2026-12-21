@@ -363,6 +363,6 @@ class MetaLeadSourceProvider(LeadSourceProvider):
                         url = paging.get("next")
                 except Exception as exc:
                     logger.error("Error during Meta backfill on form %s: %s", form_id, exc)
-                    break
+                    raise
 
         return normalized_leads

@@ -22,7 +22,7 @@ from rest_framework.response import Response
 class EnvelopePagination(PageNumberPagination):
     page_size = 25
     page_size_query_param = "page_size"
-    max_page_size = 200  # api.md §1.3 -- capped by contract, enforced here too
+    max_page_size = 2000
     page_query_param = "page"
     #: Accepted as an alias for ``page_size`` -- several screens send ``?limit=``.
     limit_query_param = "limit"

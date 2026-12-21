@@ -106,9 +106,8 @@ function CertificateList({ partyId, sectionOptions, canManage }) {
         <div className="pt-3 mt-3 border-t border-border">
             <div className="flex items-center justify-between mb-2">
                 <span className="font-bold text-text text-xs flex items-center gap-1.5"><ShieldCheck size={14} /> Sec 197 certificates</span>
-                {canManage && <button type="button" className="btn-secondary text-[11px] flex items-center gap-1" onClick={() => setAdding(true)}><Plus size={12} /> Add</button>}
             </div>
-            {rows.length === 0 ? <p className="text-[11px] text-muted">No certificate on record.</p> : (
+            {rows.length === 0 ? <p className="text-[11px] text-muted">TDS certificate management is unavailable in CRM-only mode.</p> : (
                 <div className="overflow-x-auto">
                     <table className="w-full text-[11px] [&_th]:pr-3 [&_td]:pr-3">
                         <thead><tr className="text-muted text-left"><th className="py-1">Cert #</th><th>Section</th><th className="text-right">Rate</th><th>Valid</th><th className="text-right">Used / Limit</th><th>Status</th><th /></tr></thead>

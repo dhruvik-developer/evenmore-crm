@@ -20,12 +20,12 @@ dashboard_urlpatterns = [
 public_urlpatterns = [
     # Public lead forms (api.md §9.7)
     path(
-        "forms/<slug:slug>/",
+        "forms/<uuid:form_id>/",
         public_views.PublicFormView.as_view(),
         name="public-form",
     ),
     path(
-        "forms/<slug:slug>/submit/",
+        "forms/<uuid:form_id>/submit/",
         public_views.PublicFormSubmitView.as_view(),
         name="public-form-submit",
     ),

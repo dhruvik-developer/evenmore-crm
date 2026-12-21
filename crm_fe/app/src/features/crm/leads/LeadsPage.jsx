@@ -1,5 +1,5 @@
 import CrmKpiCard from '../common/CrmKpiCard';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../../components/ui/PageHeader';
 import LeadsTabs from './LeadsTabs';
 import FilterPanel from './FilterPanel';
@@ -30,6 +30,8 @@ import { attachLeadSubResources } from './leadSubResources';
 import { activeLeadForm } from '../../../services/leadFormFields';
 import { setActiveFormId } from '../../../services/crmForms';
 import { getLeadOrigin } from '../../../utils/leadOrigin';
+import { uploadFileToBackend } from '../../../services/fileUploadService';
+import api from '../../../services/api';
 
 const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], provider: '', search: '' };
 const INITIAL_SORT = { field: '', direction: 'ascending' };
@@ -300,9 +302,22 @@ export default function LeadsPage() {
 
   async function updateLead(id, updates) {
     const oldLead = leadRows.find((l) => l.id === id);
+    const payload = { ...(updates || {}) };
+    if (payload.source !== undefined && payload.sourceId === undefined) {
+      const matchedSource = (useCrmStore.getState().sources || []).find(
+        (s) => s && String(s.name || '').trim().toLowerCase() === String(payload.source || '').trim().toLowerCase()
+      );
+      if (matchedSource?.id) payload.sourceId = matchedSource.id;
+    }
+    if (payload.owner !== undefined && payload.ownerId === undefined) {
+      const matchedOwner = (teamMembers || []).find(
+        (u) => u && String(u.name || '').trim().toLowerCase() === String(payload.owner || '').trim().toLowerCase()
+      );
+      if (matchedOwner?.id) payload.ownerId = matchedOwner.id;
+    }
     try {
-      const saved = await updateLeadRecord(id, updates);
-      const updatedLead = { ...(oldLead || {}), ...updates, ...(saved || {}) };
+      const saved = await updateLeadRecord(id, payload);
+      const updatedLead = { ...(oldLead || {}), ...payload, ...(saved || {}) };
       if (oldLead && updates?.status && updates.status !== oldLead.status) {
         try {
           await runLeadStageAutomation(updatedLead, updates.status, { previousStage: oldLead.status });
@@ -438,7 +453,11 @@ export default function LeadsPage() {
     return String(value);
   }
 
+  const creatingLeadRef = useRef(false);
+
   async function handleCreateLead(formData) {
+    if (creatingLeadRef.current) return;
+    creatingLeadRef.current = true;
     const data = formData ?? {};
     // The server owns the id, the lead number and the stage defaults, so the
     // payload carries only what the user actually typed.
@@ -463,9 +482,11 @@ export default function LeadsPage() {
         country: 'India',
       });
     } catch (err) {
+      creatingLeadRef.current = false;
       showToast?.(`Lead not created — ${describeError(err)}`);
       return;
     }
+    try {
 
     if (createdLead) {
       if ((data.products && data.products.length > 0) || (data.leadUsers && data.leadUsers.length > 0)) {
@@ -478,6 +499,32 @@ export default function LeadsPage() {
           });
         } catch (err) {
           console.error('[CRM] Error attaching sub-resources to new lead:', err);
+        }
+      }
+      if (data.taskDate) {
+        try {
+          await useCrmStore.getState().createTask?.({
+            leadId: createdLead.id,
+            title: `Follow up with ${createdLead.name || 'Lead'}`,
+            dueDate: data.taskDate,
+            dueTime: data.taskTime || undefined,
+            assigneeId: data.ownerId || undefined,
+            status: 'Pending',
+            priority: 'Medium',
+          });
+        } catch (err) {
+          console.warn('[CRM] Failed to create initial task for new lead:', err);
+        }
+      }
+      if (data.photoPreview && String(data.photoPreview).startsWith('data:')) {
+        try {
+          const blob = await fetch(data.photoPreview).then((r) => r.blob());
+          const fileId = await uploadFileToBackend(blob, 'lead-photo.png', 'lead_file');
+          if (fileId) {
+            await api.post(`/crm/leads/${createdLead.id}/files/`, { fileId });
+          }
+        } catch (err) {
+          console.warn('[CRM] Failed to upload lead photo:', err);
         }
       }
 
@@ -503,6 +550,9 @@ export default function LeadsPage() {
     setDraftSort(INITIAL_SORT);
     setLeadView('list');
     setPage(1);
+    } finally {
+      creatingLeadRef.current = false;
+    }
   }
 
   function openLeadFormBuilder() {

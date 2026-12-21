@@ -7,6 +7,7 @@ import { useAppStore } from '../../stores/appStore';
 import { canOpenPath, canUseDashboard } from '../../utils/navAccess';
 import { Search, ShoppingCart, Truck, ReceiptIndianRupee as Receipt, Package, Users, Building2, FileSpreadsheet, ArrowRight, BarChart3, X, Layers, Sparkles, UserPlus, CheckSquare, Loader2, } from 'lucide-react';
 import { globalSearch } from '../../services/platformService';
+import { formatTenantAmount } from '../../utils/currencyUtils';
 /** What the palette searches while it is closed: nothing. */
 const NO_RECORDS = { items: [] };
 /**
@@ -122,7 +123,7 @@ const CommandPaletteInner = ({ isOpen, onClose }) => {
         .slice(0, 4)
         .map((i) => ({
         label: `[${i.sku}] ${i.name}`,
-        sub: `Stock: ${i.stock || 0} ${i.unit || 'pcs'} • Selling: ₹${i.sellingPrice}`,
+        sub: `Stock: ${i.stock || 0} ${i.unit || 'pcs'} • Selling: ${formatTenantAmount(i.sellingPrice)}`,
         path: '/products',
         icon: Package,
         category: 'Product Inventory',

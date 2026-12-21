@@ -213,16 +213,17 @@ class PublicFormApiTests(ReportsBase):
         )
 
     def test_get_published_form_schema(self):
-        resp = APIClient().get("/api/v1/public/forms/contact-us/")
+        resp = APIClient().get(f"/api/v1/public/forms/{self.form.id}/")
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(resp.json()["name"], "Contact Us")
 
     def test_get_unknown_form_is_404(self):
-        self.assertEqual(APIClient().get("/api/v1/public/forms/nope/").status_code, 404)
+        import uuid
+        self.assertEqual(APIClient().get(f"/api/v1/public/forms/{uuid.uuid4()}/").status_code, 404)
 
     def test_submit_creates_lead_in_form_tenant(self):
         resp = APIClient().post(
-            "/api/v1/public/forms/contact-us/submit/",
+            f"/api/v1/public/forms/{self.form.id}/submit/",
             {"name": "Priya Sharma", "phone": "9876543210", "budget": "500000"},
             format="json",
         )
@@ -235,14 +236,14 @@ class PublicFormApiTests(ReportsBase):
 
     def test_submit_without_name_is_400(self):
         resp = APIClient().post(
-            "/api/v1/public/forms/contact-us/submit/", {"phone": "123"}, format="json"
+            f"/api/v1/public/forms/{self.form.id}/submit/", {"phone": "123"}, format="json"
         )
         self.assertEqual(resp.status_code, 400, resp.content)
         self.assertFalse(Lead.objects.filter(client=self.tenant, phone="123").exists())
 
     def test_unpublished_form_is_not_public(self):
-        Form.objects.create(
+        draft = Form.objects.create(
             client=self.tenant, name="Draft Form", slug="draft-form", kind="lead",
             is_published=False, is_active=True,
         )
-        self.assertEqual(APIClient().get("/api/v1/public/forms/draft-form/").status_code, 404)
+        self.assertEqual(APIClient().get(f"/api/v1/public/forms/{draft.id}/").status_code, 404)

@@ -136,7 +136,6 @@ class TenantSignupSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, min_length=8)
     timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
     currency = serializers.CharField(max_length=3, required=False, default="INR")
-    plan = serializers.CharField(max_length=80, required=False, default="Starter")
 
     def validate_email(self, value):
         cleaned = value.strip().lower()
@@ -158,8 +157,9 @@ class TenantSignupSerializer(serializers.Serializer):
 class TenantSignupView(APIView):
     """Public self-serve tenant signup: POST /api/v1/auth/signup/.
 
-    Creates a Client, Subscription (trialing), seeds default roles, creates the
-    owner admin user, and returns JWT tokens so the new tenant can sign in at once.
+    Disabled by default (set ALLOW_PUBLIC_SIGNUP = True to enable). When
+    enabled, always provisions on the Starter 14-day trial plan regardless of
+    any client-supplied plan field.
     """
 
     authentication_classes = []
@@ -167,6 +167,10 @@ class TenantSignupView(APIView):
     throttle_classes = [LoginThrottle, FailedLoginThrottle]
 
     def post(self, request):
+        from django.conf import settings as _settings
+        if not getattr(_settings, "ALLOW_PUBLIC_SIGNUP", False):
+            raise PermissionDenied("Public self-signup is disabled. Please contact your administrator.")
+
         serializer = TenantSignupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -177,7 +181,7 @@ class TenantSignupView(APIView):
             client, admin_user = provision_tenant({
                 "name": data["company_name"].strip(),
                 "slug": data.get("slug") or "",
-                "plan": data.get("plan") or "Starter",
+                "plan": "Starter",
                 "admin_email": data["email"],
                 "admin_password": data["password"],
                 "admin_name": data.get("full_name") or "Administrator",
@@ -1018,6 +1022,21 @@ class UserViewSet(TenantModelViewSet):
             return
         require_permission(self.request.user, "reset_staff_password")
 
+    def _guard_email(self, target, validated_data):
+        """Prevent non-admins from hijacking a colleague's login email."""
+        new_email = validated_data.get("email")
+        if not new_email or new_email.strip().lower() == (target.email or "").strip().lower():
+            return
+        if target.pk == self.request.user.pk:
+            return
+        actor = self.request.user
+        if actor.is_superuser or has_permission(actor, "manage_roles"):
+            return
+        raise PermissionDenied(
+            "Only an administrator can change another user's login email.",
+            code="manage_roles",
+        )
+
     def create(self, request, *args, **kwargs):
         # A tenant admin (``create_staff``, checked by ``permission_map``) adds
         # their own employees; the plan's seat limit is the ceiling. Checked
@@ -1059,6 +1078,7 @@ class UserViewSet(TenantModelViewSet):
             if (new_role.pk if new_role else None) != instance.role_id:
                 self._guard_role(new_role)
         self._guard_password(instance, serializer.validated_data)
+        self._guard_email(instance, serializer.validated_data)
         if (
             serializer.validated_data.get("status") == "Active"
             and instance.status != "Active"

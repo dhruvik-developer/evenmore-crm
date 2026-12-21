@@ -125,6 +125,10 @@ export const useDepartmentStore = create((set, get) => ({
     }
     set((s) => ({ departments: s.departments.filter((d) => d.id !== id) }));
   },
+
+  clear() {
+    set({ departments: [], status: 'idle', error: null });
+  },
 }));
 
 /** Names of the active departments in the store. */

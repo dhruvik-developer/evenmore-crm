@@ -464,9 +464,7 @@ class RoleSerializer(BaseModelSerializer):
             "id", "code", "name", "description", "is_system", "is_active", "userCount",
             "permissions", "selectedPermissions", "created_at", "updated_at",
         ]
-        read_only_fields = ["is_system", "created_at", "updated_at"]
-        # The Roles screen asks for a name only; the code is derived from it.
-        extra_kwargs = {"code": {"required": False}}
+        read_only_fields = ["code", "is_system", "created_at", "updated_at"]
 
     def get_userCount(self, role):
         cached = getattr(role, "user_count", None)
@@ -507,7 +505,7 @@ class RoleSerializer(BaseModelSerializer):
             base = "".join(w[0] for w in words[:4]).upper()
         else:
             base = (words[0][:3] if words else "ROLE").upper()
-        taken = set(
+        taken = {"AD", "FC"} | set(
             Role.objects.filter(
                 client_id=self.context.get("client_id"), deleted_at__isnull=True
             ).values_list("code", flat=True)

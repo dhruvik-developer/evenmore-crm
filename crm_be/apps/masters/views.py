@@ -68,6 +68,7 @@ def money_sum(field, filter=None):
 # ---------------------------------------------------------------------------
 class PartyViewSet(TenantModelViewSet):
     required_feature = "parties_products"
+    idempotent_create = True
     queryset = Party.objects.select_related("owner").prefetch_related("contacts", "users")
     serializer_class = PartySerializer
     audit_entity_type = "Party"

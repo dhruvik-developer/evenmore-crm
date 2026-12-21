@@ -44,7 +44,7 @@ function useProductOptions(isOpen) {
     if (!isOpen || !hasPartiesProducts) return undefined;
     let cancelled = false;
     setLatestItems(null);
-    inventoryService.getItems({ page_size: 500 })
+    inventoryService.getItems({ page_size: 1000 })
       .then((response) => {
         if (!cancelled) {
           setLatestItems(Array.isArray(response) ? response : response?.results || response?.data || []);
@@ -187,6 +187,7 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
   const [leadUsers, setLeadUsers] = useState([]);
   const [photoPreview, setPhotoPreview] = useState("");
   const [leadName, setLeadName] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [company, setCompany] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -429,7 +430,9 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
       sessionStorage.removeItem('crm_lead_create_draft');
     } catch {}
     const activeForm = activeLeadForm();
-    onCreate({
+    if (submitting) return;
+    setSubmitting(true);
+    Promise.resolve(onCreate({
       leadName,
       company,
       email: email ? email.trim().toLowerCase() : "",
@@ -450,7 +453,7 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
       customValues: withFieldLabelsSnapshot(customValues, activeForm),
       // The active Lead Create Form this lead is entered with (none: default layout).
       formId: activeForm?.id,
-    });
+    })).finally(() => setSubmitting(false));
   }
 
   function labelOf(field) {
@@ -665,7 +668,7 @@ export default function CreateLeadModal({ isOpen, onClose, onCreate, onEditLayou
                     </svg>
                   </div>
                   )}
-                  <button type="button" className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold shadow-xs cursor-pointer" onClick={handleCreate} aria-disabled={!isFormComplete} style={!isFormComplete ? { opacity: 0.5 } : undefined}>Create</button>
+                  <button type="button" className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed" onClick={handleCreate} disabled={submitting} aria-disabled={!isFormComplete || submitting} style={!isFormComplete ? { opacity: 0.5 } : undefined}>{submitting ? 'Creating...' : 'Create'}</button>
                 </div>
               </div>
             </>

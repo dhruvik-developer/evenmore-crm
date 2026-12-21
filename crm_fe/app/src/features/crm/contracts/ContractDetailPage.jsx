@@ -14,7 +14,7 @@ import { hasPlanFeature } from '../../../utils/navAccess';
 import { loadProjects } from '../../../services/dealProjectService';
 import { describeError, pullDealActivities } from '../../../services/crmSync';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
-import { resolveFileUrl } from '../../../services/api';
+import { api, resolveFileUrl } from '../../../services/api';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useERP } from '../../../context/ERPContext';
 import {
@@ -28,7 +28,6 @@ import {
   CONTRACT_TYPES,
   CONTRACT_TEMPLATES,
   findContract,
-  createContract,
   updateContract,
   deleteContract,
   appendDealActivity,
@@ -560,41 +559,22 @@ export default function ContractDetailPage() {
       return;
     }
     setBusy(true);
-    let renewed = null;
     try {
-      renewed = await createContract({
-        dealId: contract.dealId, customerId: contract.customerId, customer: contract.customer, contractType: contract.contractType,
-        amount: renew.amount, startDate: renew.startDate, endDate: renew.endDate,
-        description: contract.description, terms: contract.terms, template: contract.template,
-        status: 'Active',
+      const renewed = await api.post(`/crm/contracts/${encodeURIComponent(contract.id)}/renew/`, {
+        amount: renew.amount,
+        startDate: renew.startDate,
+        endDate: renew.endDate,
       });
+      await useCrmStore.getState().loadContracts?.();
+      setRenewOpen(false);
+      setBusy(false);
+      const renewedNum = renewed?.contractNumber || renewed?.contract_number || '';
+      setNotice(renewedNum ? `Contract renewed as ${renewedNum}.` : 'Contract renewed.');
+      navigate(`/crm/contracts/${encodeURIComponent(renewed.id)}`);
     } catch (failure) {
       setFormError(describeError(failure) || 'The renewal could not be created.');
       setBusy(false);
-      return;
     }
-    try {
-      await updateContract(contract.dealId, contract.id, { status: 'Closed' });
-    } catch (closeFailure) {
-      // Renewal is all-or-nothing: without closing the original, undo the new
-      // contract so two active contracts never cover the same deal.
-      const reason = describeError(closeFailure) || 'unknown error';
-      try {
-        await deleteContract(contract.dealId, renewed.id);
-        setFormError(`Renewal cancelled: the original contract could not be closed (${reason}). No changes were saved.`);
-      } catch {
-        setRenewOpen(false);
-        setError(`Renewal ${renewed.contractNumber} was created, but ${contract.contractNumber} could not be closed (${reason}). Close ${contract.contractNumber} manually to avoid two active contracts.`);
-        refresh({ keepError: true });
-      }
-      setBusy(false);
-      return;
-    }
-    await appendDealActivity(contract.dealId, `Contract ${contract.contractNumber} renewed as ${renewed.contractNumber}.`);
-    setRenewOpen(false);
-    setBusy(false);
-    setNotice(`Contract renewed as ${renewed.contractNumber}.`);
-    navigate(`/crm/contracts/${encodeURIComponent(renewed.id)}`);
   }
 
   async function handleDelete() {

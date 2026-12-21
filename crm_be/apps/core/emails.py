@@ -6,6 +6,23 @@ from html import escape as _esc
 
 logger = logging.getLogger(__name__)
 
+_CURRENCY_SYMBOLS = {
+    "INR": "₹",
+    "USD": "$",
+    "EUR": "€",
+    "GBP": "£",
+    "AED": "AED ",
+    "AUD": "A$",
+    "CAD": "C$",
+    "SGD": "S$",
+    "JPY": "¥",
+}
+
+
+def _currency_symbol(client=None) -> str:
+    code = str(getattr(client, "currency", None) or "INR").strip().upper()
+    return _CURRENCY_SYMBOLS.get(code, f"{code} ")
+
 
 def send_password_reset_otp_email(
     email: str, otp: str, user_name: str = "", expiry_minutes: int = 15, workspace: str = ""
@@ -706,12 +723,13 @@ def send_estimate_notification_email(estimate, party, client=None) -> dict:
     subject = f"New Commercial Estimate {estimate_num} Ready for Review — {company_name}"
     valid_until_line = f"Valid Until: {valid_until}\n" if valid_until else ""
 
+    sym = _currency_symbol(client)
     plain_text = (
         f"Dear {customer_name},\n\n"
         f"A new sales estimate ({estimate_num}) has been prepared for your account by {company_name}.\n\n"
         f"--- ESTIMATE SUMMARY ---\n"
         f"Estimate Number: {estimate_num}\n"
-        f"Estimated Amount: ₹{total_amt:,.2f}\n"
+        f"Estimated Amount: {sym}{total_amt:,.2f}\n"
         f"{valid_until_line}\n"
         f"You can review line items, download the quotation copy, or accept this estimate online in your Customer Portal:\n"
         f"    {portal_url}\n\n"
@@ -754,7 +772,7 @@ def send_estimate_notification_email(estimate, party, client=None) -> dict:
           </tr>
           <tr style="border-bottom: 1px solid #e2e8f0;">
             <td style="padding: 6px 0; color: #64748b; font-weight: 600;">Estimated Total:</td>
-            <td style="padding: 6px 0; font-weight: 800; color: #2563eb; font-size: 16px; text-align: right; font-family: 'SFMono-Regular', Consolas, Menlo, monospace;">₹{total_amt:,.2f}</td>
+            <td style="padding: 6px 0; font-weight: 800; color: #2563eb; font-size: 16px; text-align: right; font-family: 'SFMono-Regular', Consolas, Menlo, monospace;">{sym}{total_amt:,.2f}</td>
           </tr>
           {f'<tr><td style="padding: 6px 0; color: #64748b; font-weight: 600;">Valid Until:</td><td style="padding: 6px 0; font-weight: 600; color: #475569; text-align: right;">{html_lib.escape(valid_until)}</td></tr>' if valid_until else ''}
         </table>
@@ -952,7 +970,8 @@ def send_contract_email(contract, recipient_email, client=None, request=None, me
     title = getattr(contract, "title", None) or "Contract"
     contract_type = getattr(contract, "contract_type", None) or ""
     value = getattr(contract, "value", None)
-    value_line = f"₹{float(value):,.2f}" if value is not None else "—"
+    sym = _currency_symbol(client)
+    value_line = f"{sym}{float(value):,.2f}" if value is not None else "—"
     start = str(getattr(contract, "start_date", "") or "")
     end = str(getattr(contract, "end_date", "") or "")
     terms = (getattr(contract, "terms", None) or "").strip()

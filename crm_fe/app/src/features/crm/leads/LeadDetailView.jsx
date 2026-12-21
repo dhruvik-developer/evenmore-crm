@@ -86,13 +86,15 @@ import CompleteTaskModal from '../tasks/CompleteTaskModal';
 
 /** Fetch latest inventory items directly from the backend and normalize price fields. */
 async function fetchNormalizedInventoryItems() {
-  const res = await inventoryService.getItems({ page_size: 500 });
+  const res = await inventoryService.getItems({ page_size: 1000 });
   const rows = Array.isArray(res) ? res : (res?.results || res?.data || []);
-  return rows.map((it) => ({
-    ...it,
-    sellingPrice: Number(it.sellingPrice ?? it.selling_price ?? 0),
-    costPrice: Number(it.costPrice ?? it.cost_price ?? 0),
-  }));
+  return rows
+    .filter((it) => it && it.isActive !== false && it.is_active !== false && it.status !== 'Inactive' && it.status !== 'Archived')
+    .map((it) => ({
+      ...it,
+      sellingPrice: Number(it.sellingPrice ?? it.selling_price ?? 0),
+      costPrice: Number(it.costPrice ?? it.cost_price ?? 0),
+    }));
 }
 
 const DETAIL_TABS = [
@@ -1153,13 +1155,18 @@ function SourcesAndEmailsTab({ lead, onCountsChange, onActivity }) {
                     </div>
                     <div>
                       <p className="text-[11px] font-semibold text-slate-400 uppercase">Status</p>
-                      <span className={`inline-flex items-center mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                        viewingEmail.status === 'Sent'
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-slate-100 text-slate-700 border border-slate-200'
-                      }`}>
-                        {viewingEmail.status || 'Sent'}
-                      </span>
+                      {(() => {
+                        const emailStatus = viewingEmail.status || (viewingEmail.sentAt || viewingEmail.sent_at ? 'Sent' : 'Failed');
+                        return (
+                          <span className={`inline-flex items-center mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                            emailStatus === 'Sent'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-rose-50 text-rose-700 border border-rose-200'
+                          }`}>
+                            {emailStatus}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </div>
                   <div>

@@ -469,6 +469,7 @@ def sync_integration_leads(
     if not provider:
         raise ValueError(f"Provider '{integration.provider}' has no registered adapter.")
 
+    sync_started_at = timezone.now()
     leads = provider.backfill(integration, since=since)
     ingested = 0
     duplicates = 0
@@ -498,13 +499,12 @@ def sync_integration_leads(
             event_row.save(update_fields=["lead", "status", "processed_at", "updated_at"])
             ingested += 1
 
-        now = timezone.now()
-        integration.last_synced_at = now
+        integration.last_synced_at = sync_started_at
         integration.save(update_fields=["last_synced_at", "updated_at"])
 
     return {
         "fetched": len(leads),
         "ingested": ingested,
         "duplicates": duplicates,
-        "last_synced_at": now.isoformat(),
+        "last_synced_at": sync_started_at.isoformat(),
     }

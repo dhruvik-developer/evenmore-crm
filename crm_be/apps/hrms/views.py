@@ -104,7 +104,7 @@ class AttendanceViewSet(TenantModelViewSet):
             )
         return qs
 
-    def list_aggregates(self, queryset):
+    def get_aggregates(self, queryset):
         rows = list(queryset.values("status", "working_minutes"))
         present = sum(1 for r in rows if r["status"] == "Present")
         late = sum(1 for r in rows if r["status"] == "Late")
@@ -168,9 +168,24 @@ class AttendanceViewSet(TenantModelViewSet):
         instance.recompute_minutes()
         instance.save(update_fields=["working_minutes", "overtime_minutes", "updated_at"])
 
+    def _tenant_localdate(self):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        from apps.accounts.models import Client
+        tz_name = (
+            Client.objects.filter(pk=self.get_client_id())
+            .values_list("timezone", flat=True)
+            .first()
+        )
+        if tz_name:
+            try:
+                return timezone.now().astimezone(ZoneInfo(tz_name)).date()
+            except (ZoneInfoNotFoundError, Exception):
+                pass
+        return timezone.localdate()
+
     @action(detail=False, methods=["get"], url_path="today")
     def today(self, request):
-        today_date = timezone.localdate()
+        today_date = self._tenant_localdate()
         record = AttendanceRecord.objects.filter(
             client_id=self.get_client_id(),
             user=request.user,
@@ -185,7 +200,7 @@ class AttendanceViewSet(TenantModelViewSet):
         ser = CheckInOutSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         now = timezone.now()
-        today_date = timezone.localdate()
+        today_date = self._tenant_localdate()
         client_id = self.get_client_id()
 
         with transaction.atomic():
@@ -223,7 +238,7 @@ class AttendanceViewSet(TenantModelViewSet):
         ser = CheckInOutSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         now = timezone.now()
-        today_date = timezone.localdate()
+        today_date = self._tenant_localdate()
         client_id = self.get_client_id()
 
         with transaction.atomic():
@@ -261,7 +276,7 @@ class AttendanceViewSet(TenantModelViewSet):
     @action(detail=False, methods=["get"], url_path="report")
     def report(self, request):
         client_id = self.get_client_id()
-        today_date = timezone.localdate()
+        today_date = self._tenant_localdate()
         from_date = _parse_iso_date(request.query_params.get("fromDate"), "fromDate") or today_date.replace(day=1)
         to_date = _parse_iso_date(request.query_params.get("toDate"), "toDate") or today_date
         if to_date < from_date:
@@ -476,7 +491,7 @@ class LeaveRequestViewSet(TenantModelViewSet):
             qs = qs.filter(user_id=user_id)
         return qs
 
-    def list_aggregates(self, queryset):
+    def get_aggregates(self, queryset):
         rows = list(queryset.values("status", "days"))
         return {
             "total": len(rows),
@@ -514,6 +529,17 @@ class LeaveRequestViewSet(TenantModelViewSet):
                 updated_by=self.request.user,
             )
             sync_balance_on_transition(instance, None, "Pending")
+
+    def perform_update(self, serializer):
+        instance = serializer.instance
+        if instance.status != "Pending":
+            raise ValidationFailed(f"Cannot edit a {instance.status.lower()} leave request.")
+        super().perform_update(serializer)
+
+    def perform_destroy(self, instance):
+        if instance.status != "Pending":
+            raise ValidationFailed(f"Cannot delete a {instance.status.lower()} leave request.")
+        super().perform_destroy(instance)
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):
@@ -563,6 +589,12 @@ class LeaveRequestViewSet(TenantModelViewSet):
                 raise PermissionDenied("You can only cancel your own leave requests.", code="approve_leave")
             if instance.status in ("Rejected", "Cancelled"):
                 raise ValidationFailed(f"Leave request is already {instance.status.lower()}.")
+            if (
+                instance.status == "Approved"
+                and instance.from_date <= timezone.localdate()
+                and not has_permission(request.user, "approve_leave")
+            ):
+                raise ValidationFailed("Cannot cancel approved leave that has already started or been taken.")
             old_status = instance.status
             instance.status = "Cancelled"
             if ser.validated_data.get("remark") is not None:

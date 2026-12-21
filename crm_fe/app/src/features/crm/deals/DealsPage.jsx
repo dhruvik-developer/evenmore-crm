@@ -208,15 +208,8 @@ export default function DealsPage() {
     return merged.length > 0 ? merged : DEFAULT_DEAL_STAGES;
   }, [storeDealStages, deals]);
 
-  // Kanban pipeline columns are restricted to active stages configured in Stage Tasks.
-  const KANBAN_STAGES = useMemo(() => {
-    const stageTaskStages = (storeStages || [])
-      .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
-      .slice()
-      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
-      .map((s) => s.name);
-    return uniqueLabels(stageTaskStages);
-  }, [storeStages]);
+  // Kanban pipeline columns use the deal pipeline stages (including Draft) so new deals are always visible.
+  const KANBAN_STAGES = STAGES;
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
@@ -339,7 +332,15 @@ export default function DealsPage() {
   };
 
   const PRODUCTS = useMemo(
-    () => ['All Products', ...uniqueLabels([...(catalogItems || []).map((item) => item?.name), ...deals.map((d) => d.product)])],
+    () => [
+      'All Products',
+      ...uniqueLabels([
+        ...(catalogItems || [])
+          .filter((item) => item && item.isActive !== false && item.status !== 'Inactive' && item.status !== 'Archived')
+          .map((item) => item.name),
+        ...deals.map((d) => d.product),
+      ]),
+    ],
     [catalogItems, deals],
   );
   const SOURCES = useMemo(
@@ -818,21 +819,25 @@ export default function DealsPage() {
       notes,
     };
 
-    if (isServerId(deal.leadId)) {
-      try {
-        await useLeadDetailStore.getState().add(deal.leadId, 'quotations', {
-          quotationNumber: quoteNumber,
-          customer: customerName,
-          validUntil: '30 Days',
-          amount: totalAmount,
-          status: 'Draft',
-          sourceType: 'generated',
-          items: rawItems,
-          notes,
-        });
-      } catch (err) {
-        console.warn('[CRM Deals] Quotation save to lead failed:', err);
-      }
+    if (!isServerId(deal.leadId)) {
+      showNotification('Cannot generate quotation: deal is not linked to a saved lead.');
+      return;
+    }
+    try {
+      await useLeadDetailStore.getState().add(deal.leadId, 'quotations', {
+        quotationNumber: quoteNumber,
+        customer: customerName,
+        validUntil: '30 Days',
+        amount: totalAmount,
+        status: 'Draft',
+        sourceType: 'generated',
+        items: rawItems,
+        notes,
+      });
+    } catch (err) {
+      console.warn('[CRM Deals] Quotation save to lead failed:', err);
+      showNotification(`Failed to save quotation ${quoteNumber}. Please try again.`);
+      return;
     }
     if (isServerId(deal.id)) {
       pushDealActivity(deal.id, { type: 'quotation-created', title: `Quotation ${quoteNumber} generated` }).catch(() => {});

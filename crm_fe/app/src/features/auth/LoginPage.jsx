@@ -198,6 +198,12 @@ export default function LoginPage() {
     }
   }, [searchParams]);
 
+  const [tenantSlug, setTenantSlug] = useState(
+    () => new URLSearchParams(window.location.search).get('tenant') || ''
+  );
+  const [showTenantInput, setShowTenantInput] = useState(
+    () => Boolean(new URLSearchParams(window.location.search).get('tenant'))
+  );
   // Test-account picker: only when this build opts in (VITE_TEST_LOGIN_PICKER=true)
   // and the server has it on too (development, see TEST_LOGIN_PICKER) with a
   // test tenant. Without the flag the call is never made, so a server with the
@@ -255,6 +261,7 @@ export default function LoginPage() {
         email: emailValue,
         password: passwordValue,
         remember: rememberMe,
+        ...(tenantSlug.trim() ? { tenant: tenantSlug.trim() } : {}),
       });
 
       setCurrentUser(user);
@@ -516,17 +523,35 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                {/* Remember Me Checkbox */}
-                <div className="flex items-center justify-between pt-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                {/* Remember Me Checkbox + Optional Company Slug */}
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 rounded border-[var(--border)] text-blue-600 focus:ring-blue-500/30 accent-blue-600 cursor-pointer"
+                      />
+                      <span className="text-[12px] sm:text-xs text-[var(--muted)]">Keep me signed in on this device</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowTenantInput((v) => !v)}
+                      className="text-[11px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      {showTenantInput ? 'Hide company' : 'Company slug'}
+                    </button>
+                  </div>
+                  {showTenantInput && (
                     <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="w-4 h-4 rounded border-[var(--border)] text-blue-600 focus:ring-blue-500/30 accent-blue-600 cursor-pointer"
+                      type="text"
+                      value={tenantSlug}
+                      onChange={(e) => setTenantSlug(e.target.value)}
+                      placeholder="Company slug (only needed if email is in multiple companies)"
+                      className="w-full bg-[var(--soft)] border border-[var(--border)] rounded-xl py-2 px-3 text-xs text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
-                    <span className="text-[12px] sm:text-xs text-[var(--muted)]">Keep me signed in on this device</span>
-                  </label>
+                  )}
                 </div>
 
                 {/* Submit Sign In Button */}

@@ -12,6 +12,7 @@ import {
 import { sanitizeNumberInput, handleNumberInputFocus } from '../../utils/stringUtils';
 import { LinePhotoControl, validateLinePhoto } from './LinePhotoControl';
 import { uploadFileToBackend } from '../../services/fileUploadService';
+import { tenantCurrencySymbol, formatTenantAmount } from '../../utils/currencyUtils';
 
 const createEmptyLine = () => ({
   id: `li-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
@@ -804,10 +805,10 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
               <th className={`text-left px-3.5 py-3 ${hideStock ? 'w-[48%]' : 'w-[36%]'}`}>Item / Description</th>
               {!hideStock && <th className="text-center px-3 py-3 w-[12%]">Available Stock</th>}
               <th className="text-center px-3 py-3 w-[9%]">Qty</th>
-              <th className="text-right px-3 py-3 w-[12%]">Unit Rate (₹)</th>
+              <th className="text-right px-3 py-3 w-[12%]">Unit Rate ({tenantCurrencySymbol()})</th>
               {!isTransfer && <th className="text-center px-3 py-3 w-[8%]">Disc (%)</th>}
               {!isTransfer && <th className="text-center px-3 py-3 w-[8%]">GST (%)</th>}
-              <th className="text-right px-3.5 py-3 w-[11%]">Amount (₹)</th>
+              <th className="text-right px-3.5 py-3 w-[11%]">Amount ({tenantCurrencySymbol()})</th>
               {!readOnly && <th className="w-10 px-2 py-3 text-center"></th>}
             </tr>
           </thead>
@@ -1287,7 +1288,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                             className="w-24 text-right font-mono text-xs font-semibold px-2 py-1.5 rounded-lg border border-border bg-card text-text focus:outline-none focus:border-primary transition ml-auto"
                           />
                         ) : (
-                          <span className="font-mono font-semibold text-text">₹{Number(item.rate || 0).toFixed(2)}</span>
+                          <span className="font-mono font-semibold text-text">{formatTenantAmount(item.rate || 0, { minDecimals: 2, maxDecimals: 2, space: false })}</span>
                         )}
                         {allowCustomLines && item.uom && (
                           <span className="block text-[11px] text-muted mt-0.5">per {item.uom}</span>
@@ -1352,7 +1353,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                       )}
 
                       <td className="px-3.5 py-2.5 text-right align-top font-mono font-bold text-text tabular-nums">
-                        ₹{(item.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        {formatTenantAmount(item.amount || 0, { minDecimals: 2, maxDecimals: 2, space: false })}
                       </td>
 
                       {!readOnly && (
@@ -1459,7 +1460,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                                 {!calc && (
                                   item.lineKind === 'Service' ? (
                                     <>
-                                      <MetalField label="Payable Charge Value (₹) *" className="min-w-[150px]">
+                                      <MetalField label={`Payable Charge Value (${tenantCurrencySymbol()}) *`} className="min-w-[150px]">
                                         <input
                                           type="number"
                                           min="0"
@@ -1613,7 +1614,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                                   </MetalField>
                                   <MetalField label="Bill by" className="ml-auto">
                                     <div className="inline-flex rounded-md border border-border/70 overflow-hidden" title={basisLocked ? 'Follows the inventory item\'s stock unit' : ''}>
-                                      {[['kg', 'Weight (₹/kg)'], ['pcs', 'Piece (₹/pc)']].map(([basis, label]) => (
+                                      {[['kg', `Weight (${tenantCurrencySymbol()}/kg)`], ['pcs', `Piece (${tenantCurrencySymbol()}/pc)`]].map(([basis, label]) => (
                                         <button
                                           key={basis}
                                           type="button"
@@ -1713,18 +1714,18 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
         <div className="w-full sm:w-72 sm:ml-auto p-4 rounded-xl border border-border bg-card-alt shadow-xs space-y-2 text-xs">
           <div className="flex items-center justify-between text-text-secondary">
             <span>Subtotal:</span>
-            <strong className="font-mono text-text">₹{subtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            <strong className="font-mono text-text">{formatTenantAmount(subtotal, { minDecimals: 2, maxDecimals: 2, space: false })}</strong>
           </div>
           {!isTransfer && totalDiscount > 0 && (
             <div className="flex items-center justify-between text-amber-600 dark:text-amber-400">
               <span>Total Discount:</span>
-              <strong className="font-mono">-₹{totalDiscount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              <strong className="font-mono">-{formatTenantAmount(totalDiscount, { minDecimals: 2, maxDecimals: 2, space: false })}</strong>
             </div>
           )}
           {!isTransfer && (
             <div className="flex items-center justify-between text-text-secondary">
               <span>Estimated GST / Tax:</span>
-              <strong className="font-mono text-text">₹{totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+              <strong className="font-mono text-text">{formatTenantAmount(totalTax, { minDecimals: 2, maxDecimals: 2, space: false })}</strong>
             </div>
           )}
           {/* Replaced: shown only when a line had a unit weight; kg-billed sheet lines have none.
@@ -1743,7 +1744,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
           )}
           <div className="pt-2 border-t border-border flex items-center justify-between font-bold text-sm text-text">
             <span>{isTransfer ? 'Total Transfer Value:' : 'Grand Total:'}</span>
-            <strong className="font-mono text-primary">₹{(isTransfer ? subtotal : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            <strong className="font-mono text-primary">{formatTenantAmount(isTransfer ? subtotal : grandTotal, { minDecimals: 2, maxDecimals: 2, space: false })}</strong>
           </div>
         </div>
       </div>
@@ -1927,7 +1928,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                         <span>•</span>
                         <span>{it.category}{it.itemType ? ` · ${it.itemType}` : ''}</span>
                         <span>•</span>
-                        <span>Rate: ₹{type === 'sales' ? it.sellingPrice : it.costPrice}</span>
+                        <span>Rate: {tenantCurrencySymbol()}{type === 'sales' ? it.sellingPrice : it.costPrice}</span>
                       </div>
                     </div>
                     <div className="text-right font-mono shrink-0">
@@ -1996,10 +1997,10 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
 
               <div>
                 <label className="block text-xs font-medium text-foreground mb-1">
-                  Payable Value / Amount (₹) <span className="text-destructive">*</span>
+                  Payable Value / Amount ({tenantCurrencySymbol()}) <span className="text-destructive">*</span>
                 </label>
                 <div className="relative">
-                  <span className="absolute left-3 top-2.5 text-xs text-muted-foreground">₹</span>
+                  <span className="absolute left-3 top-2.5 text-xs text-muted-foreground">{tenantCurrencySymbol()}</span>
                   <input
                     type="number"
                     autoFocus
@@ -2067,7 +2068,7 @@ export const LineItemEditor = ({ items = [], onChange, type = 'sales', readOnly 
                 <div className="p-2.5 rounded-md bg-muted/60 border border-border text-xs flex justify-between items-center">
                   <span className="text-muted-foreground">Total with GST:</span>
                   <span className="font-semibold text-primary">
-                    ₹{(Number(chargeModal.payableValue) * (1 + (Number(chargeModal.tax) || 0) / 100)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    {formatTenantAmount(Number(chargeModal.payableValue) * (1 + (Number(chargeModal.tax) || 0) / 100), { minDecimals: 2, maxDecimals: 2, space: false })}
                   </span>
                 </div>
               )}

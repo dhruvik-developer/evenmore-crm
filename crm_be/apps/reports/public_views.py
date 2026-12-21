@@ -475,14 +475,14 @@ class PublicSalesApprovalDecisionView(PublicWriteView):
 # Public lead forms (api.md §9.7)
 # ---------------------------------------------------------------------------
 class PublicFormView(PublicView):
-    """``GET /public/forms/{slug}/`` -- the form schema."""
+    """``GET /public/forms/{form_id}/`` -- the form schema."""
 
-    def get(self, request, slug):
+    def get(self, request, form_id):
         from apps.crm.models import Form
 
         with bypass_rls_context():
             form = Form.objects.filter(
-                slug=slug, is_published=True, is_active=True, deleted_at__isnull=True
+                pk=form_id, is_published=True, is_active=True, deleted_at__isnull=True
             ).first()
         if form is None:
             raise NotFound("This form is not available.")
@@ -491,16 +491,16 @@ class PublicFormView(PublicView):
 
 
 class PublicFormSubmitView(PublicWriteView):
-    """``POST /public/forms/{slug}/submit/`` -- creates a lead."""
+    """``POST /public/forms/{form_id}/submit/`` -- creates a lead."""
 
-    def post(self, request, slug):
+    def post(self, request, form_id):
         from apps.core.numbering import allocate_number
         from apps.crm.models import Form, FormSubmission, Lead, Stage
         from apps.crm.services import run_stage_automation
 
         with bypass_rls_context():
             form = Form.objects.filter(
-                slug=slug, is_published=True, is_active=True, deleted_at__isnull=True
+                pk=form_id, is_published=True, is_active=True, deleted_at__isnull=True
             ).select_related("client").first()
         if form is None:
             raise NotFound("This form is not available.")

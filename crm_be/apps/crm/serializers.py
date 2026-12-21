@@ -1,5 +1,6 @@
 """CRM serializers (api.md §9)."""
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.serializers import (
@@ -225,7 +226,7 @@ class LeadSerializer(ApprovalFieldsMixin, BaseModelSerializer):
     ownerId = TenantPrimaryKeyRelatedField(
         source="owner", model="accounts.User", required=False, allow_null=True
     )
-    createdOn = serializers.DateField(source="created_on", read_only=True)
+    createdOn = serializers.DateField(source="created_on", required=False)
     avatarColor = serializers.CharField(
         source="avatar_color", required=False, allow_null=True
     )
@@ -393,6 +394,11 @@ class LeadProductSerializer(BaseModelSerializer):
             "notes", "created_at",
         ]
 
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if not data.get("sku") and instance.item_id:
@@ -465,12 +471,17 @@ class LeadCallSerializer(BaseModelSerializer):
 
 
 class LeadEmailSerializer(BaseModelSerializer):
+    status = serializers.SerializerMethodField()
+
     class Meta:
         model = LeadEmail
         fields = [
-            "id", "subject", "body", "to_addresses", "sent_at",
+            "id", "subject", "body", "to_addresses", "sent_at", "status",
             "provider_message_id", "created_at",
         ]
+
+    def get_status(self, obj):
+        return "Sent" if obj.sent_at else "Failed"
 
 
 class LeadFileSerializer(BaseModelSerializer):
@@ -1130,6 +1141,11 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
             if contract_display_status(c) == "Expired"
         ]
 
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
+
     def to_representation(self, instance):
         """Each document gets a fresh signed ``url`` -- the stored ref is only the file id."""
         data = super().to_representation(instance)
@@ -1210,6 +1226,11 @@ class ContractSerializer(BaseModelSerializer):
             )
         return attrs
 
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
+
     def to_representation(self, instance):
         """``customerName`` is the name as entered, else the linked party's.
         Each attachment gets a fresh signed ``url`` -- the stored ref is only the file id."""
@@ -1252,6 +1273,11 @@ class CrmProjectSerializer(BaseModelSerializer):
                 {"endDate": ["Expected end date must be on or after the start date."]}
             )
         return attrs
+
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
 
     def to_representation(self, instance):
         """``customerName`` is the name as entered, else the linked party's."""
@@ -1364,6 +1390,10 @@ class MeetingSerializer(BaseModelSerializer):
     def validate(self, attrs):
         start_at = attrs.get("start_at", getattr(self.instance, "start_at", None))
         end_at = attrs.get("end_at", getattr(self.instance, "end_at", None))
+        if start_at and (self.instance is None or "start_at" in attrs) and start_at < timezone.now():
+            raise serializers.ValidationError(
+                {"startAt": "Meeting start time cannot be in the past."}
+            )
         if start_at and end_at and end_at <= start_at:
             raise serializers.ValidationError(
                 {"endAt": "End time must be after start time."}

@@ -134,7 +134,9 @@ export async function fetchMe() {
       clearStoredAuth();
   clearNotificationFeed();
   try {
-    localStorage.removeItem('evenmore_company_profile');
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
   } catch {}
       return null;
     }
@@ -149,7 +151,9 @@ export async function fetchMe() {
       clearStoredAuth();
   clearNotificationFeed();
   try {
-    localStorage.removeItem('evenmore_company_profile');
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
   } catch {}
     }
     return null;
@@ -173,7 +177,9 @@ export async function logout() {
   clearStoredAuth();
   clearNotificationFeed();
   try {
-    localStorage.removeItem('evenmore_company_profile');
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
   } catch {}
   if (!token) return;
   try {

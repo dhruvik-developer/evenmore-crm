@@ -79,7 +79,10 @@ def build_storage_key(client_id, scope, file_name):
 
 
 def local_path(storage_key):
-    path = storage_root() / storage_key
+    root = storage_root().resolve()
+    path = (root / storage_key).resolve()
+    if path == root or not path.is_relative_to(root):
+        raise ValueError("Invalid storage key: path escapes MEDIA_ROOT.")
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

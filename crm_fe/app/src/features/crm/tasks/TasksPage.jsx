@@ -113,9 +113,14 @@ export default function TasksPage() {
     return [...filtered].sort((a, b) => {
       const dir = sortDirection === 'asc' ? 1 : -1;
       if (sortField === 'dueDate') {
-        const da = a.dueDate ? new Date(a.dueDate).getTime() : 0;
-        const db = b.dueDate ? new Date(b.dueDate).getTime() : 0;
-        return (da - db) * dir;
+        const parseDue = (val) => {
+          if (!val) return 0;
+          const m = String(val).match(/^(\d{2})-(\d{2})-(\d{4})$/);
+          const iso = m ? `${m[3]}-${m[2]}-${m[1]}` : val;
+          const ts = new Date(iso).getTime();
+          return Number.isNaN(ts) ? 0 : ts;
+        };
+        return (parseDue(a.dueDate) - parseDue(b.dueDate)) * dir;
       }
       if (sortField === 'priority') {
         const weight = { Urgent: 4, High: 3, Medium: 2, Low: 1 };

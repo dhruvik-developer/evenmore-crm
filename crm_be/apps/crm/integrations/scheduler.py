@@ -96,11 +96,15 @@ def run_scheduled_sync_cycle() -> int:
 def _should_start_scheduler() -> bool:
     if not getattr(settings, "LEAD_AUTO_SYNC_ENABLED", True):
         return False
+    # Never start inside manage.py management commands except `runserver`.
+    if sys.argv and sys.argv[0].endswith("manage.py"):
+        if len(sys.argv) < 2 or sys.argv[1] != "runserver":
+            return False
+        if "--noreload" not in sys.argv:
+            return os.environ.get("RUN_MAIN") == "true"
+        return True
     if len(sys.argv) >= 2 and sys.argv[1] in _SKIP_COMMANDS:
         return False
-    # Under `manage.py runserver` with autoreload, only run in the child process.
-    if len(sys.argv) >= 2 and sys.argv[1] == "runserver" and "--noreload" not in sys.argv:
-        return os.environ.get("RUN_MAIN") == "true"
     return True
 
 
