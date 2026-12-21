@@ -5,7 +5,7 @@ from django.apps import apps as django_apps
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.accounts.models import Client, Role, RolePermission, User
+from apps.accounts.models import Client, Department, Role, RolePermission, User
 from apps.accounts.permission_catalogue import sync_permissions
 
 
@@ -96,6 +96,21 @@ class ChatApiTests(TestCase):
             {"admin@acme.test", "alice@acme.test", "bob@acme.test", "carol@acme.test"},
         )
         self.assertEqual(res.data["departments"], ["Management", "Sales", "Support"])
+
+    def test_employees_includes_all_active_managed_departments(self):
+        Department.objects.create(client=self.client_a, name="Finance", is_active=True)
+        Department.objects.create(client=self.client_a, name="HR", is_active=True)
+        Department.objects.create(client=self.client_a, name="sales", is_active=True)
+        Department.objects.create(client=self.client_a, name="Archived", is_active=False)
+        Department.objects.create(client=self.client_b, name="OtherTenantDept", is_active=True)
+
+        self._auth(self.alice)
+        res = self.api.get("/api/v1/chat/employees/")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.data["departments"],
+            ["Finance", "HR", "Management", "sales", "Support"],
+        )
 
     def test_customer_cannot_access_chat(self):
         self._auth(self.customer)

@@ -7,7 +7,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import User
+from apps.accounts.models import Department, User
 from apps.core.permissions import HasModulePermission, is_portal_customer
 from apps.core.realtime import emit, user_room
 
@@ -112,15 +112,24 @@ class ChatEmployeesView(APIView):
         department = (request.query_params.get("department") or "").strip()
         search = (request.query_params.get("search") or "").strip()
 
-        departments = sorted(
-            {
-                d.strip()
-                for d in qs.exclude(department__isnull=True)
-                .exclude(department__exact="")
-                .values_list("department", flat=True)
-                if d and d.strip()
-            }
+        managed_departments = (
+            Department.live_objects.filter(client_id=request.client_id, is_active=True)
+            .values_list("name", flat=True)
         )
+        employee_departments = (
+            qs.exclude(department__isnull=True)
+            .exclude(department__exact="")
+            .values_list("department", flat=True)
+        )
+        seen_departments = {}
+        for raw in (*managed_departments, *employee_departments):
+            name = (raw or "").strip()
+            if not name or name.lower() == "any":
+                continue
+            key = name.lower()
+            if key not in seen_departments:
+                seen_departments[key] = name
+        departments = sorted(seen_departments.values(), key=str.lower)
 
         if department:
             qs = qs.filter(department__iexact=department)
