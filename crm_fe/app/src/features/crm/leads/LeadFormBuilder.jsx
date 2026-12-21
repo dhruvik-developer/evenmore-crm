@@ -12,7 +12,6 @@ import {
   CircleDot,
   Coins,
   Copy,
-  Eye,
   FileText,
   Globe,
   GripVertical,
@@ -318,7 +317,6 @@ export default function LeadFormBuilder({
   onRemoveSection,
   onUpdateSectionTitle,
   onDuplicateSection,
-  onPreview,
   onSaveAndOpen,
   saveSuccess = false,
   formTitle = "Lead Form Builder",
@@ -461,14 +459,6 @@ export default function LeadFormBuilder({
                   Return to Lead Form
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onPreview}
-                className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-              >
-                <Eye size={15} className="text-slate-500" />
-                Preview
-              </button>
               <button
                 type="button"
                 onClick={onSaveAndOpen}

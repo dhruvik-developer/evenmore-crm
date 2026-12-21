@@ -404,7 +404,7 @@ const useCrmStoreBase = create((set, get) => ({
 
 /** Tabs above the lead list: every active stage, with its live count. */
 export function leadTabsFrom(leads = [], stages = []) {
-  const active = stages.filter((stage) => stage.isActive !== false);
+  const active = stages.filter((stage) => stage.isActive !== false && stage.status !== 'Inactive');
   return [
     { key: 'All Leads', label: 'All Leads', count: leads.length },
     ...active.map((stage) => ({

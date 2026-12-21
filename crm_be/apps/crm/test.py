@@ -260,6 +260,36 @@ class StageAutomationTests(CrmBase):
         row = StageTask.objects.get(pk=resp.json()["id"])
         self.assertEqual(row.default_time.strftime("%H:%M"), "15:45")
 
+    def test_inactive_stage_bypassed_and_skips_automation(self):
+        from apps.crm import services
+
+        self._template(self.qualified)
+        self.qualified.is_active = False
+        self.qualified.save(update_fields=["is_active"])
+
+        # next_stage_after skips the inactive stage and lands on the next active one.
+        next_stage = services.next_stage_after(self.tenant.id, self.new)
+        self.assertIsNotNone(next_stage)
+        self.assertNotEqual(next_stage.id, self.qualified.id)
+        self.assertTrue(next_stage.is_active)
+
+        # run_stage_automation creates no tasks for an inactive stage.
+        lead = self.make_lead("Bypass Co", stage=self.new)
+        self.assertEqual(services.run_stage_automation(lead, self.qualified), [])
+        self.assertFalse(Task.objects.filter(lead=lead).exists())
+
+        # Direct move to an inactive stage is rejected.
+        resp = self.patch(f"/leads/{lead.id}/", {"stageId": str(self.qualified.id)})
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+        # reopen_target bypasses an inactive reopen_stage.
+        lead.reopen_stage = self.qualified
+        lead.save(update_fields=["reopen_stage"])
+        reopen = services.reopen_target(lead)
+        self.assertIsNotNone(reopen)
+        self.assertNotEqual(reopen.id, self.qualified.id)
+        self.assertTrue(reopen.is_active)
+
 
 class TaskTests(CrmBase):
     slug = "crm-tasks"

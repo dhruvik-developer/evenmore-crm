@@ -349,7 +349,7 @@ export default function CalendarPage() {
               <ListChecks size={14} />
               Tasks List
             </Link>
-            {canCreateMeeting && (
+            {canCreateMeeting && selectedDate >= todayStr && (
               <button
                 type="button"
                 onClick={() => openNewMeeting(selectedDate)}
@@ -538,7 +538,7 @@ export default function CalendarPage() {
                     <div
                       key={ymd}
                       onClick={() => setSelectedDate(ymd)}
-                      onDoubleClick={() => canCreateMeeting && openNewMeeting(ymd)}
+                      onDoubleClick={() => canCreateMeeting && ymd >= todayStr && openNewMeeting(ymd)}
                       className={`group border-b border-r border-border p-1.5 transition cursor-pointer ${
                         isSelected
                           ? 'bg-primary/5 ring-1 ring-inset ring-primary/40'
@@ -559,7 +559,7 @@ export default function CalendarPage() {
                         >
                           {dayObj.getDate()}
                         </span>
-                        {canCreateMeeting && (
+                        {canCreateMeeting && ymd >= todayStr && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -633,7 +633,7 @@ export default function CalendarPage() {
                           {dayObj.getDate()}
                         </div>
                       </div>
-                      {canCreateMeeting && (
+                      {canCreateMeeting && ymd >= todayStr && (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -765,7 +765,7 @@ export default function CalendarPage() {
                 })}
               </h3>
             </div>
-            {canCreateMeeting && (
+            {canCreateMeeting && selectedDate >= todayStr && (
               <button
                 type="button"
                 onClick={() => openNewMeeting(selectedDate)}
@@ -783,7 +783,7 @@ export default function CalendarPage() {
               <p className="text-xs font-medium text-muted">
                 No meetings or tasks scheduled for this day.
               </p>
-              {canCreateMeeting && (
+              {canCreateMeeting && selectedDate >= todayStr && (
                 <button
                   type="button"
                   onClick={() => openNewMeeting(selectedDate)}
@@ -883,7 +883,7 @@ export default function CalendarPage() {
                   )}
 
                   <div className="flex items-center justify-end gap-2 pt-1 border-t border-border/60">
-                    {ev.kind === 'meeting' && canEditMeeting && (
+                    {ev.kind === 'meeting' && canEditMeeting && !(ev.startAt ? new Date(ev.startAt).getTime() < Date.now() : (ev.date || '') < todayStr) && (
                       <button
                         type="button"
                         onClick={() => openEditMeeting(ev)}

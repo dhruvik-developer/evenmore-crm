@@ -1246,7 +1246,7 @@ class UserViewSet(TenantModelViewSet):
             overrides = UserPermission.objects.filter(user=user)
             role_perms = (
                 sorted(user.role.permission_ids() & plan_allowed)
-                if user.role_id
+                if user.role_id and user.role.is_active
                 else []
             )
             return Response(
@@ -1729,12 +1729,11 @@ class TenantSubscriptionRenewRequestView(APIView):
         with bypass_rls_context():
             ensure_default_plans()
             existing = PlanRenewalRequest.objects.filter(
-                client=client, status__in=["pending", "approved"]
+                client=client, status="pending"
             ).first()
             if existing:
                 raise ValidationFailed(
-                    "A plan renewal request is already "
-                    f"{existing.status} and awaiting or completed SuperAdmin confirmation.",
+                    "A plan renewal request is already pending SuperAdmin confirmation.",
                     code="RENEWAL_ALREADY_PENDING",
                 )
 

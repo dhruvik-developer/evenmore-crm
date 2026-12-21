@@ -157,9 +157,10 @@ export default function LeadStagesManager() {
       return;
     }
     if (leadModal.id) {
-      commitLeadStages((prev) => prev.map((s) => (s.id === leadModal.id ? { ...s, name, status: leadModal.status } : s)));
+      const isActive = leadModal.status !== 'Inactive';
+      commitLeadStages((prev) => prev.map((s) => (s.id === leadModal.id ? { ...s, name, status: leadModal.status, isActive } : s)));
     } else {
-      const item = { id: `ld-${Date.now()}`, name, status: leadModal.status, count: 0, icon: 'user', bg: '#e8f1ff', fg: '#2563eb' };
+      const item = { id: `ld-${Date.now()}`, name, status: leadModal.status, isActive: leadModal.status !== 'Inactive', count: 0, icon: 'user', bg: '#e8f1ff', fg: '#2563eb' };
       commitLeadStages((prev) => [...prev, item]);
     }
     setLeadModal(null);
@@ -178,7 +179,11 @@ export default function LeadStagesManager() {
   }
 
   function toggleLeadStatus(id) {
-    commitLeadStages((prev) => prev.map((s) => (s.id === id ? { ...s, status: s.status === 'Active' ? 'Inactive' : 'Active' } : s)));
+    commitLeadStages((prev) => prev.map((s) => {
+      if (s.id !== id) return s;
+      const nextStatus = s.status === 'Active' ? 'Inactive' : 'Active';
+      return { ...s, status: nextStatus, isActive: nextStatus === 'Active' };
+    }));
   }
 
   function dropLead(targetIndex) {

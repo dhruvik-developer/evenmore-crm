@@ -78,6 +78,12 @@ class PercentField(serializers.DecimalField):
         kwargs.setdefault("coerce_to_string", False)
         super().__init__(**kwargs)
 
+    def to_internal_value(self, data):
+        if isinstance(data, str) and data.strip() in ("", "-", "—"):
+            if self.allow_null:
+                return None
+        return super().to_internal_value(data)
+
 
 class CamelCaseMixin:
     """Translates declared field names between snake_case and camelCase.

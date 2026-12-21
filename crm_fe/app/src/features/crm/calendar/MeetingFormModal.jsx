@@ -137,12 +137,15 @@ export default function MeetingFormModal({
       return;
     }
 
+    const origStartMs = isEdit && meeting?.startAt ? new Date(meeting.startAt).getTime() : null;
+    const startChanged = !isEdit || origStartMs === null || Number.isNaN(origStartMs) || Math.abs(startDt.getTime() - origStartMs) > 1000;
+
     const payload = {
       title: form.title.trim(),
       description: form.description.trim() || null,
       meetingType: form.meetingType,
       status: form.status,
-      startAt: startDt.toISOString(),
+      ...(startChanged ? { startAt: startDt.toISOString() } : {}),
       endAt: endDt.toISOString(),
       location: form.location.trim() || null,
       meetingLink: form.meetingLink.trim() || null,

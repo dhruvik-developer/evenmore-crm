@@ -314,6 +314,9 @@ def run_stage_automation(lead, stage, *, user=None, due_at=None):
     for: when it is given, every task it creates is due that day instead of
     being offset from today.
     """
+    if stage is None or not stage.is_active:
+        return []
+
     templates = StageTask.objects.filter(
         client_id=lead.client_id, stage=stage, auto_create=True, deleted_at__isnull=True
     ).select_related("form", "master_task__form").order_by("sort_order")
@@ -894,7 +897,12 @@ def closing_stage(client_id, *, lost):
 def reopen_target(lead):
     """Where a reopened lead goes: the stage it was closed from, else the first open one."""
     stage = lead.reopen_stage
-    if stage is not None and stage.deleted_at is None and not (stage.is_lost or stage.is_won):
+    if (
+        stage is not None
+        and stage.deleted_at is None
+        and stage.is_active
+        and not (stage.is_lost or stage.is_won)
+    ):
         return stage
     return (
         Stage.objects.filter(

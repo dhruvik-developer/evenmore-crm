@@ -456,6 +456,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
 
         const payload = {
             ...formData,
+            tdsRate: formData.tdsRate === '' ? null : formData.tdsRate,
             contacts: validContacts.length > 0 ? validContacts : undefined,
             openingBalance: formData.openingBalance === '' ? 0 : Math.abs(Number(formData.openingBalance) || 0),
             balance: formData.balance !== '' && formData.balance !== undefined

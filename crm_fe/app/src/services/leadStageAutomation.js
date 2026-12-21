@@ -38,13 +38,18 @@ export function normalizeStageName(rawStage) {
     .toLowerCase();
 }
 
+/** Whether a stage is active and should appear in pipeline lists/automation. */
+export function isStageActive(stage) {
+  return Boolean(stage && stage.isActive !== false && stage.status !== 'Inactive');
+}
+
 /**
  * The stage → tasks configuration, assembled from `/crm/stages/` and
  * `/crm/stage-tasks/` rather than a browser blob.
  */
 export function loadLeadStageTasksConfig() {
   const { stages, stageTasks } = useCrmStore.getState();
-  return stages.map((stage) => ({
+  return stages.filter(isStageActive).map((stage) => ({
     ...stage,
     tasks: stageTasks
       .filter((task) => task.stageId === stage.id)
@@ -151,6 +156,7 @@ export const CRM_TEAM_MEMBERS = new Proxy([], {
 /** The order stages are configured in, for the funnel charts. */
 export function getLeadStageOrder() {
   return useCrmStore.getState().stages
+    .filter(isStageActive)
     .slice()
     .sort((a, b) => (Number(a.order ?? a.sequence) || 0) - (Number(b.order ?? b.sequence) || 0))
     .map((stage) => stage.name);

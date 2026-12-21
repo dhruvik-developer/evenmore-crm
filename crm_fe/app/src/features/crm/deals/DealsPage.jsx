@@ -669,6 +669,11 @@ export default function DealsPage() {
       showNotification('Only an admin can reopen a lost deal.');
       return;
     }
+    if (resolveDealStage(current) === 'Won' && targetStage === 'Lost') {
+      setOpenMenuDealId(null);
+      showNotification('A won deal cannot be moved to Lost.');
+      return;
+    }
 
     // Losing a deal also marks its lead Lost and only an admin can reopen it:
     // never a one-click move (QA 2026-11-26).
@@ -744,6 +749,11 @@ export default function DealsPage() {
     if (current.stage === 'Lost' && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
+      return false;
+    }
+    if (resolveDealStage(current) === 'Won' && targetStage === 'Lost') {
+      setOpenMenuDealId(null);
+      showNotification('A won deal cannot be moved to Lost.');
       return false;
     }
 
@@ -1364,7 +1374,7 @@ export default function DealsPage() {
                                     Move to
                                   </div>
                                   <div className="grid grid-cols-2 gap-1 px-2 pb-1">
-                                    {KANBAN_STAGES.filter((s) => s !== resolveDealStage(deal)).map((s) => (
+                                    {KANBAN_STAGES.filter((s) => s !== resolveDealStage(deal) && !(resolveDealStage(deal) === 'Won' && s === 'Lost')).map((s) => (
                                       <button
                                         key={s}
                                         type="button"
@@ -1402,7 +1412,7 @@ export default function DealsPage() {
 
                                   <div className="my-1 border-t border-slate-100" />
 
-                                  {resolveDealStage(deal) !== 'Lost' && (
+                                  {resolveDealStage(deal) !== 'Lost' && resolveDealStage(deal) !== 'Won' && (
                                     <button
                                       type="button"
                                       onClick={() => handleStageDrop(deal.id, 'Lost')}
@@ -1564,15 +1574,17 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-slate-500">{deal.date}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleViewQuotation(deal)}
-                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
-                          title="View Quotation"
-                          aria-label={`View quotation for ${deal.name}`}
-                        >
-                          <Eye size={13} />
-                        </button>
+                        {dealQuotationCount(deal) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleViewQuotation(deal)}
+                            className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                            title="View Quotation"
+                            aria-label={`View quotation for ${deal.name}`}
+                          >
+                            <FileText size={13} />
+                          </button>
+                        )}
                         {hasPartiesProducts && (
                           <button
                             type="button"
@@ -1581,7 +1593,7 @@ export default function DealsPage() {
                             title="Generate Quotation"
                             aria-label={`Generate quotation for ${deal.name}`}
                           >
-                            <FileText size={13} />
+                            <Edit2 size={13} />
                           </button>
                         )}
                         <button

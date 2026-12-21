@@ -3937,17 +3937,13 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             <Pencil size={13} className="text-slate-500" /> Edit
           </button>
           )}
-          {canEditLead && (
+          {canEditLead && !isConverted && (
           <button
             type="button"
             onClick={handleConvert}
-            className={`h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer ${
-              isConverted
-                ? 'btn-primary !bg-emerald-600 hover:!bg-emerald-700 text-white'
-                : 'btn-outline text-[#1f6bff] border-[#1f6bff]/30 hover:bg-[#1f6bff]/5'
-            }`}
+            className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer btn-outline text-[#1f6bff] border-[#1f6bff]/30 hover:bg-[#1f6bff]/5"
           >
-            <CheckCircle size={13} /> {isConverted ? 'Converted' : 'Convert'}
+            <CheckCircle size={13} /> Convert
           </button>
           )}
           {canExportLead && (

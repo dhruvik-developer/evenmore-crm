@@ -304,7 +304,13 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         serializer.validated_data["lead_number"] = allocate_number(
             self.get_client_id(), "LEAD"
         )
-        if not serializer.validated_data.get("stage"):
+        explicit_stage = serializer.validated_data.get("stage")
+        if explicit_stage is not None and not explicit_stage.is_active:
+            raise ValidationFailed(
+                f"{explicit_stage.name} is not an active stage.",
+                field_errors={"stageId": ["That stage is not active."]},
+            )
+        if not explicit_stage:
             first = Stage.objects.filter(
                 client_id=self.get_client_id(), is_active=True, deleted_at__isnull=True
             ).order_by("sequence").first()
@@ -369,9 +375,17 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         serializer = self.get_serializer(lead, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         # Every check comes before the save: a 403 must not leave the change in.
-        services.check_lead_move(
-            request.user, previous_stage, serializer.validated_data.get("stage")
-        )
+        target_stage = serializer.validated_data.get("stage")
+        services.check_lead_move(request.user, previous_stage, target_stage)
+        if (
+            target_stage is not None
+            and not services.previous_id_equals(previous_stage, target_stage)
+            and not target_stage.is_active
+        ):
+            raise ValidationFailed(
+                f"{target_stage.name} is not an active stage.",
+                field_errors={"stageId": ["That stage is not active."]},
+            )
         if "owner" in serializer.validated_data:
             new_owner = serializer.validated_data["owner"]
             if (new_owner.pk if new_owner else None) != lead.owner_id:
@@ -1845,6 +1859,8 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         target = serializer.validated_data.get("stage", previous)
         if previous == "Lost" and target != "Lost" and not services.is_crm_admin(self.request.user):
             raise PermissionDenied("Only an admin can reopen a lost deal.")
+        if previous == "Won" and target == "Lost":
+            raise ValidationFailed("A won deal cannot be moved to Lost.")
         lead = serializer.validated_data.get("lead", serializer.instance.lead)
         if target != previous and lead is not None:
             # The lead follows its deal: a lost one is reopened by an admin only.

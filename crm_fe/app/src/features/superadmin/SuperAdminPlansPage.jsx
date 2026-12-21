@@ -52,6 +52,7 @@ export default function SuperAdminPlansPage() {
   const [error, setError] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalError, setModalError] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -70,8 +71,15 @@ export default function SuperAdminPlansPage() {
     };
   }, []);
 
+  const roundPlanAmount = (amount, code = form.currency) => {
+    const key = normalizeCurrencyCode(code);
+    const num = Number(amount || 0);
+    if (key === 'USD' || key === 'INR' || key === 'JPY') return Math.round(num);
+    return roundCurrencyAmount(num, key);
+  };
+
   const convertAmount = (amount, fromCode, toCode) =>
-    roundCurrencyAmount(
+    roundPlanAmount(
       convertCurrencyAmount(Number(amount || 0), fromCode, toCode, fxRates),
       normalizeCurrencyCode(toCode)
     );
@@ -144,6 +152,7 @@ export default function SuperAdminPlansPage() {
       .filter((f) => defaultFeatures[f.key])
       .reduce((sum, f) => sum + Number(defaultPrices[f.key] || 0), 0);
 
+    setModalError('');
     setEditingId(null);
     setForm({
       ...EMPTY_FORM,
@@ -169,6 +178,7 @@ export default function SuperAdminPlansPage() {
           ? Number(plan.featurePrices[f.key])
           : defaultPriceIn(f, plan.currency || 'INR');
     });
+    setModalError('');
     setEditingId(plan.id);
     setForm({
       code: plan.code || '',
@@ -190,20 +200,21 @@ export default function SuperAdminPlansPage() {
     setModalOpen(true);
   };
 
-  const computePlanPrices = (featuresMap, pricesMap) => {
+  const computePlanPrices = (featuresMap, pricesMap, currencyCode = form.currency) => {
     const monthly = catalogue.reduce((sum, f) => {
       if (!featuresMap[f.key]) return sum;
       return sum + Number(pricesMap[f.key] ?? f.defaultPrice ?? 0);
     }, 0);
-    // Round to cents so fractional prices (e.g. 9.99) do not drift into float noise.
-    const roundCents = (n) => Math.round(n * 100) / 100;
-    return { priceMonthly: roundCents(monthly), priceYearly: roundCents(monthly * 10) };
+    return {
+      priceMonthly: roundPlanAmount(monthly, currencyCode),
+      priceYearly: roundPlanAmount(monthly * 10, currencyCode),
+    };
   };
 
   const toggleFeature = (key) => {
     setForm((prev) => {
       const nextFeatures = { ...prev.features, [key]: !prev.features[key] };
-      const { priceMonthly, priceYearly } = computePlanPrices(nextFeatures, prev.featurePrices);
+      const { priceMonthly, priceYearly } = computePlanPrices(nextFeatures, prev.featurePrices, prev.currency);
       return {
         ...prev,
         features: nextFeatures,
@@ -219,15 +230,15 @@ export default function SuperAdminPlansPage() {
       catalogue.forEach((f) => {
         next[f.key] = enabled;
       });
-      const { priceMonthly, priceYearly } = computePlanPrices(next, prev.featurePrices);
+      const { priceMonthly, priceYearly } = computePlanPrices(next, prev.featurePrices, prev.currency);
       return { ...prev, features: next, priceMonthly, priceYearly };
     });
   };
 
   const updateFeaturePrice = (key, val) => {
     setForm((prev) => {
-      const nextPrices = { ...prev.featurePrices, [key]: Number(val || 0) };
-      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, nextPrices);
+      const nextPrices = { ...prev.featurePrices, [key]: roundPlanAmount(val, prev.currency) };
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, nextPrices, prev.currency);
       return {
         ...prev,
         featurePrices: nextPrices,
@@ -239,7 +250,7 @@ export default function SuperAdminPlansPage() {
 
   const calculatePriceFromFeatures = () => {
     setForm((prev) => {
-      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, prev.featurePrices);
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, prev.featurePrices, prev.currency);
       return {
         ...prev,
         priceMonthly,
@@ -250,11 +261,26 @@ export default function SuperAdminPlansPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
+    setModalError('');
+    const monthly = Number(form.priceMonthly || 0);
+    const yearly = Number(form.priceYearly || 0);
+    if (monthly < 0 || yearly < 0) {
+      setModalError('Monthly and yearly prices cannot be negative.');
+      return;
+    }
+    if (monthly === 0 && yearly === 0) {
+      setModalError('Free plans are not allowed. Enter a non-zero monthly or yearly price.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
+      const normalizedCurrency = normalizeCurrencyCode(form.currency);
       const payload = {
         ...form,
+        priceMonthly: roundPlanAmount(monthly, normalizedCurrency),
+        priceYearly: roundPlanAmount(yearly, normalizedCurrency),
+        pricePerExtraUser: roundPlanAmount(form.pricePerExtraUser, normalizedCurrency),
         code: (form.code || form.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
       };
       if (editingId) {
@@ -265,7 +291,11 @@ export default function SuperAdminPlansPage() {
       setModalOpen(false);
       await loadPlans();
     } catch (err) {
-      setError(err?.message || 'Failed to save plan.');
+      const fieldErrors = err?.payload?.field_errors;
+      const firstFieldErr =
+        fieldErrors &&
+        Object.values(fieldErrors).flat().find((msg) => typeof msg === 'string' && msg.trim());
+      setModalError(firstFieldErr || err?.message || 'Failed to save plan.');
     } finally {
       setSaving(false);
     }
@@ -378,11 +408,11 @@ export default function SuperAdminPlansPage() {
 
                   <div className="mt-5 pb-4 border-b border-border-subtle flex items-baseline gap-2">
                     <span className="text-3xl font-black text-text">
-                      {formatMoney(plan.priceMonthly, planCurrency)}
+                      {formatMoney(plan.priceMonthly, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}
                     </span>
                     <span className="text-xs text-muted font-medium">/ month</span>
                     <span className="ml-auto text-xs font-semibold text-primary-text bg-soft px-2.5 py-1 rounded-full">
-                      {formatMoney(plan.priceYearly, planCurrency)} / yr
+                      {formatMoney(plan.priceYearly, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)} / yr
                     </span>
                   </div>
 
@@ -396,7 +426,7 @@ export default function SuperAdminPlansPage() {
                       <div className="text-[10px] text-muted">
                         Users
                         {plan.maxUsers > 0 && Number(plan.pricePerExtraUser || 0) > 0
-                          ? ` (+${formatMoney(plan.pricePerExtraUser, planCurrency)}/extra)`
+                          ? ` (+${formatMoney(plan.pricePerExtraUser, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}/extra)`
                           : ''}
                       </div>
                     </div>
@@ -444,7 +474,7 @@ export default function SuperAdminPlansPage() {
                                 <span className="truncate">{f.label}</span>
                               </span>
                               <span className="text-[11px] font-semibold text-muted shrink-0">
-                                {formatMoney(modPrice, planCurrency)}
+                                {formatMoney(modPrice, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}
                               </span>
                             </div>
                           );
@@ -493,6 +523,11 @@ export default function SuperAdminPlansPage() {
             </div>
 
             <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-6">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-semibold">
+                  {modalError}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
@@ -552,9 +587,9 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                     value={form.priceMonthly}
-                    onChange={(e) => setForm({ ...form, priceMonthly: Number(e.target.value) })}
+                    onChange={(e) => setForm({ ...form, priceMonthly: roundPlanAmount(e.target.value, form.currency) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
                   />
                 </div>
@@ -565,9 +600,9 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                     value={form.priceYearly}
-                    onChange={(e) => setForm({ ...form, priceYearly: Number(e.target.value) })}
+                    onChange={(e) => setForm({ ...form, priceYearly: roundPlanAmount(e.target.value, form.currency) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
                   />
                 </div>
@@ -590,11 +625,11 @@ export default function SuperAdminPlansPage() {
                   <input
                     type="number"
                     min="0"
-                    step="0.01"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                     disabled={Number(form.maxUsers) === 0}
                     value={Number(form.maxUsers) === 0 ? 0 : form.pricePerExtraUser}
                     onChange={(e) =>
-                      setForm({ ...form, pricePerExtraUser: Number(e.target.value) })
+                      setForm({ ...form, pricePerExtraUser: roundPlanAmount(e.target.value, form.currency) })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-50"
                   />
@@ -701,7 +736,7 @@ export default function SuperAdminPlansPage() {
                                 <input
                                   type="number"
                                   min="0"
-                                  step="0.01"
+                                  step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                                   value={form.featurePrices[f.key] ?? defaultPriceIn(f, form.currency)}
                                   onChange={(e) => updateFeaturePrice(f.key, e.target.value)}
                                   className="w-16 px-2 py-1 text-xs font-semibold rounded-lg border border-border bg-card text-text text-right"

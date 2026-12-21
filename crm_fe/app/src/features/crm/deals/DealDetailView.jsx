@@ -393,7 +393,8 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
           const totals = dealTotals(products.map((product) => (product.id === item.id ? item : product)), deal.discount, deal.taxRate);
           await save({ discount: totals.discount, price: totals.total }, 'Lead product and deal value updated');
         } else {
-          const updatedOwn = editor.id ? ownProducts.map((product) => (product.id === editor.id ? item : product)) : [...ownProducts, item];
+          const hasOwn = Boolean(editor.id) && ownProducts.some((product) => product.id === editor.id);
+          const updatedOwn = hasOwn ? ownProducts.map((product) => (product.id === editor.id ? item : product)) : [...ownProducts, item];
           const totals = dealTotals([...updatedOwn, ...leadProducts], deal.discount, deal.taxRate);
           await save({ products: updatedOwn, discount: totals.discount, price: totals.total }, 'Products and deal value updated');
         }

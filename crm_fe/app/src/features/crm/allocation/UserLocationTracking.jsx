@@ -3,13 +3,11 @@ import CrmKpiCard from '../common/CrmKpiCard';
 import EmployeeLocationMap from './EmployeeLocationMap';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { activeDepartmentNames, useDepartmentStore } from '../../../stores/departmentStore';
 import { avatarColorFor } from '../../../services/crmSync';
 import { listUserLocations, postUserLocation } from '../../../services/userLocationService';
-import chatService from '../../../services/chatService';
 import {
   Search,
   MapPin,
@@ -22,7 +20,6 @@ import {
   FileSpreadsheet,
   FileText,
   X,
-  Phone,
   MessageCircle,
   LocateFixed,
   Clock,
@@ -35,9 +32,7 @@ import {
   Radio,
   CalendarDays,
   CheckCircle2,
-  Send,
   Download,
-  PhoneCall,
 } from 'lucide-react';
 
 const PER_PAGE_OPTIONS = [5, 10, 20];
@@ -211,7 +206,6 @@ function downloadCsv(filename, rows) {
 }
 
 export default function UserLocationTracking() {
-  const navigate = useNavigate();
   const currentUser = useAppStore((s) => s.currentUser);
   const roster = useCrmStore((s) => s.teamMembers);
   const departments = useDepartmentStore((s) => s.departments);
@@ -236,10 +230,8 @@ export default function UserLocationTracking() {
   const [toastMessage, setToastMessage] = useState(null);
   const isToday = date === todayISO();
   const isLiveActive = live && isToday;
-  const [activeCallStaff, setActiveCallStaff] = useState(null);
   const [activeMessageStaff, setActiveMessageStaff] = useState(null);
   const [messageText, setMessageText] = useState('');
-  const [sendingMessage, setSendingMessage] = useState(false);
   const [historyModalStaff, setHistoryModalStaff] = useState(null);
   const [historyDate, setHistoryDate] = useState(todayISO);
   const [historyRows, setHistoryRows] = useState(null);
@@ -394,54 +386,28 @@ export default function UserLocationTracking() {
     showToast(`Focused map location for ${staff.name}`);
   }
 
-  function handleOpenCall(staff) {
-    setActiveCallStaff(staff);
-  }
-
-  function handleStartCall() {
-    if (!activeCallStaff) return;
-    if (!activeCallStaff.phone) {
-      showToast(`No phone number on record for ${activeCallStaff.name}.`);
-      setActiveCallStaff(null);
-      return;
-    }
-    showToast(`Dialing call to ${activeCallStaff.name} (${activeCallStaff.phone})...`);
-    window.open(`tel:${activeCallStaff.phone.replace(/\s+/g, '')}`);
-    setActiveCallStaff(null);
-  }
-
   function handleOpenMessage(staff) {
     setActiveMessageStaff(staff);
     setMessageText('');
   }
 
-  async function handleSendMessage({ openChat = false } = {}) {
-    if (!activeMessageStaff || sendingMessage) return;
+  function handleSendMessage() {
+    if (!activeMessageStaff) return;
     const body = messageText.trim();
     if (!body) {
       showToast('Please enter a message.');
       return;
     }
-    if (currentUser?.id != null && String(activeMessageStaff.id) === String(currentUser.id)) {
-      showToast('You cannot send a direct message to yourself.');
+    const digits = String(activeMessageStaff.phone || '').replace(/[^\d]/g, '');
+    if (!digits) {
+      showToast(`No phone number on record for ${activeMessageStaff.name}.`);
       return;
     }
-    setSendingMessage(true);
-    try {
-      const room = await chatService.createDirectRoom(activeMessageStaff.id);
-      const roomId = room?.id || room?.room?.id;
-      await chatService.sendMessage(roomId, { body });
-      showToast(`Message sent to ${activeMessageStaff.name}!`);
-      setActiveMessageStaff(null);
-      setMessageText('');
-      if (openChat && roomId) {
-        navigate(`/crm/chat?room=${encodeURIComponent(roomId)}`);
-      }
-    } catch (err) {
-      showToast(err?.message || `Failed to send message to ${activeMessageStaff.name}.`);
-    } finally {
-      setSendingMessage(false);
-    }
+    const whatsappUrl = `https://wa.me/${digits}?text=${encodeURIComponent(body)}`;
+    window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
+    showToast(`Opening WhatsApp for ${activeMessageStaff.name}...`);
+    setActiveMessageStaff(null);
+    setMessageText('');
   }
 
   function handleOpenHistory(staff) {
@@ -652,8 +618,7 @@ export default function UserLocationTracking() {
                       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                         <span className="flex items-center justify-end gap-1">
                           <button type="button" onClick={() => handleLocateStaff(s)} title="Locate on Map" className="p-1.5 text-blue-500 hover:bg-blue-50 rounded-lg cursor-pointer"><LocateFixed size={14} /></button>
-                          <button type="button" onClick={() => handleOpenCall(s)} title="Call Employee" className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"><Phone size={14} /></button>
-                          <button type="button" onClick={() => handleOpenMessage(s)} title="Send Message" className="p-1.5 text-slate-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg cursor-pointer"><MessageCircle size={14} /></button>
+                          <button type="button" onClick={() => handleOpenMessage(s)} title="Send WhatsApp Message" className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer"><MessageCircle size={14} /></button>
                         </span>
                       </td>
                     </tr>
@@ -699,9 +664,8 @@ export default function UserLocationTracking() {
                 <div className="rounded-xl border border-slate-200 p-3">
                   <p className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5"><MapPin size={13} className="text-blue-500" /> Current Location</p>
                   <p className="text-[11px] text-slate-500 mt-1">{selected.loc || 'Location not available'}</p>
-                  <div className="flex items-center gap-3 mt-1">
-                    <button type="button" onClick={() => handleLocateStaff(selected)} className="text-[11px] font-bold text-blue-600 cursor-pointer">View on Map</button>
-                    {selected.lat != null && selected.lng != null && (
+                  {selected.lat != null && selected.lng != null && (
+                    <div className="flex items-center gap-3 mt-1">
                       <a
                         href={`https://www.google.com/maps?q=${selected.lat},${selected.lng}`}
                         target="_blank"
@@ -710,8 +674,8 @@ export default function UserLocationTracking() {
                       >
                         Open in Google Maps
                       </a>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5 text-center">
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><Footprints size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Distance</p><strong className="text-xs text-slate-800">{selected.dist}</strong></div>
@@ -750,29 +714,6 @@ export default function UserLocationTracking() {
         </div>
         )}
       </div>
-
-      {activeCallStaff && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4" onClick={() => setActiveCallStaff(null)}>
-          <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl shadow-2xl w-full max-w-sm border border-slate-200 p-4 sm:p-6 max-h-[95vh] overflow-y-auto text-center animate-in zoom-in-95 duration-150">
-            <div className="w-16 h-16 rounded-full mx-auto grid place-items-center text-xl font-bold text-white mb-3 shadow-md" style={{ background: activeCallStaff.color }}>
-              {initials(activeCallStaff.name)}
-            </div>
-            <h3 className="text-base font-bold text-slate-900">{activeCallStaff.name}</h3>
-            <p className="text-xs text-slate-500 mt-0.5">{[activeCallStaff.dept, activeCallStaff.role].filter(Boolean).join(' • ')}</p>
-            <div className="my-4 p-3 bg-blue-50 border border-blue-100 rounded-xl text-xs font-mono font-bold text-blue-700 flex items-center justify-center gap-2">
-              <PhoneCall size={15} className="animate-bounce" /> {activeCallStaff.phone || 'No phone number on record'}
-            </div>
-            <div className="flex gap-2.5 pt-2">
-              <button type="button" onClick={() => setActiveCallStaff(null)} className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-semibold transition cursor-pointer">
-                Cancel
-              </button>
-              <button type="button" onClick={handleStartCall} className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition cursor-pointer flex items-center justify-center gap-1.5">
-                <Phone size={14} /> Dial Now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {activeMessageStaff && (
         <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4" onClick={() => setActiveMessageStaff(null)}>
@@ -817,19 +758,11 @@ export default function UserLocationTracking() {
               </button>
               <button
                 type="button"
-                onClick={() => handleSendMessage({ openChat: true })}
-                disabled={sendingMessage || !messageText.trim()}
-                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+                onClick={handleSendMessage}
+                disabled={!messageText.trim()}
+                className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
               >
-                <MessageCircle size={13} /> Send &amp; Open Chat
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSendMessage({ openChat: false })}
-                disabled={sendingMessage || !messageText.trim()}
-                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <Send size={13} /> {sendingMessage ? 'Sending...' : 'Send Message'}
+                <MessageCircle size={13} /> Send &amp; Open WhatsApp
               </button>
             </div>
           </div>

@@ -476,15 +476,20 @@ export default function LeadStageTasks() {
     setTimeout(() => setSaveSuccess(false), 2500);
   }
 
+  const activeStages = useMemo(
+    () => stages.filter((s) => s.isActive !== false && s.status !== 'Inactive'),
+    [stages]
+  );
+
   /** The stages a master task is already used in, for the Task Roles table. */
   const roleStageNames = useMemo(() => {
-    const byId = new Map(stages.map((stage) => [String(stage.id), stage.name]));
+    const byId = new Map(activeStages.map((stage) => [String(stage.id), stage.name]));
     return (task) =>
       (task.stages || [])
-        .map((id) => byId.get(String(id)) || String(id))
+        .map((id) => byId.get(String(id)))
         .filter(Boolean)
         .join(', ');
-  }, [stages]);
+  }, [activeStages]);
 
   return (
     <section className="w-full space-y-4">
@@ -510,9 +515,9 @@ export default function LeadStageTasks() {
               </button>
               <button
                 type="button"
-                onClick={() => setAddTaskStageId((stages.find((st) => st.isActive !== false) || stages[0]).id)}
-                disabled={stages.length === 0}
-                title={stages.length === 0 ? "Create a lead stage first" : undefined}
+                onClick={() => activeStages[0] && setAddTaskStageId(activeStages[0].id)}
+                disabled={activeStages.length === 0}
+                title={activeStages.length === 0 ? "Create an active lead stage first" : undefined}
                 className="btn-primary h-9 disabled:opacity-50 disabled:cursor-not-allowed px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
                 <Plus size={15} />
@@ -694,7 +699,7 @@ export default function LeadStageTasks() {
           Configure the tasks that are created when a lead enters each stage.
         </p>
         <div className="flex flex-wrap gap-1.5 p-1.5 bg-card-alt rounded-xl border border-border mb-4">
-          {stages.map((stage, idx) => {
+          {activeStages.map((stage, idx) => {
             const theme = STAGE_THEMES[idx % STAGE_THEMES.length] ?? STAGE_THEMES[0];
             const isOpen = openStages.includes(stage.id);
             return (
@@ -719,7 +724,7 @@ export default function LeadStageTasks() {
         </div>
 
         <div className="space-y-3.5">
-          {stages.map((stage, idx) => {
+          {activeStages.map((stage, idx) => {
             const isOpen = openStages.includes(stage.id);
             const theme = STAGE_THEMES[idx] ?? STAGE_THEMES[0];
             const draft = getDraft(stage.id);
@@ -997,7 +1002,7 @@ export default function LeadStageTasks() {
       <AddStageTaskModal
         isOpen={addTaskStageId != null}
         onClose={() => setAddTaskStageId(null)}
-        stages={stages}
+        stages={activeStages}
         initialStageId={addTaskStageId}
         masterOptions={masterOptions}
         masterStatus={libraryStatus}

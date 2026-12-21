@@ -344,12 +344,6 @@ export default function LeadFormBuilderPage() {
 
   const [saveSuccess, setSaveSuccess] = useState(false);
 
-  async function openLeadCreateForm() {
-    // Save first, so the capture page renders what is on screen here.
-    await persistSections();
-    navigate('/crm/leads/create-form', { state: { draftData } });
-  }
-
   function persistSections() {
     const forms = loadForms(formKind);
     const storageKey = activeFormStorageKey(formKind);
@@ -465,7 +459,6 @@ export default function LeadFormBuilderPage() {
       onRemoveSection={removeLeadFormSection}
       onUpdateSectionTitle={updateLeadFormSectionTitle}
       onDuplicateSection={duplicateLeadFormSection}
-      onPreview={openLeadCreateForm}
       onSaveAndOpen={saveLeadForm}
       saveSuccess={saveSuccess}
       formTitle={currentForm?.name}

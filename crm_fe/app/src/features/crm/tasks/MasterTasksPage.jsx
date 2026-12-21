@@ -90,6 +90,10 @@ export default function MasterTasksPage() {
   // generates a lead's stage tasks reads the same rows.
   const storeTasks = useCrmStore((s) => s.masterTasks);
   const storeStages = useCrmStore((s) => s.stages);
+  const activeStageIds = useMemo(
+    () => new Set(storeStages.filter((s) => s.isActive !== false && s.status !== 'Inactive').map((s) => String(s.id))),
+    [storeStages]
+  );
   // Stage ids resolve to names for the existing rows' "Used in Stages" column.
   const stageNameById = useMemo(() => new Map(storeStages.map((s) => [String(s.id), s.name])), [storeStages]);
   // Older rows may still hold a stage name rather than an id.
@@ -392,8 +396,9 @@ export default function MasterTasksPage() {
             <tbody className="divide-y divide-slate-100">
               {pageItems.map((t, idx) => {
                 const Icon = iconFor(t.icon);
-                const visibleStages = (t.stages || []).slice(0, 2);
-                const extra = (t.stages || []).length - visibleStages.length;
+                const activeTaskStages = (t.stages || []).filter((s) => activeStageIds.has(String(s)));
+                const visibleStages = activeTaskStages.slice(0, 2);
+                const extra = activeTaskStages.length - visibleStages.length;
                 return (
                   <tr key={t.id} className="hover:bg-card-hover transition">
                     <td className="px-4 py-3 text-muted tabular-nums">{(safePage - 1) * perPage + idx + 1}</td>

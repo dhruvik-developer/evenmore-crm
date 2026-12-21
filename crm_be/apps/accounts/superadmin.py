@@ -96,8 +96,14 @@ class PlanSerializer(serializers.ModelSerializer):
         ]
 
     def validate(self, attrs):
-        price_monthly = attrs.get("price_monthly")
-        price_yearly = attrs.get("price_yearly")
+        price_monthly = attrs.get(
+            "price_monthly",
+            self.instance.price_monthly if self.instance is not None else None,
+        )
+        price_yearly = attrs.get(
+            "price_yearly",
+            self.instance.price_yearly if self.instance is not None else None,
+        )
         if price_monthly is not None and price_monthly < 0:
             raise serializers.ValidationError(
                 {"priceMonthly": "Monthly price cannot be negative."}
