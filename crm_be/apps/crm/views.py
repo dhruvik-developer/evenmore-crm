@@ -189,6 +189,7 @@ class ApprovalActionsMixin:
 # ---------------------------------------------------------------------------
 class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     required_feature = "leads_deals"
+    idempotent_create = True
     queryset = Lead.objects.select_related("stage", "source", "owner", "party")
     serializer_class = LeadSerializer
     audit_entity_type = "CrmLead"
@@ -240,6 +241,12 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     #: deal may read these on its source lead even when the lead itself is
     #: not theirs (``access.deal_lead_ids``).
     DEAL_READABLE_ACTIONS = frozenset({"products", "files", "quotations", "documents"})
+
+    def perform_destroy(self, instance):
+        super().perform_destroy(instance)
+        Task.objects.filter(
+            lead=instance, deleted_at__isnull=True
+        ).exclude(status="Completed").update(deleted_at=timezone.now())
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -1205,6 +1212,7 @@ class StageTaskViewSet(TenantModelViewSet):
 
 class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
     required_feature = "tasks_reminders"
+    idempotent_create = True
     queryset = Task.objects.select_related("lead", "deal", "assignee", "created_by", "stage_task")
     serializer_class = TaskSerializer
     audit_entity_type = "CrmTask"
@@ -1330,6 +1338,8 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        if serializer.instance.status == "Completed":
+            raise ValidationFailed("Completed tasks cannot be edited.")
         previous = serializer.instance.assignee
         task = super().perform_update(serializer)
         if task.assignee_id != (previous.pk if previous else None):
@@ -1600,9 +1610,10 @@ class TeamRosterView(APIView):
     """``GET /crm/team-roster/`` -- replaces the hardcoded ``CRM_TEAM_MEMBERS``."""
 
     permission_classes = [HasModulePermission]
-    required_feature = "team_allocations"
-    # CRM assigns tasks from it; PMS assigns stages and hands them off.
-    required_permissions = ["view_task"]
+    # Staff/employee roster is needed for Lead Owner, Deals, and Tasks even on Starter.
+    required_feature = None
+    # Any CRM/PMS user who can view/create leads, deals, tasks, or projects may list assignees.
+    required_permissions = [("view_lead", "create_lead", "manage_deals", "view_task", "view_pms")]
 
     def get(self, request):
         return Response({"roster": services.team_roster(request.client_id)})
@@ -2617,8 +2628,9 @@ class FormViewSet(TenantModelViewSet):
         form.save(update_fields=["slug", "is_published", "published_at", "updated_at"])
         return Response(
             {
+                "id": str(form.id),
                 "slug": form.slug,
-                "url": f"/public/forms/{form.slug}/",
+                "url": f"/public/forms/{form.id}/",
                 "publishedAt": form.published_at,
             }
         )
@@ -2700,6 +2712,10 @@ class CrmDashboardView(APIView):
         client_id = request.client_id
         leads = Lead.objects.filter(client_id=client_id, deleted_at__isnull=True)
         deals = Deal.objects.filter(client_id=client_id, deleted_at__isnull=True)
+        if not access.sees_all(request.user):
+            visible_leads = access.lead_ids(request.user)
+            leads = leads.filter(pk__in=visible_leads)
+            deals = deals.filter(pk__in=access.deal_ids(request.user, leads=visible_leads))
 
         funnel = (
             leads.values("stage__name", "stage__sequence")

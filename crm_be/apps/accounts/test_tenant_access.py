@@ -133,6 +133,9 @@ class PlanTierEnforcementTests(TenantAccessBase):
 
         self.assertEqual(api.get(f"{API}/crm/leads/").status_code, 200)
         self.assertEqual(api.get(f"{API}/crm/tasks/").status_code, 200)
+        roster_resp = api.get(f"{API}/crm/team-roster/")
+        self.assertEqual(roster_resp.status_code, 200)
+        self.assertIn("roster", roster_resp.json())
 
         self.assert_plan_blocked(api.get(f"{API}/crm/contracts/"))
         self.assert_plan_blocked(api.get(f"{API}/crm/calling-pools/"))
