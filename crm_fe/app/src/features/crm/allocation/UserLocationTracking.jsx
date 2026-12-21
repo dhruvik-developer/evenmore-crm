@@ -3,10 +3,13 @@ import CrmKpiCard from '../common/CrmKpiCard';
 import EmployeeLocationMap from './EmployeeLocationMap';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
+import { activeDepartmentNames, useDepartmentStore } from '../../../stores/departmentStore';
 import { avatarColorFor } from '../../../services/crmSync';
 import { listUserLocations, postUserLocation } from '../../../services/userLocationService';
+import chatService from '../../../services/chatService';
 import {
   Search,
   MapPin,
@@ -51,9 +54,11 @@ function haversineKm(lat1, lng1, lat2, lng2) {
   return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-function formatDurationMs(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return '—';
+function formatDurationMs(ms, { showZero = false } = {}) {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  if (ms === 0) return showZero ? '0m' : '—';
   const totalMins = Math.round(ms / 60000);
+  if (totalMins === 0) return showZero ? '0m' : '—';
   const hrs = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
   return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
@@ -88,9 +93,55 @@ function toLogEntry(ping) {
 }
 
 /**
+ * Compute distance, worked duration, and idle duration from pings sorted newest-first.
+ */
+function computeActivityMetrics(sorted, { isToday = true } = {}) {
+  if (!sorted.length) {
+    return { totalDistKm: 0, worked: '—', idle: '—' };
+  }
+  let totalDistKm = 0;
+  let activeMs = 0;
+  let idleMs = 0;
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1];
+    const curr = sorted[i];
+    const prevMs = new Date(prev.recordedAt).getTime();
+    const currMs = new Date(curr.recordedAt).getTime();
+    const gapMs = Number.isFinite(prevMs) && Number.isFinite(currMs) ? Math.max(0, prevMs - currMs) : 0;
+    const d = haversineKm(Number(curr.latitude), Number(curr.longitude), Number(prev.latitude), Number(prev.longitude));
+    if (Number.isFinite(d)) totalDistKm += d;
+
+    if (gapMs > ONLINE_WINDOW_MS && (!Number.isFinite(d) || d < 0.05)) {
+      idleMs += gapMs;
+    } else {
+      activeMs += gapMs;
+    }
+  }
+
+  if (isToday) {
+    const latestMs = new Date(sorted[0].recordedAt).getTime();
+    if (Number.isFinite(latestMs)) {
+      const sinceLatestMs = Math.max(0, Date.now() - latestMs);
+      if (sinceLatestMs <= ONLINE_WINDOW_MS) {
+        activeMs += sinceLatestMs;
+      } else {
+        idleMs += sinceLatestMs;
+      }
+    }
+  }
+
+  return {
+    totalDistKm,
+    worked: formatDurationMs(activeMs, { showZero: true }),
+    idle: formatDurationMs(idleMs, { showZero: true }),
+  };
+}
+
+/**
  * Merge a CRM roster member with their day's GPS pings from `/crm/user-locations/`.
  */
-function toStaff(member, userPings = []) {
+function toStaff(member, userPings = [], { isToday = true } = {}) {
   const name = String(member?.name || '').trim();
   const sorted = [...userPings].sort(
     (a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime()
@@ -101,20 +152,7 @@ function toStaff(member, userPings = []) {
   const acc = latest?.accuracy != null ? Number(latest.accuracy) : null;
   const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
   const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
-
-  let totalDistKm = 0;
-  for (let i = 1; i < sorted.length; i += 1) {
-    const prev = sorted[i - 1];
-    const curr = sorted[i];
-    const d = haversineKm(Number(curr.latitude), Number(curr.longitude), Number(prev.latitude), Number(prev.longitude));
-    if (Number.isFinite(d)) totalDistKm += d;
-  }
-
-  const oldest = sorted[sorted.length - 1];
-  const workedMs =
-    sorted.length > 1 && oldest
-      ? latestMs - new Date(oldest.recordedAt).getTime()
-      : 0;
+  const metrics = computeActivityMetrics(sorted, { isToday });
 
   return {
     id: String(member?.id ?? member?.email ?? name),
@@ -130,9 +168,9 @@ function toStaff(member, userPings = []) {
     lng: Number.isFinite(lng) ? lng : null,
     color: avatarColorFor(member?.id ?? name),
     loc: latest ? formatCoords(lat, lng, acc) : (member?.location || ''),
-    dist: sorted.length > 1 ? `${totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : (member?.distance || '—')),
-    worked: workedMs > 0 ? formatDurationMs(workedMs) : (member?.worked || '—'),
-    idle: member?.idle || '—',
+    dist: sorted.length > 1 ? `${metrics.totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : (member?.distance || '—')),
+    worked: sorted.length > 0 ? metrics.worked : (member?.worked || '—'),
+    idle: sorted.length > 0 ? metrics.idle : (member?.idle || '—'),
     atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : (member?.atSite || '—'),
     battery: member?.battery ?? null,
     activity: sorted.slice(0, 8).map((p) => ({
@@ -173,8 +211,11 @@ function downloadCsv(filename, rows) {
 }
 
 export default function UserLocationTracking() {
+  const navigate = useNavigate();
   const currentUser = useAppStore((s) => s.currentUser);
   const roster = useCrmStore((s) => s.teamMembers);
+  const departments = useDepartmentStore((s) => s.departments);
+  const loadDepartments = useDepartmentStore((s) => s.load);
   const [date, setDate] = useState(todayISO);
   const [pings, setPings] = useState([]);
   const [sharingLocation, setSharingLocation] = useState(false);
@@ -198,6 +239,7 @@ export default function UserLocationTracking() {
   const [activeCallStaff, setActiveCallStaff] = useState(null);
   const [activeMessageStaff, setActiveMessageStaff] = useState(null);
   const [messageText, setMessageText] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
   const [historyModalStaff, setHistoryModalStaff] = useState(null);
   const [historyDate, setHistoryDate] = useState(todayISO);
   const [historyRows, setHistoryRows] = useState(null);
@@ -213,10 +255,14 @@ export default function UserLocationTracking() {
   }, [date]);
 
   useEffect(() => {
+    const crm = useCrmStore.getState();
     if (!roster || roster.length === 0) {
-      useCrmStore.getState().hydrate?.({ force: true });
+      crm.hydrate?.({ force: true });
+    } else {
+      crm.refreshTeamRoster?.();
     }
-  }, [roster]);
+    loadDepartments({ force: true });
+  }, [loadDepartments]);
 
   useEffect(() => {
     loadLocations();
@@ -255,6 +301,7 @@ export default function UserLocationTracking() {
         logs: historyModalStaff.logs,
         dist: historyModalStaff.dist,
         worked: historyModalStaff.worked,
+        idle: historyModalStaff.idle,
         atSite: historyModalStaff.atSite,
       };
     }
@@ -264,26 +311,15 @@ export default function UserLocationTracking() {
     const latest = sorted[0] || null;
     const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
     const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
-    let totalDistKm = 0;
-    for (let i = 1; i < sorted.length; i += 1) {
-      const d = haversineKm(
-        Number(sorted[i].latitude),
-        Number(sorted[i].longitude),
-        Number(sorted[i - 1].latitude),
-        Number(sorted[i - 1].longitude)
-      );
-      if (Number.isFinite(d)) totalDistKm += d;
-    }
-    const oldest = sorted[sorted.length - 1];
-    const workedMs =
-      sorted.length > 1 && oldest ? latestMs - new Date(oldest.recordedAt).getTime() : 0;
+    const metrics = computeActivityMetrics(sorted, { isToday: historyDate === todayISO() });
     return {
       logs: sorted.map(toLogEntry),
-      dist: sorted.length > 1 ? `${totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : '—'),
-      worked: workedMs > 0 ? formatDurationMs(workedMs) : '—',
+      dist: sorted.length > 1 ? `${metrics.totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : '—'),
+      worked: metrics.worked,
+      idle: metrics.idle,
       atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : 'No Pings',
     };
-  }, [historyModalStaff, historyRows]);
+  }, [historyModalStaff, historyRows, historyDate]);
 
   const STAFF = useMemo(() => {
     const byUser = new Map();
@@ -301,7 +337,7 @@ export default function UserLocationTracking() {
         seen.add(key);
         return true;
       })
-      .map((m) => toStaff(m, byUser.get(String(m?.id ?? '')) || []));
+      .map((m) => toStaff(m, byUser.get(String(m?.id ?? '')) || [], { isToday }));
 
     // Fallback: if any user has recorded GPS pings (e.g., currentUser or superuser
     // before/outside team_roster), still display them on the map and table.
@@ -312,12 +348,12 @@ export default function UserLocationTracking() {
       const fallbackMember = isMe
         ? currentUser
         : { id: uid, name: userPings[0]?.userName || `User ${uid.slice(0, 6)}` };
-      list.push(toStaff(fallbackMember, userPings));
+      list.push(toStaff(fallbackMember, userPings, { isToday }));
     });
 
     return list;
-  }, [roster, pings, currentUser]);
-  const DEPTS = useMemo(() => [...new Set(STAFF.map((s) => s.dept).filter(Boolean))], [STAFF]);
+  }, [roster, pings, currentUser, isToday]);
+  const DEPTS = useMemo(() => activeDepartmentNames(departments), [departments]);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -336,7 +372,7 @@ export default function UserLocationTracking() {
 
   const online = STAFF.filter((s) => s.status === 'Online');
   const offline = STAFF.filter((s) => s.status !== 'Online');
-  const selected = STAFF.find((s) => s.id === selectedId) || filtered[0] || STAFF[0] || null;
+  const selected = selectedId ? STAFF.find((s) => s.id === selectedId) || null : null;
   const located = filtered.filter((s) => s.lat != null && s.lng != null);
   const pct = (n) => `${STAFF.length ? ((n / STAFF.length) * 100).toFixed(1) : '0.0'}%`;
 
@@ -379,11 +415,33 @@ export default function UserLocationTracking() {
     setMessageText('');
   }
 
-  function handleSendMessage() {
-    if (!activeMessageStaff) return;
-    showToast(`Instant message sent to ${activeMessageStaff.name}!`);
-    setActiveMessageStaff(null);
-    setMessageText('');
+  async function handleSendMessage({ openChat = false } = {}) {
+    if (!activeMessageStaff || sendingMessage) return;
+    const body = messageText.trim();
+    if (!body) {
+      showToast('Please enter a message.');
+      return;
+    }
+    if (currentUser?.id != null && String(activeMessageStaff.id) === String(currentUser.id)) {
+      showToast('You cannot send a direct message to yourself.');
+      return;
+    }
+    setSendingMessage(true);
+    try {
+      const room = await chatService.createDirectRoom(activeMessageStaff.id);
+      const roomId = room?.id || room?.room?.id;
+      await chatService.sendMessage(roomId, { body });
+      showToast(`Message sent to ${activeMessageStaff.name}!`);
+      setActiveMessageStaff(null);
+      setMessageText('');
+      if (openChat && roomId) {
+        navigate(`/crm/chat?room=${encodeURIComponent(roomId)}`);
+      }
+    } catch (err) {
+      showToast(err?.message || `Failed to send message to ${activeMessageStaff.name}.`);
+    } finally {
+      setSendingMessage(false);
+    }
   }
 
   function handleOpenHistory(staff) {
@@ -534,7 +592,7 @@ export default function UserLocationTracking() {
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-        <div className="xl:col-span-2 space-y-4">
+        <div className={`${selected ? 'xl:col-span-2' : 'xl:col-span-3'} space-y-4`}>
           <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
             <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-0 px-4 py-3 border-b border-slate-100">
               <div>
@@ -619,11 +677,7 @@ export default function UserLocationTracking() {
           </div>
         </div>
 
-        {!selected ? (
-          <div className="bg-white border border-slate-200 rounded-2xl h-fit xl:sticky xl:top-4 p-6 text-center text-xs text-slate-400">
-            Select a user to see their location details.
-          </div>
-        ) : (
+        {selected && (
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden h-fit xl:sticky xl:top-4">
           <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-100">
             <span className="w-9 h-9 rounded-full grid place-items-center text-xs font-bold text-white shrink-0" style={{ background: selected.color }}>{initials(selected.name)}</span>
@@ -632,10 +686,10 @@ export default function UserLocationTracking() {
               <span className="block text-[11px] text-slate-400 truncate">{[selected.dept, selected.role].filter(Boolean).join(' | ')}</span>
             </div>
             <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${selected.status === 'Online' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-slate-100 text-slate-500 border-slate-200'}`}>{selected.status}</span>
-            <button type="button" onClick={() => setSelectedId(filtered[0]?.id || '')} className="text-slate-300 hover:text-slate-500 cursor-pointer"><X size={15} /></button>
+            <button type="button" onClick={() => setSelectedId('')} aria-label="Close user details" className="text-slate-300 hover:text-slate-500 cursor-pointer"><X size={15} /></button>
           </div>
           <div className="flex gap-1 px-4 pt-3 text-[11px] font-bold">
-            {[['live', 'Live Info'], ['history', 'Activity History'], ['timeline', 'Timeline']].map(([k, label]) => (
+            {[['live', 'Live Info'], ['history', 'Activity History']].map(([k, label]) => (
               <button key={k} type="button" onClick={() => setTab(k)} className={`px-3 py-1.5 rounded-lg transition cursor-pointer ${tab === k ? 'bg-blue-50 text-blue-600' : 'text-slate-400 hover:text-slate-600'}`}>{label}</button>
             ))}
           </div>
@@ -761,8 +815,21 @@ export default function UserLocationTracking() {
               <button type="button" onClick={() => setActiveMessageStaff(null)} className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold rounded-xl cursor-pointer">
                 Cancel
               </button>
-              <button type="button" onClick={handleSendMessage} className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer">
-                <Send size={13} /> Send Message
+              <button
+                type="button"
+                onClick={() => handleSendMessage({ openChat: true })}
+                disabled={sendingMessage || !messageText.trim()}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold rounded-xl transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageCircle size={13} /> Send &amp; Open Chat
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSendMessage({ openChat: false })}
+                disabled={sendingMessage || !messageText.trim()}
+                className="px-5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send size={13} /> {sendingMessage ? 'Sending...' : 'Send Message'}
               </button>
             </div>
           </div>
@@ -810,7 +877,7 @@ export default function UserLocationTracking() {
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                   <Clock size={16} className="mx-auto text-amber-600 mb-1" />
                   <span className="block text-[11px] text-slate-400 font-medium">Idle Duration</span>
-                  <strong className="text-xs font-bold text-slate-800">{historyModalStaff.idle}</strong>
+                  <strong className="text-xs font-bold text-slate-800">{historySummary?.idle ?? historyModalStaff.idle}</strong>
                 </div>
                 <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5">
                   <Battery size={16} className="mx-auto text-emerald-600 mb-1" />

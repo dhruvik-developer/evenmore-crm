@@ -1665,7 +1665,13 @@ class TenantSubscriptionRenewRequestView(APIView):
         from .models import Plan
         from .plans import ensure_default_plans, get_subscription_state
 
-        client = getattr(request, "client", None) or request.user.client
+        client = getattr(request, "client", None)
+        if client is None:
+            req_client_id = getattr(request, "client_id", None)
+            if req_client_id and str(req_client_id) != str(getattr(request.user, "client_id", "")):
+                with bypass_rls_context():
+                    client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+        client = client or request.user.client
         with bypass_rls_context():
             ensure_default_plans()
             plans = list(
@@ -1710,7 +1716,13 @@ class TenantSubscriptionRenewRequestView(APIView):
         from .models import Plan, PlanRenewalRequest, Subscription
         from .plans import ensure_default_plans, get_subscription_state, serialize_renewal_request
 
-        client = getattr(request, "client", None) or request.user.client
+        client = getattr(request, "client", None)
+        if client is None:
+            req_client_id = getattr(request, "client_id", None)
+            if req_client_id and str(req_client_id) != str(getattr(request.user, "client_id", "")):
+                with bypass_rls_context():
+                    client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+        client = client or request.user.client
         if client is None:
             raise ValidationFailed("No tenant workspace associated with this account.")
 

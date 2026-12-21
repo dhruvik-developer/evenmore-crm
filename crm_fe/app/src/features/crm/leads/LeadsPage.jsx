@@ -19,6 +19,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee } from 'lucide-react';
 import { computeCrmKpis } from '../common/crmKpis';
+import { isTaskOpen, taskDueISO } from '../common/crmTaskStatus';
 import { useCrmStore } from '../../../stores/crmStore';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { describeError } from '../../../services/crmSync';
@@ -34,10 +35,12 @@ import { uploadFileToBackend } from '../../../services/fileUploadService';
 import api from '../../../services/api';
 
 const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], provider: '', search: '' };
-const INITIAL_SORT = { field: '', direction: 'ascending' };
+const INITIAL_SORT = { field: 'dueDate', direction: 'ascending' };
 
 const SORT_OPTIONS = [
   { value: '', label: 'None' },
+  { value: 'dueDate', label: 'Due Date' },
+  { value: 'leadNumber', label: 'Lead ID' },
   { value: 'name', label: 'Lead Name' },
   { value: 'company', label: 'Company' },
   { value: 'email', label: 'Email' },
@@ -130,7 +133,10 @@ const leadsGuide = {
 };
 
 function getSortValue(lead, field) {
-  if (field === 'createdOn') return new Date(lead.createdOn).getTime();
+  if (field === 'createdOn') {
+    const ts = new Date(lead.createdOn).getTime();
+    return Number.isNaN(ts) ? 0 : ts;
+  }
   return String(lead[field] ?? '').toLowerCase();
 }
 
@@ -250,6 +256,23 @@ export default function LeadsPage() {
     [activeTab, stages],
   );
 
+  const leadDueMap = useMemo(() => {
+    const map = new Map();
+    for (const task of crmTasks) {
+      if (!isTaskOpen(task)) continue;
+      const lid = String(task.leadId ?? '').trim();
+      if (!lid) continue;
+      const dueIso = taskDueISO(task);
+      const existing = map.get(lid);
+      if (!existing) {
+        map.set(lid, { hasOpenTask: true, earliestDue: dueIso });
+      } else if (dueIso && (!existing.earliestDue || dueIso < existing.earliestDue)) {
+        existing.earliestDue = dueIso;
+      }
+    }
+    return map;
+  }, [crmTasks]);
+
   const rows = useMemo(() => {
     const filtered = leadRows.filter((l) => {
       if (activeTab !== 'All Leads' && l.status !== activeTab && (!activeStageId || l.stageId !== activeStageId)) return false;
@@ -267,13 +290,28 @@ export default function LeadsPage() {
     if (!appliedSort.field) return filtered;
     const dir = appliedSort.direction === 'descending' ? -1 : 1;
     return [...filtered].sort((a, b) => {
+      if (appliedSort.field === 'dueDate') {
+        const infoA = leadDueMap.get(String(a.id));
+        const infoB = leadDueMap.get(String(b.id));
+        const dueA = infoA?.earliestDue || '';
+        const dueB = infoB?.earliestDue || '';
+        // Leads with a due task always appear before leads without one.
+        if (Boolean(dueA) !== Boolean(dueB)) return dueA ? -1 : 1;
+        if (dueA && dueB && dueA !== dueB) {
+          return dueA.localeCompare(dueB) * dir;
+        }
+        const openA = Boolean(infoA?.hasOpenTask);
+        const openB = Boolean(infoB?.hasOpenTask);
+        if (openA !== openB) return openA ? -1 : 1;
+        return String(a.leadNumber || a.id).localeCompare(String(b.leadNumber || b.id));
+      }
       const av = getSortValue(a, appliedSort.field);
       const bv = getSortValue(b, appliedSort.field);
       if (av < bv) return -1 * dir;
       if (av > bv) return 1 * dir;
       return String(a.id).localeCompare(String(b.id));
     });
-  }, [activeStageId, activeTab, appliedFilters, appliedSort, leadRows]);
+  }, [activeStageId, activeTab, appliedFilters, appliedSort, leadDueMap, leadRows]);
 
   useEffect(() => {
     // Other CRM views listen for this to re-read what the server now holds.
@@ -427,9 +465,18 @@ export default function LeadsPage() {
   }
 
   function clearSort() {
-    setAppliedSort(INITIAL_SORT);
-    setDraftSort(INITIAL_SORT);
+    const cleared = { field: '', direction: 'ascending' };
+    setAppliedSort(cleared);
+    setDraftSort(cleared);
     setIsSortOpen(false);
+  }
+
+  function handleColumnSort(field) {
+    const nextSort = appliedSort.field === field
+      ? { field, direction: appliedSort.direction === 'ascending' ? 'descending' : 'ascending' }
+      : { field, direction: 'ascending' };
+    setAppliedSort(nextSort);
+    setDraftSort(nextSort);
   }
 
   async function exportLeads(format) {
@@ -796,6 +843,9 @@ export default function LeadsPage() {
                 emptyText={leadsEmptyText}
                 selected={selected}
                 pinnedLeadIds={pinnedLeadIds}
+                sortField={appliedSort.field}
+                sortDirection={appliedSort.direction}
+                onSort={handleColumnSort}
                 onTogglePin={canEditLead ? togglePinLead : undefined}
                 onToggleOne={toggleOne}
                 onRequestDelete={canDeleteLead ? requestDeleteLead : undefined}

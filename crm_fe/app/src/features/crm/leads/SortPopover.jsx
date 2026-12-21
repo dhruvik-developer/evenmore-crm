@@ -133,7 +133,9 @@ export default function SortPopover({
         onClick={onToggle}
       >
         <ArrowUpDown size={17} className="sort-pill-icon" aria-hidden="true" />
-        {activeLabel ? `Sort: ${activeLabel}` : "Sort"}
+        {activeLabel
+          ? `Sort: ${activeLabel} ${sortApplied.direction === "descending" ? "↓" : "↑"}`
+          : "Sort"}
       </button>
       {sortApplied.field && (
         <button type="button" className="sort-clear-btn" onClick={onClear} aria-label="Clear sort">

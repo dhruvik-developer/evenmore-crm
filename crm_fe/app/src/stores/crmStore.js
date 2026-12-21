@@ -168,6 +168,23 @@ const useCrmStoreBase = create((set, get) => ({
     return rows;
   },
 
+  /** Re-read the CRM team roster so employee detail edits appear immediately. */
+  refreshTeamRoster: async () => {
+    if (!isBackendEnabled()) return null;
+    try {
+      const roster = await pullTeamRoster();
+      if (roster) {
+        set({
+          roster: roster.roster || {},
+          teamMembers: roster.members || [],
+        });
+      }
+      return roster;
+    } catch {
+      return null;
+    }
+  },
+
   /**
    * Generic create/update/delete. Every entity in `CRM_RESOURCES` gets the same
    * three verbs, so the pages below call `createRecord('leads', …)` rather than

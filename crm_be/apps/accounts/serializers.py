@@ -473,6 +473,9 @@ class RoleSerializer(BaseModelSerializer):
         return role.users.filter(deleted_at__isnull=True).count()
 
     def get_permissions(self, role):
+        if getattr(role, "code", None) in ("AD", "FC") and getattr(role, "client_id", None):
+            from .plans import plan_allowed_permission_ids
+            return sorted(plan_allowed_permission_ids(role.client_id))
         return sorted(role.permission_ids())
 
     def validate_code(self, value):

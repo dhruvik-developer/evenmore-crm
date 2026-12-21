@@ -559,8 +559,14 @@ export default function DailyAttendancePage() {
 
       {/* HR/Admin Manual Attendance Modal */}
       {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-card border border-border shadow-xl overflow-hidden">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closeModal}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={editingRow ? 'Edit Attendance' : 'Mark Daily Attendance'}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl bg-card border border-border shadow-xl overflow-hidden max-h-[90vh] overflow-y-auto"
+          >
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h3 className="text-sm font-bold text-text flex items-center gap-2">
                 <Users size={16} className="text-blue-600" />

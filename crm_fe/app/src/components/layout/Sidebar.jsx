@@ -74,7 +74,7 @@ import { UserGuideModal } from '../common/UserGuideModal';
 import ChangePasswordModal from '../../features/auth/ChangePasswordModal';
 import RenewPlanModal from '../common/RenewPlanModal';
 import { logout } from '../../services/authService';
-import { filterNavByPermission, canOpenPath, canUseDashboard } from '../../utils/navAccess';
+import { filterNavByPermission, canOpenPath, canUseDashboard, isTenantAdmin } from '../../utils/navAccess';
 
 const EMPTY_LIST = [];
 
@@ -107,6 +107,7 @@ const NAV = [
   { label: 'User Tracking', icon: Users, to: '/crm/user-allocation' },
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
+  { label: 'Projects', icon: Briefcase, to: '/crm/projects' },
   { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
   { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
@@ -571,7 +572,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav className="side-nav" aria-label="Primary navigation">
+        <nav className="side-nav pb-4" aria-label="Primary navigation">
           {filteredNav.length > 0 ? (
             filteredNav.map((item) => (
               <ExpandableRow key={item.label} item={item} depth={0} badges={badges} />
@@ -597,8 +598,8 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      {/* Tenant Plan Remaining Days & Renew Option */}
-      {!isCustomer && tenantSubscription && (
+      {/* Tenant Plan Remaining Days & Renew Option (admins only) */}
+      {!isCustomer && isTenantAdmin(currentUser) && tenantSubscription && (
         <div className="mx-1 mb-2 px-2.5 py-2 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
@@ -874,7 +875,7 @@ export default function Sidebar() {
     )}
 
     {/* Tenant Plan Renewal Modal */}
-    {!isCustomer && (
+    {!isCustomer && isTenantAdmin(currentUser) && (
       <RenewPlanModal
         isOpen={isRenewOpen}
         onClose={() => setIsRenewOpen(false)}

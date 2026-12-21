@@ -1,5 +1,5 @@
 import CrmKpiCard from '../common/CrmKpiCard';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Users, UserPlus, Search, CheckCircle2, Award, Clock, ArrowUpRight, ShieldCheck, Mail, Phone, MapPin, ListChecks, ChevronRight } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
@@ -7,6 +7,7 @@ import Modal from '../../../components/ui/Modal';
 import { useERP } from '../../../context/ERPContext';
 import { useCrmStore } from '../../../stores/crmStore';
 import { initials } from '../../../services/crmSync';
+import { dealValue, isLeadLost, isLeadStageWon, leadStage } from '../common/crmKpis';
 import UserLocationTracking from './UserLocationTracking';
 
 /** Lower-cased text, safe on a field the server left unset. */
@@ -20,6 +21,10 @@ export default function UserAllocationPage() {
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const [addedMembers, setAddedMembers] = useState([]);
+
+  useEffect(() => {
+    useCrmStore.getState().refreshTeamRoster?.();
+  }, []);
 
   // One row per person on the CRM roster, with workload counted from the
   // leads and deals actually assigned to them.
@@ -36,9 +41,44 @@ export default function UserAllocationPage() {
       const owns = (value, id) => (id != null && person.id != null && String(id) === String(person.id)) || (name && String(value || '').trim() === name);
       const assignedLeads = leads.filter((l) => owns(l.owner, l.ownerId));
       const assignedDeals = deals.filter((d) => owns(d.assignedUser, d.ownerId));
-      const wonDeals = assignedDeals.filter((d) => d.stage === 'Won');
+      const wonDealsOnly = assignedDeals.filter((d) => String(d?.stage || '').trim().toLowerCase() === 'won');
+      const wonDealIds = new Set(wonDealsOnly.map((d) => String(d?.id ?? '')).filter(Boolean));
+      const wonDealLeadIds = new Set(wonDealsOnly.map((d) => String(d?.leadId ?? d?.lead ?? '')).filter(Boolean));
+      const allDealLeadIds = new Set(assignedDeals.map((d) => String(d?.leadId ?? d?.lead ?? '')).filter(Boolean));
+      const wonLeadsOnly = assignedLeads.filter(
+        (l) =>
+          isLeadStageWon(l) &&
+          !wonDealLeadIds.has(String(l?.id ?? '')) &&
+          !wonDealIds.has(String(l?.convertedDealId ?? l?.converted_deal ?? ''))
+      );
+      const wonDeals = [
+        ...wonDealsOnly.map((d) => ({
+          key: `deal-${d.id}`,
+          id: d.id,
+          name: d.name || `Deal #${d.id}`,
+          client: d.client || '—',
+          product: d.product || '—',
+          stage: d.stage || 'Won',
+          price: dealValue(d),
+          date: d.date || d.expectedCloseDate || d.createdAt,
+          to: `/crm/deals?deal=${encodeURIComponent(d.id)}`,
+        })),
+        ...wonLeadsOnly.map((l) => ({
+          key: `lead-${l.id}`,
+          id: l.id,
+          name: l.name || l.company || `Lead #${l.id}`,
+          client: l.company || l.client || l.partyName || '—',
+          product: l.product || l.interest || '—',
+          stage: leadStage(l) || 'Won',
+          price: Number(l.amount) || 0,
+          date: l.updatedAt || l.createdAt,
+          to: `/crm/leads/${encodeURIComponent(l.id)}`,
+        })),
+      ];
       const won = wonDeals.length;
-      const closed = assignedDeals.filter((d) => d.stage === 'Won' || d.stage === 'Lost').length;
+      const lostDeals = assignedDeals.filter((d) => String(d?.stage || '').trim().toLowerCase() === 'lost').length;
+      const lostLeads = assignedLeads.filter((l) => isLeadLost(l) && !allDealLeadIds.has(String(l?.id ?? ''))).length;
+      const closed = won + lostDeals + lostLeads;
       const wonValue = wonDeals.reduce((sum, d) => sum + (Number(d.price) || 0), 0);
       const pipeline = assignedDeals
         .filter((d) => d.stage !== 'Won' && d.stage !== 'Lost' && d.stage !== 'Declined')
@@ -198,7 +238,7 @@ export default function UserAllocationPage() {
         <div className="card-header flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 lg:gap-0">
           <h3 className="font-bold text-sm">Representative Workload & Performance</h3>
           <label className="search-bar" style={{ width: 240, height: 32 }}>
-            <Search size={14} className="text-slate-400" />
+            <Search size={14} className="absolute left-2.5 text-slate-400 pointer-events-none" />
             <input
               type="text"
               placeholder="Search representative..."
@@ -327,10 +367,10 @@ export default function UserAllocationPage() {
               </thead>
               <tbody>
                 {(selectedMember?.wonDeals || []).map((deal) => (
-                  <tr key={deal.id}>
+                  <tr key={deal.key || deal.id}>
                     <td className="font-bold text-slate-800 dark:text-slate-200">
                       <Link
-                        to={`/crm/deals?deal=${encodeURIComponent(deal.id)}`}
+                        to={deal.to || `/crm/deals?deal=${encodeURIComponent(deal.id)}`}
                         onClick={() => setSelectedMemberId(null)}
                         className="text-blue-600 hover:underline"
                       >
@@ -348,7 +388,7 @@ export default function UserAllocationPage() {
                       {formatCurrency(Number(deal.price) || 0, { noDecimals: true })}
                     </td>
                     <td className="text-slate-500">
-                      {deal.date || (deal.createdAt ? String(deal.createdAt).slice(0, 10) : '—')}
+                      {deal.date ? String(deal.date).slice(0, 10) : '—'}
                     </td>
                   </tr>
                 ))}

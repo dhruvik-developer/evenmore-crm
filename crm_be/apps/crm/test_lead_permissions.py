@@ -279,9 +279,9 @@ class DealFollowsLeadTests(LeadPermissionBase):
             self.assertEqual(deal.stage, stage.name)
             self.assertIsNotNone(deal.closed_at)
 
-    def test_open_stage_leaves_the_deal(self):
+    def test_open_stage_moves_the_deal_to_lead_stage(self):
         lead = self.move(self.qualified)
-        self.assertEqual(Deal.objects.get(lead=lead).stage, "Draft")
+        self.assertEqual(Deal.objects.get(lead=lead).stage, self.qualified.name)
 
     def test_reopening_from_a_task_reopens_the_deal(self):
         lead = self.move(self.lost_stage)
@@ -289,5 +289,5 @@ class DealFollowsLeadTests(LeadPermissionBase):
             self.task_on(lead, self.admin), as_user(self.admin), targetStageId=str(self.new.id)
         )
         self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual(Deal.objects.get(lead=lead).stage, "Open")
+        self.assertEqual(Deal.objects.get(lead=lead).stage, self.new.name)
         self.assertStage(Lead.objects.get(pk=lead.pk), self.new)

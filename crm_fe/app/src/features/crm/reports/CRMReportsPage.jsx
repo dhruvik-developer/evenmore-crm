@@ -489,7 +489,12 @@ export default function CRMReportsPage() {
   }
 
   if (!crmStatus.loaded) {
-    return <PageLoadingSkeleton />;
+    return (
+      <div className="space-y-4">
+        <p className="text-xs font-medium text-muted" role="status">Loading CRM reports…</p>
+        <PageLoadingSkeleton />
+      </div>
+    );
   }
 
   return (

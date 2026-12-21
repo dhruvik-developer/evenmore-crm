@@ -391,7 +391,7 @@ function addressRows(lead) {
     ['City', lead.city],
     ['State', lead.state],
     ['Country', lead.country],
-    ['Zip Code', lead.zipCode || ''],
+    ['Pin Code', lead.zipCode || ''],
   ];
 }
 
@@ -409,7 +409,7 @@ function leadExportRows(lead) {
     ['City', lead.city],
     ['State', lead.state],
     ['Country', lead.country],
-    ['Zip Code', lead.zipCode || ''],
+    ['Pin Code', lead.zipCode || ''],
     ['Amount', formatAmount(lead.amount)],
   ];
 }
@@ -2600,25 +2600,10 @@ function GeneralTab({ lead, activities = [] }) {
     ['City', lead.city || '—'],
     ['State', lead.state || '—'],
     ['Country', lead.country || '—'],
-    ['Zip Code', lead.zipCode || '—'],
+    ['Pin Code', lead.zipCode || '—'],
   ];
 
-  const { showToast } = useERP() || {};
   const recentActivities = (activities || []).slice(0, 4);
-  const handleViewOnMap = () => {
-    const query = [lead.address, lead.city, lead.state, lead.zipCode, lead.country]
-      .filter((part) => Boolean(part && String(part).trim()))
-      .join(', ');
-    if (!query) {
-      showToast?.('No address details available for this lead.');
-      return;
-    }
-    window.open(
-      `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
-      '_blank',
-      'noopener,noreferrer'
-    );
-  };
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
@@ -2643,22 +2628,6 @@ function GeneralTab({ lead, activities = [] }) {
               <span className="text-slate-900 font-semibold text-right truncate min-w-0 lg:min-w-auto">{val}</span>
             </div>
           ))}
-        </div>
-
-        <div className="h-44 rounded-2xl bg-gradient-to-b from-slate-50 via-slate-50 to-emerald-50/40 border border-slate-100 flex flex-col items-center justify-center relative overflow-hidden">
-          <div className="flex flex-col items-center">
-            <div className="w-8 h-8 rounded-full bg-white shadow-md border border-slate-100 flex items-center justify-center text-rose-500 mb-2">
-              <MapPin size={16} />
-            </div>
-            <div className="w-10 h-10 rounded-full bg-rose-500/15 -mt-6 mb-3" />
-            <button
-              type="button"
-              onClick={handleViewOnMap}
-              className="btn-outline btn-sm cursor-pointer"
-            >
-              View on Map
-            </button>
-          </div>
         </div>
       </div>
 
@@ -4209,8 +4178,8 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
                 <input className="border border-slate-200 rounded-lg px-3 py-2 text-xs font-normal text-slate-900 outline-none focus:border-blue-400" value={editForm.country} onChange={(e) => updateEditField('country', e.target.value)} placeholder="Enter country" />
               </label>
               <label className="flex flex-col gap-1 text-xs font-semibold text-slate-600">
-                Zip Code
-                <input className="border border-slate-200 rounded-lg px-3 py-2 text-xs font-normal text-slate-900 outline-none focus:border-blue-400" value={editForm.zipCode} onChange={(e) => updateEditField('zipCode', e.target.value)} placeholder="Enter zip code" />
+                Pin Code
+                <input className="border border-slate-200 rounded-lg px-3 py-2 text-xs font-normal text-slate-900 outline-none focus:border-blue-400" value={editForm.zipCode} onChange={(e) => updateEditField('zipCode', e.target.value)} placeholder="Enter pin code" />
               </label>
               {customLeadFields(activeLeadForm()).map((field) => (
                 <label key={field.id} htmlFor={`custom-${field.id}`} className="flex flex-col gap-1 text-xs font-semibold text-slate-600">

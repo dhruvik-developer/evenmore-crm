@@ -26,7 +26,7 @@ const POLICY_LIBRARY = ['view_staff', 'view_all_policies', 'manage_company_polic
 const ROUTE_PERMISSIONS = [
   ['/dashboard', null],
   ['/my-profile', null],
-  ['/staff', null],
+  ['/staff', ['view_staff', 'create_staff', 'edit_staff', 'manage_users']],
   ['/project-chats', ['view_projects', 'view_pms']],
 
   // Customer Tracking & Estimates portal
@@ -43,6 +43,7 @@ const ROUTE_PERMISSIONS = [
   ['/crm/chat', ['use_team_chat', 'use_live_chat']],
   ['/crm/deals', 'manage_deals'],
   ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_pipeline']],
+  ['/crm/tasks/allocation', ['manage_task_allocation', 'assign_task', 'manage_pipeline']],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
   ['/crm/calendar', ['view_crm_calendar', 'view_meetings', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
@@ -427,9 +428,6 @@ export function canOpenPath(path, granted = [], currentUser = null, planFeatures
     return false;
   }
   if (!isFeatureEnabled(clean, planFeatures)) return false;
-  if (clean === '/staff') {
-    return !isCustomer;
-  }
   if (isAdminOnlyPath(clean) && !isTenantAdmin(currentUser)) return false;
   if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
   if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
@@ -465,9 +463,9 @@ export function filterNavByPermission(items, granted, currentUser, planFeatures 
       return null;
     }
     if (!isFeatureEnabled(item.to, planFeatures)) return null;
-    if (item.to === '/staff') {
-      // Admins already have Administration -> Users; non-admin staff see Staff Details only.
-      return isAdmin ? null : item;
+    if (item.to === '/staff' && isAdmin) {
+      // Admins already have Administration -> Users; non-admin staff need view_staff.
+      return null;
     }
     if (isAdminOnlyPath(item.to) && !isAdmin) return null;
     if (isPrivileged) return item;

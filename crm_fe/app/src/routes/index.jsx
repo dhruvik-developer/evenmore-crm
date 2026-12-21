@@ -26,6 +26,7 @@ const StageTasksPage = lazy(() => import('../features/crm/tasks/StageTasksPage')
 const CRMDashboard = lazy(() => import('../features/crm/dashboard/CRMDashboard'));
 const ContractsPage = lazy(() => import('../features/crm/contracts/ContractsPage'));
 const ContractDetailPage = lazy(() => import('../features/crm/contracts/ContractDetailPage'));
+const ProjectsPage = lazy(() => import('../features/crm/projects/ProjectsPage'));
 const ProjectDetailPage = lazy(() => import('../features/crm/projects/ProjectDetailPage'));
 const DealsPage = lazy(() => import('../features/crm/deals/DealsPage'));
 const UserAllocationPage = lazy(() => import('../features/crm/allocation/UserAllocationPage'));
@@ -218,7 +219,7 @@ const router = createBrowserRouter([
       { path: 'crm/stage-tasks', element: <Page component={StageTasksPage} /> },
       { path: 'crm/contracts', element: <Page component={ContractsPage} /> },
       { path: 'crm/contracts/:id', element: <Page component={ContractDetailPage} /> },
-      { path: 'crm/projects', element: <Navigate to="/crm/contracts" replace /> },
+      { path: 'crm/projects', element: <Page component={ProjectsPage} /> },
       { path: 'crm/projects/:id', element: <Page component={ProjectDetailPage} /> },
       { path: 'crm/deals', element: <Page component={DealsPage} /> },
       { path: 'crm/user-allocation', element: <Page component={UserAllocationPage} /> },
@@ -257,9 +258,9 @@ const router = createBrowserRouter([
       { path: 'administration/webhooks', element: <Navigate to="/settings/webhooks" replace /> },
 
       // ── Catch-all ─────────────────────────────────────────
-      // An unknown address lands on this user's own home (dashboard, employee
-      // portal or customer portal), never a page their role lacks.
-      { path: '*', element: <RootRedirect /> },
+      // An unknown address inside the tenant shell lands on the user's CRM home
+      // (never kicking a SuperAdmin impersonating a tenant out to /superadmin).
+      { path: '*', element: <CrmHomeRedirect /> },
     ],
   },
       // ── SuperAdmin Portal Shell ─────────────────────────────

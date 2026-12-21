@@ -15,6 +15,7 @@ import {
   describeError,
 } from '../../services/adminSync';
 import { useAppStore } from '../../stores/appStore';
+import { useCrmStore } from '../../stores/crmStore';
 import { isTenantAdmin, isFeatureEnabled } from '../../utils/navAccess';
 import { PermissionPicker, permissionLabels } from './PermissionPicker';
 import { validateEmail, validatePhone } from '../../utils/validators';
@@ -345,6 +346,15 @@ export function UsersPage() {
   // employees. The server enforces the permission and the plan's seat limit.
   const canCreateStaff = hasAdminPlan && Boolean(
     currentUser?.isSuperuser || grantedPermissions.includes('create_staff')
+  );
+  const canEditStaff = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('edit_staff')
+  );
+  const canResetStaffPassword = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('reset_staff_password')
+  );
+  const canDeleteStaff = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('delete_staff')
   );
 
   // The permission catalogue the server will actually enforce.
@@ -740,6 +750,7 @@ export function UsersPage() {
     try {
       const saved = await adminSync.update('users', userToModify.id, updates);
       if (saved) setUsers((prev) => prev.map((u) => (u.id === saved.id ? saved : u)));
+      useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
       }
@@ -765,6 +776,7 @@ export function UsersPage() {
         setUsers((prev) =>
           prev.map((u) => (u.id === target.id ? (saved?.id ? saved : { ...u, status: newStatus }) : u))
         );
+        useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
         showNotification(`User "${target.name}" is now marked as ${newStatus}.`);
       })
       .catch((err) => showNotification(`Status not saved — ${describeError(err)}`));
@@ -787,6 +799,7 @@ export function UsersPage() {
       return;
     }
     setUsers((prev) => prev.filter((u) => u.id !== userToModify.id));
+    useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
     if (selectedUserId === userToModify.id) {
       const remaining = users.filter((u) => u.id !== userToModify.id);
       if (remaining.length > 0) setSelectedUserId(remaining[0].id);
@@ -898,15 +911,26 @@ export function UsersPage() {
 
         <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">
           {isAdmin && <AdministrationGuideButton entity="user" />}
-          {canCreateStaff && !usersError && (
-            <button
-              onClick={openCreateModal}
-              className="inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs hover:shadow transition-all duration-150 active:scale-[0.99] cursor-pointer"
-            >
-              <Plus size={16} strokeWidth={2.4} />
-              <span>Create User</span>
-            </button>
-          )}
+          {canCreateStaff && !usersError && (() => {
+            const totalAllowed = tenantSubscription?.totalAllowedUsers || 0;
+            const currentSeats = usersLoaded ? stats.active : (tenantSubscription?.activeUsers ?? stats.active);
+            const seatLimitReached = totalAllowed > 0 && currentSeats >= totalAllowed;
+            return (
+              <button
+                onClick={openCreateModal}
+                disabled={seatLimitReached}
+                title={seatLimitReached ? `User seat limit reached (${currentSeats}/${totalAllowed}). Upgrade plan or add extra seats.` : 'Create User'}
+                className={`inline-flex items-center justify-center gap-2 font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs transition-all duration-150 ${
+                  seatLimitReached
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : 'bg-primary hover:bg-primary-dark text-white hover:shadow active:scale-[0.99] cursor-pointer'
+                }`}
+              >
+                <Plus size={16} strokeWidth={2.4} />
+                <span>{seatLimitReached ? `Seat Limit Reached (${currentSeats}/${totalAllowed})` : 'Create User'}</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -1304,7 +1328,9 @@ export function UsersPage() {
             </div>
 
             {/* Action Buttons */}
+            {(canEditStaff || canResetStaffPassword || canDeleteStaff) && (
             <div className="space-y-2 pt-2 border-t border-slate-100 mt-auto">
+              {canEditStaff && (
               <button
                 onClick={() => openEditModal(activeUser)}
                 className="w-full py-2 px-3 bg-[#1f6bff] hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
@@ -1312,7 +1338,9 @@ export function UsersPage() {
                 <Edit2 size={14} />
                 <span>Edit User</span>
               </button>
+              )}
 
+              {canResetStaffPassword && (
               <button
                 onClick={() => openResetPasswordModal(activeUser)}
                 className="w-full py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1320,7 +1348,9 @@ export function UsersPage() {
                 <KeyRound size={14} className="text-slate-500" />
                 <span>Reset Password</span>
               </button>
+              )}
 
+              {canEditStaff && (
               <button
                 onClick={() => handleToggleStatus(activeUser)}
                 className="w-full py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1337,7 +1367,9 @@ export function UsersPage() {
                   </>
                 )}
               </button>
+              )}
 
+              {canDeleteStaff && (
               <button
                 onClick={() => openDeleteModal(activeUser)}
                 className="w-full py-2 px-3 bg-rose-50/60 hover:bg-rose-100/80 border border-rose-200 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1345,7 +1377,9 @@ export function UsersPage() {
                 <Trash2 size={14} />
                 <span>Delete User</span>
               </button>
+              )}
             </div>
+            )}
           </aside>
         )}
       </div>

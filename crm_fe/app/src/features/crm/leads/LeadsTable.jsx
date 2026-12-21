@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, UserCheck } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, UserCheck } from "lucide-react";
 import LeadAvatar from "./LeadAvatar";
 import { getLeadOrigin } from "../../../utils/leadOrigin";
 import "./LeadsTable.css";
@@ -55,7 +55,7 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
   );
 }
 
-export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters." }) {
+export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters." }) {
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const [openMenuId, setOpenMenuId] = useState(null);
   // The menu is fixed to the viewport: inside the table's scroll box an
@@ -94,23 +94,39 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
     };
   }, [openMenuId]);
 
+  function renderSortableHeader(label, field) {
+    if (!onSort) return label;
+    const isActive = sortField === field;
+    const Icon = !isActive ? ArrowUpDown : sortDirection === 'descending' ? ArrowDown : ArrowUp;
+    return (
+      <button
+        type="button"
+        onClick={() => onSort(field)}
+        className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary font-inherit"
+      >
+        <span>{label}</span>
+        <Icon size={12} className={isActive ? "text-primary" : "opacity-50"} />
+      </button>
+    );
+  }
+
   return (
     <div className={`table-card screenshot-table-card${variant === "grid" ? " grid-table-card" : ""}`}>
       <div className="table-scroll">
         <table className="leads-table screenshot-table crm-leads-list">
           <thead>
             <tr>
-              <th>Lead ID</th>
-              <th>Lead Name</th>
-              <th>Company</th>
-              <th>Email</th>
-              <th>Phone</th>
+              <th>{renderSortableHeader("Lead ID", "leadNumber")}</th>
+              <th>{renderSortableHeader("Lead Name", "name")}</th>
+              <th>{renderSortableHeader("Company", "company")}</th>
+              <th>{renderSortableHeader("Email", "email")}</th>
+              <th>{renderSortableHeader("Phone", "phone")}</th>
               <th>Lead Origin</th>
-              <th>Lead Source</th>
+              <th>{renderSortableHeader("Lead Source", "source")}</th>
               <th>Title</th>
               <th>Industry</th>
-              <th>Lead Owner</th>
-              <th>Created On</th>
+              <th>{renderSortableHeader("Lead Owner", "owner")}</th>
+              <th>{renderSortableHeader("Created On", "createdOn")}</th>
               <th className="col-more"><MoreVertical size={15} /></th>
             </tr>
           </thead>

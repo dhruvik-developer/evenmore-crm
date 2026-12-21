@@ -1,4 +1,6 @@
 """CRM serializers (api.md §9)."""
+import re
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import serializers
@@ -311,6 +313,16 @@ class LeadSerializer(ApprovalFieldsMixin, BaseModelSerializer):
             self.lead_form = form
         return super().validate(attrs)
 
+    def validate_name(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
+    def validate_company(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
 
@@ -465,6 +477,16 @@ class LeadCallSerializer(BaseModelSerializer):
         read_only_fields = ["called_by"]
         #: Defaults to now in ``LeadViewSet.calls`` -- the screen logs a call as it happens.
         extra_kwargs = {"called_at": {"required": False}}
+
+    def validate_name(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
+    def validate_company(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
 
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
@@ -1063,7 +1085,7 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
-    stage = serializers.CharField(required=False, default="Draft")
+    stage = serializers.CharField(required=False, default="New Lead")
 
     expectedCloseDate = serializers.DateField(
         source="expected_close_date", required=False, allow_null=True

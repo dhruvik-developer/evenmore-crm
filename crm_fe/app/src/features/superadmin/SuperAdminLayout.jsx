@@ -65,7 +65,11 @@ export default function SuperAdminLayout() {
   // After every hook: an early return above a hook changes the hook order
   // between renders and React throws.
 
-  if (currentUser && !currentUser.isSuperuser) {
+  if (!currentUser) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!currentUser.isSuperuser) {
     return <Navigate to="/crm/dashboard" replace />;
   }
 
@@ -162,8 +166,12 @@ export default function SuperAdminLayout() {
             }}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-blue-100 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer"
           >
-            <ExternalLink size={14} />
-            Switch to CRM Workspace
+            <ExternalLink size={14} className="shrink-0" />
+            <span className="truncate">
+              {useAppStore.getState().tenant?.name
+                ? `Open ${useAppStore.getState().tenant.name}`
+                : 'Switch to CRM Workspace'}
+            </span>
           </button>
         </div>
       </aside>

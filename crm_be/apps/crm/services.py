@@ -951,9 +951,10 @@ def open_lead_deal(lead, stage="Draft", *, user=None, reason=""):
 
 
 def ensure_lead_deal(lead, *, user=None):
-    """A new lead joins the Deals pipeline as a Draft deal (once)."""
+    """A new lead joins the Deals pipeline in its current lead stage (once)."""
     if lead.deleted_at is None and not lead_deals(lead).exists():
-        return open_lead_deal(lead, "Draft", user=user, reason=" (new lead)")
+        initial_stage = lead.stage.name if getattr(lead, "stage", None) else "New Lead"
+        return open_lead_deal(lead, initial_stage, user=user, reason=" (new lead)")
     return None
 
 
@@ -998,13 +999,15 @@ def sync_deals_after_lead_move(lead, previous_stage, *, user=None):
             lead.reopen_stage = previous_stage
             lead.save(update_fields=["reopen_stage", "updated_at"])
         _move_lead_deals(
-            lead, "Lost" if target.is_lost else "Won", user=user, create=True, reason=reason
+            lead, target.name, user=user, create=True, reason=reason
         )
     elif previous_stage is not None and (previous_stage.is_lost or previous_stage.is_won):
         lead.reopen_stage = None
         lead.lost_reason = None
         lead.save(update_fields=["reopen_stage", "lost_reason", "updated_at"])
-        _move_lead_deals(lead, "Open", user=user, only_from=CLOSED_DEAL_STAGES, reason=reason)
+        _move_lead_deals(lead, target.name, user=user, only_from=CLOSED_DEAL_STAGES, reason=reason)
+    else:
+        _move_lead_deals(lead, target.name, user=user, reason=reason)
 
 
 def lead_stage_after_deal_move(lead, deal_stage, previous):

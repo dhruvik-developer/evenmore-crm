@@ -242,7 +242,7 @@ export function SuperAdminUsersPage() {
                     </td>
                     <td className="py-3 px-4 text-text-secondary font-medium">{u.clientName}</td>
                     <td className="py-3 px-4">
-                      <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
+                      <span className="inline-block whitespace-nowrap text-xs font-bold px-2.5 py-0.5 rounded-full bg-soft text-primary-text">
                         {u.roleName}
                       </span>
                     </td>
@@ -553,8 +553,9 @@ export function SuperAdminLeadsPage() {
                       {group.clientName}
                     </span>
                     <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-soft text-primary-text shrink-0 whitespace-nowrap">
-                      {group.totalCount ?? group.leads.length}{' '}
-                      {(group.totalCount ?? group.leads.length) === 1 ? 'lead' : 'leads'}
+                      {group.totalCount != null && group.totalCount > group.leads.length
+                        ? `${group.leads.length} of ${group.totalCount} leads`
+                        : `${group.leads.length} ${group.leads.length === 1 ? 'lead' : 'leads'}`}
                     </span>
                   </div>
                   <div className="text-xs font-semibold text-text-secondary shrink-0 pl-6 sm:pl-0">

@@ -37,7 +37,7 @@ export const EMPTY_DEAL_FORM = {
   client: '',
   phone: '',
   product: '',
-  stage: 'Draft',
+  stage: 'New Lead',
   source: 'Website',
   assignedUser: '',
   date: '',

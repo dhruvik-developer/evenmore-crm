@@ -58,7 +58,7 @@ import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview
 import { dealTotals } from './DealTabContent';
 import { formatTenantAmount, formatTenantCompact, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
-const DEFAULT_DEAL_STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
+const DEFAULT_LEAD_STAGES = ['New Lead', 'Processing', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
 const DATE_RANGES = ['All Time', 'Last 30 Days', 'This Quarter', 'This Year'];
 
@@ -85,6 +85,24 @@ function formatCompactINR(value) {
 }
 
 const STAGE_STYLES = {
+  'New Lead': {
+    title: 'New Lead',
+    icon: FileText,
+    iconColor: 'bg-blue-50 text-blue-600 border border-blue-200',
+    topBar: 'bg-blue-500',
+    headerBadge: 'bg-blue-50 text-blue-700 border border-blue-200',
+    countBadge: 'bg-blue-50 text-blue-700 border border-blue-200 font-bold',
+    accentColor: 'text-blue-600',
+  },
+  Processing: {
+    title: 'Processing',
+    icon: Clock,
+    iconColor: 'bg-purple-50 text-purple-600 border border-purple-200',
+    topBar: 'bg-purple-500',
+    headerBadge: 'bg-purple-50 text-purple-700 border border-purple-200',
+    countBadge: 'bg-purple-50 text-purple-700 border border-purple-200 font-bold',
+    accentColor: 'text-purple-600',
+  },
   Draft: {
     title: 'Draft',
     icon: FileText,
@@ -179,8 +197,8 @@ export default function DealsPage() {
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const navigate = useNavigate();
   const storeDeals = useCrmStore((s) => s.deals);
+  const storeLeads = useCrmStore((s) => s.leads);
   const storeStages = useCrmStore((s) => s.stages);
-  const storeDealStages = useCrmStore((s) => s.dealStages);
   const crmStatus = useCrmStore((s) => s.status);
   const [dealsRefreshing, setDealsRefreshing] = useState(true);
   const storeStageTasks = useCrmStore((s) => s.stageTasks);
@@ -195,21 +213,49 @@ export default function DealsPage() {
   const [deals, setDeals] = useState([]);
 
   const STAGES = useMemo(() => {
-    const configured = (storeDealStages || [])
+    const configured = (storeStages || [])
       .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
       .slice()
       .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
       .map((s) => s.name);
-    const baseStages = configured.length > 0 ? configured : DEFAULT_DEAL_STAGES;
-    // Also include any stage found in actual deal data after the standard pipeline
-    // order so custom/legacy deal stages still get a column without scrambling order.
-    const fromDeals = uniqueLabels((deals || []).map((d) => d.stage).filter(Boolean));
-    const merged = uniqueLabels([...baseStages, ...DEFAULT_DEAL_STAGES, ...fromDeals]);
-    return merged.length > 0 ? merged : DEFAULT_DEAL_STAGES;
-  }, [storeDealStages, deals]);
+    const unique = uniqueLabels(configured);
+    return unique.length > 0 ? unique : DEFAULT_LEAD_STAGES;
+  }, [storeStages]);
 
-  // Kanban pipeline columns use the deal pipeline stages (including Draft) so new deals are always visible.
   const KANBAN_STAGES = STAGES;
+
+  const reopenTargetStage = useMemo(
+    () => STAGES.find((s) => !['won', 'lost'].includes(String(s).trim().toLowerCase())) || STAGES[0] || 'New Lead',
+    [STAGES],
+  );
+
+  const stageByLower = useMemo(() => {
+    const map = new Map();
+    STAGES.forEach((s) => map.set(String(s).trim().toLowerCase(), s));
+    return map;
+  }, [STAGES]);
+
+  const leadStageById = useMemo(() => {
+    const map = new Map();
+    (storeLeads || []).forEach((lead) => {
+      if (!lead || lead.id == null) return;
+      const rawStage = String(lead.stage || lead.status || '').trim().toLowerCase();
+      const matched = stageByLower.get(rawStage);
+      if (matched) map.set(String(lead.id), matched);
+    });
+    return map;
+  }, [storeLeads, stageByLower]);
+
+  const resolveDealStage = useCallback((deal) => {
+    const raw = String(deal?.stage || '').trim().toLowerCase();
+    const direct = stageByLower.get(raw);
+    if (direct) return direct;
+    if (deal?.leadId != null) {
+      const fromLead = leadStageById.get(String(deal.leadId));
+      if (fromLead) return fromLead;
+    }
+    return reopenTargetStage;
+  }, [stageByLower, leadStageById, reopenTargetStage]);
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
@@ -220,8 +266,8 @@ export default function DealsPage() {
     store.refresh('deals')
       .catch(() => {})
       .finally(() => { if (mounted) setDealsRefreshing(false); });
-    store.refresh('dealStages').catch(() => {});
     store.refresh('stages').catch(() => {});
+    store.refresh('leads').catch(() => {});
     if (hasStageTasks) store.refresh('stageTasks').catch(() => {});
     if (hasPublicForms) store.refresh('forms').catch(() => {});
     store.refresh('tasks').catch(() => {});
@@ -356,14 +402,14 @@ export default function DealsPage() {
     const q = searchQuery.trim().toLowerCase();
     return deals.filter((d) => {
       if (selectedProduct !== 'All Products' && d.product !== selectedProduct) return false;
-      if (selectedStage !== 'All Stages' && d.stage !== selectedStage) return false;
+      if (selectedStage !== 'All Stages' && resolveDealStage(d) !== selectedStage) return false;
       if (selectedSource !== 'All Sources' && d.source !== selectedSource) return false;
       if (selectedUser !== 'All Users' && d.assignedUser !== selectedUser) return false;
       if (!inDateRange(d, dateRange)) return false;
       if (q && !`${d.name} ${d.client} ${d.phone} ${d.product}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [deals, searchQuery, selectedProduct, selectedStage, selectedSource, selectedUser, dateRange]);
+  }, [deals, searchQuery, selectedProduct, selectedStage, selectedSource, selectedUser, dateRange, resolveDealStage]);
 
   useEffect(() => {
     setListPage(1);
@@ -377,8 +423,8 @@ export default function DealsPage() {
   const stats = useMemo(() => {
     const totalDeals = deals.length;
     const valueSum = deals.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0);
-    const wonList = deals.filter((d) => d.stage === 'Won');
-    const lostDeals = deals.filter((d) => d.stage === 'Lost').length;
+    const wonList = deals.filter((d) => resolveDealStage(d) === 'Won');
+    const lostDeals = deals.filter((d) => resolveDealStage(d) === 'Lost').length;
     const closedDeals = wonList.length + lostDeals;
 
     return {
@@ -391,7 +437,7 @@ export default function DealsPage() {
       wonValue: formatCompactINR(wonList.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0)),
       lostDeals,
     };
-  }, [deals, getEffectiveDealPrice]);
+  }, [deals, getEffectiveDealPrice, resolveDealStage]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -528,7 +574,7 @@ export default function DealsPage() {
       client: deal.client,
       phone: deal.phone,
       product: deal.product || '',
-      stage: deal.stage || 'Draft',
+      stage: resolveDealStage(deal),
       source: deal.source || 'Website',
       assignedUser: deal.assignedUser || '',
       date: deal.date ?? '',
@@ -613,7 +659,7 @@ export default function DealsPage() {
 
   const handleStageDrop = async (dealId, targetStage) => {
     const current = deals.find((d) => String(d.id) === String(dealId));
-    if (!current || current.stage === targetStage) {
+    if (!current || resolveDealStage(current) === targetStage) {
       setOpenMenuDealId(null);
       return;
     }
@@ -691,7 +737,7 @@ export default function DealsPage() {
 
   const handleMoveStage = async (dealId, targetStage, message, extraUpdates = {}) => {
     const current = deals.find((d) => String(d.id) === String(dealId));
-    if (!current || current.stage === targetStage) {
+    if (!current || resolveDealStage(current) === targetStage) {
       setOpenMenuDealId(null);
       return false;
     }
@@ -1164,7 +1210,7 @@ export default function DealsPage() {
         <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
           {KANBAN_STAGES.map((st) => {
             const items = filteredDeals.filter((d) => {
-              const stName = String(d.stage || '').trim().toLowerCase();
+              const stName = String(resolveDealStage(d) || '').trim().toLowerCase();
               return stName === String(st).trim().toLowerCase();
             });
             const stageStyle = STAGE_STYLES[st] || {
@@ -1297,10 +1343,10 @@ export default function DealsPage() {
                                     <span>View Deal</span>
                                   </button>
 
-                                  {deal.stage === 'Lost' && isAdmin && (
+                                  {resolveDealStage(deal) === 'Lost' && isAdmin && (
                                     <button
                                       type="button"
-                                      onClick={() => handleStageDrop(deal.id, 'Open')}
+                                      onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
                                       className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
                                     >
                                       <RotateCcw size={13} className="text-emerald-600" />
@@ -1308,7 +1354,7 @@ export default function DealsPage() {
                                     </button>
                                   )}
 
-                                  {deal.stage === 'Lost' && !isAdmin ? (
+                                  {resolveDealStage(deal) === 'Lost' && !isAdmin ? (
                                     <p className="px-3.5 py-1.5 text-[11px] text-slate-400 border-t border-slate-100 mt-1">
                                       Only an admin can reopen a lost deal.
                                     </p>
@@ -1318,7 +1364,7 @@ export default function DealsPage() {
                                     Move to
                                   </div>
                                   <div className="grid grid-cols-2 gap-1 px-2 pb-1">
-                                    {KANBAN_STAGES.filter((s) => s !== deal.stage).map((s) => (
+                                    {KANBAN_STAGES.filter((s) => s !== resolveDealStage(deal)).map((s) => (
                                       <button
                                         key={s}
                                         type="button"
@@ -1356,7 +1402,7 @@ export default function DealsPage() {
 
                                   <div className="my-1 border-t border-slate-100" />
 
-                                  {deal.stage !== 'Lost' && (
+                                  {resolveDealStage(deal) !== 'Lost' && (
                                     <button
                                       type="button"
                                       onClick={() => handleStageDrop(deal.id, 'Lost')}
@@ -1366,10 +1412,10 @@ export default function DealsPage() {
                                       <span>Mark as Lost</span>
                                     </button>
                                   )}
-                                  {deal.stage === 'Lost' && isAdmin && (
+                                  {resolveDealStage(deal) === 'Lost' && isAdmin && (
                                     <button
                                       type="button"
-                                      onClick={() => handleStageDrop(deal.id, 'Open')}
+                                      onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
                                       className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
                                     >
                                       <RotateCcw size={13} className="text-emerald-600" />
@@ -1506,10 +1552,10 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4">
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                          STAGE_STYLES[deal.stage]?.headerBadge || 'bg-slate-100 text-slate-600 border-slate-200'
+                          STAGE_STYLES[resolveDealStage(deal)]?.headerBadge || 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
-                        {deal.stage}
+                        {resolveDealStage(deal)}
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right font-bold text-slate-900">
@@ -1594,7 +1640,7 @@ export default function DealsPage() {
             <div className="rounded-2xl border border-purple-100 bg-purple-50 p-4">
               <h3 className="text-sm font-bold text-slate-900">Deal Stages</h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">Track a sales opportunity, its value and progress. Update its stage as the proposal moves forward, then record whether it was won or lost.</p>
-              <p className="mt-3 text-xs font-semibold text-purple-700">Stages: Draft, Sent, Open, Revised, Declined, Won, and Lost</p>
+              <p className="mt-3 text-xs font-semibold text-purple-700">Synced with your Lead Stages: {STAGES.join(', ')}</p>
             </div>
           </div>
           <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-600">For example, a customer asking about a product starts as a lead. A proposal for that product is a deal whose value and outcome you can track here.</p>

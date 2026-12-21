@@ -202,7 +202,7 @@ export function addressRows(lead = {}) {
     ['City', lead.city],
     ['State', lead.state],
     ['Country', lead.country],
-    ['Zip Code', lead.zipCode || lead.pincode || ''],
+    ['Pin Code', lead.zipCode || lead.pincode || ''],
   ];
 }
 

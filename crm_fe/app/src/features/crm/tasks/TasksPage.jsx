@@ -2,7 +2,7 @@ import CrmKpiCard from '../common/CrmKpiCard';
 import { Link } from 'react-router-dom';
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
+import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
 import DataTable from '../../../components/ui/DataTable';
 import StatusBadge from '../../../components/ui/StatusBadge';
@@ -17,7 +17,7 @@ import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { computeCrmKpis } from '../common/crmKpis';
-import { isTaskOpen, isTaskOverdue, taskDisplayStatus } from '../common/crmTaskStatus';
+import { isTaskOpen, isTaskOverdue, taskDisplayStatus, taskDueISO } from '../common/crmTaskStatus';
 
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
@@ -113,14 +113,22 @@ export default function TasksPage() {
     return [...filtered].sort((a, b) => {
       const dir = sortDirection === 'asc' ? 1 : -1;
       if (sortField === 'dueDate') {
-        const parseDue = (val) => {
-          if (!val) return 0;
-          const m = String(val).match(/^(\d{2})-(\d{2})-(\d{4})$/);
-          const iso = m ? `${m[3]}-${m[2]}-${m[1]}` : val;
-          const ts = new Date(iso).getTime();
-          return Number.isNaN(ts) ? 0 : ts;
-        };
-        return (parseDue(a.dueDate) - parseDue(b.dueDate)) * dir;
+        // Due / open tasks always appear before closed (Completed / Cancelled) tasks.
+        const openA = isTaskOpen(a);
+        const openB = isTaskOpen(b);
+        if (openA !== openB) return openA ? -1 : 1;
+
+        const isoA = taskDueISO(a);
+        const isoB = taskDueISO(b);
+        if (Boolean(isoA) !== Boolean(isoB)) return isoA ? -1 : 1;
+        if (isoA && isoB && isoA !== isoB) {
+          return isoA.localeCompare(isoB) * dir;
+        }
+        const timeA = String(a.dueTime || '');
+        const timeB = String(b.dueTime || '');
+        if (timeA !== timeB) return timeA.localeCompare(timeB) * dir;
+
+        return String(a.leadNumber || a.id || '').localeCompare(String(b.leadNumber || b.id || ''));
       }
       if (sortField === 'priority') {
         const weight = { Urgent: 4, High: 3, Medium: 2, Low: 1 };
@@ -134,6 +142,13 @@ export default function TasksPage() {
     });
   }, [tasks, activeStatus, search, sortField, sortDirection]);
 
+  function renderSortIcon(field) {
+    if (sortField !== field) return <ArrowUpDown size={12} className="opacity-50" />;
+    return sortDirection === 'asc'
+      ? <ArrowUp size={12} className="text-primary" />
+      : <ArrowDown size={12} className="text-primary" />;
+  }
+
   const columns = [
     {
       key: 'leadNumber',
@@ -142,7 +157,7 @@ export default function TasksPage() {
           onClick={() => handleSort('leadNumber')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Lead ID <ArrowUpDown size={12} />
+          Lead ID {renderSortIcon('leadNumber')}
         </span>
       ),
       // The Lead ID opens that lead's page.
@@ -159,7 +174,7 @@ export default function TasksPage() {
           onClick={() => handleSort('title')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Task Title <ArrowUpDown size={12} />
+          Task Title {renderSortIcon('title')}
         </span>
       ),
       render: (val, row) => {
@@ -209,7 +224,7 @@ export default function TasksPage() {
           onClick={() => handleSort('owner')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Assignee <ArrowUpDown size={12} />
+          Assignee {renderSortIcon('owner')}
         </span>
       ),
       // Two-argument renders: DataTable hands a one-argument render the whole
@@ -244,7 +259,7 @@ export default function TasksPage() {
           onClick={() => handleSort('dueDate')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Due <ArrowUpDown size={12} />
+          Due {renderSortIcon('dueDate')}
         </span>
       ),
       render: (val, _row) => (
@@ -260,7 +275,7 @@ export default function TasksPage() {
           onClick={() => handleSort('priority')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Priority <ArrowUpDown size={12} />
+          Priority {renderSortIcon('priority')}
         </span>
       ),
       render: (val, _row) => {
@@ -378,16 +393,28 @@ export default function TasksPage() {
             ))}
           </div>
 
-          <div className="relative w-full lg:w-72 shrink-0">
-            <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search tasks, leads, assignee..."
-              aria-label="Search tasks"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-card text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            />
+          <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+              title={`Currently ${sortDirection === 'asc' ? 'Ascending' : 'Descending'} — click to switch`}
+              aria-label={`Sort order: ${sortDirection === 'asc' ? 'Ascending' : 'Descending'}`}
+              className="h-9 px-2.5 shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card text-xs font-semibold text-text-secondary hover:text-text hover:border-primary/40 cursor-pointer transition"
+            >
+              {sortDirection === 'asc' ? <ArrowUp size={13} className="text-primary" /> : <ArrowDown size={13} className="text-primary" />}
+              <span>{sortDirection === 'asc' ? 'Asc' : 'Desc'}</span>
+            </button>
+            <div className="relative flex-1 lg:w-72">
+              <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search tasks, leads, assignee..."
+                aria-label="Search tasks"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-card text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
           </div>
         </div>
 
