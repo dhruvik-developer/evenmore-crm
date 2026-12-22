@@ -33,7 +33,14 @@ import {
   updateGreetingTemplate,
 } from '../../../services/greetingService';
 import { useAppStore } from '../../../stores/appStore';
-import { formatDisplayDate, formatDisplayDateTime } from '../../../utils/dateUtils';
+import {
+  addDaysISO,
+  formatDisplayDate,
+  formatDisplayDateTime,
+  getCurrentISODate,
+  parseDateTime,
+  toISODate,
+} from '../../../utils/dateUtils';
 import { Pagination } from '../../../components/ui/Pagination';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
@@ -292,6 +299,8 @@ export default function GreetingTemplatesPage() {
   const [logs, setLogs] = useState([]);
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(10);
+  const [logDateFrom, setLogDateFrom] = useState('');
+  const [logDateTo, setLogDateTo] = useState('');
   const [templatePage, setTemplatePage] = useState(1);
   const [templatePageSize, setTemplatePageSize] = useState(10);
   const [celebrationPage, setCelebrationPage] = useState(1);
@@ -343,16 +352,63 @@ export default function GreetingTemplatesPage() {
     loadAll();
   }, [loadAll]);
 
-  const logTotalPages = Math.max(1, Math.ceil(logs.length / logPageSize));
+  const filteredLogs = useMemo(() => {
+    if (!logDateFrom && !logDateTo) return logs;
+    return logs.filter((row) => {
+      if (!row.sentAt) return false;
+      const parsed = parseDateTime(row.sentAt);
+      const iso = parsed ? toISODate(parsed) : '';
+      if (!iso) return false;
+      if (logDateFrom && iso < logDateFrom) return false;
+      if (logDateTo && iso > logDateTo) return false;
+      return true;
+    });
+  }, [logs, logDateFrom, logDateTo]);
+
+  const hasLogDateFilter = Boolean(logDateFrom || logDateTo);
+  const todayIso = getCurrentISODate();
+  const last7Iso = addDaysISO(todayIso, -6);
+  const last30Iso = addDaysISO(todayIso, -29);
+
+  const activeLogPreset = useMemo(() => {
+    if (!logDateFrom && !logDateTo) return 'all';
+    if (logDateFrom === todayIso && logDateTo === todayIso) return 'today';
+    if (logDateFrom === last7Iso && logDateTo === todayIso) return '7d';
+    if (logDateFrom === last30Iso && logDateTo === todayIso) return '30d';
+    return 'custom';
+  }, [logDateFrom, logDateTo, todayIso, last7Iso, last30Iso]);
+
+  const applyLogPreset = (preset) => {
+    if (preset === 'all') {
+      setLogDateFrom('');
+      setLogDateTo('');
+    } else if (preset === 'today') {
+      setLogDateFrom(todayIso);
+      setLogDateTo(todayIso);
+    } else if (preset === '7d') {
+      setLogDateFrom(last7Iso);
+      setLogDateTo(todayIso);
+    } else if (preset === '30d') {
+      setLogDateFrom(last30Iso);
+      setLogDateTo(todayIso);
+    }
+    setLogPage(1);
+  };
+
+  const logTotalPages = Math.max(1, Math.ceil(filteredLogs.length / logPageSize));
   const pagedLogs = useMemo(() => {
     const start = (logPage - 1) * logPageSize;
-    return logs.slice(start, start + logPageSize);
-  }, [logs, logPage, logPageSize]);
+    return filteredLogs.slice(start, start + logPageSize);
+  }, [filteredLogs, logPage, logPageSize]);
 
   // Reloading (fewer rows) can leave the current page past the end.
   useEffect(() => {
     if (logPage > logTotalPages) setLogPage(logTotalPages);
   }, [logPage, logTotalPages]);
+
+  useEffect(() => {
+    setLogPage(1);
+  }, [logDateFrom, logDateTo]);
 
   const celebrationTotalPages = Math.max(1, Math.ceil(celebrations.length / celebrationPageSize));
   const pagedCelebrations = useMemo(() => {
@@ -1114,8 +1170,92 @@ export default function GreetingTemplatesPage() {
       {/* Tab 3: Delivery Logs */}
       {tab === 'logs' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {logs.length > 0 && (
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50/70 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {[
+                  { id: 'all', label: 'All Dates' },
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: 'Last 7 Days' },
+                  { id: '30d', label: 'Last 30 Days' },
+                ].map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyLogPreset(preset.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                      activeLogPreset === preset.id
+                        ? 'bg-blue-600 text-white border-blue-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  <span>From</span>
+                  <input
+                    type="date"
+                    aria-label="Filter delivery logs from date"
+                    value={logDateFrom}
+                    max={logDateTo || undefined}
+                    onChange={(e) => setLogDateFrom(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-600">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    aria-label="Filter delivery logs to date"
+                    value={logDateTo}
+                    min={logDateFrom || undefined}
+                    onChange={(e) => setLogDateTo(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </label>
+                {hasLogDateFilter && (
+                  <button
+                    type="button"
+                    onClick={() => applyLogPreset('all')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-100 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {hasLogDateFilter && logs.length > 0 && (
+            <div className="px-4 py-2 text-xs text-slate-500 bg-blue-50/40 border-b border-slate-100">
+              Showing <span className="font-semibold text-slate-700">{filteredLogs.length}</span> of{' '}
+              <span className="font-semibold text-slate-700">{logs.length}</span> delivery log(s)
+              {logDateFrom && logDateTo
+                ? logDateFrom === logDateTo
+                  ? ` on ${formatDisplayDate(logDateFrom)}`
+                  : ` from ${formatDisplayDate(logDateFrom)} to ${formatDisplayDate(logDateTo)}`
+                : logDateFrom
+                  ? ` from ${formatDisplayDate(logDateFrom)} onwards`
+                  : ` up to ${formatDisplayDate(logDateTo)}`}
+            </div>
+          )}
           {logs.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">No greetings sent yet.</div>
+          ) : filteredLogs.length === 0 ? (
+            <div className="p-10 text-center text-sm text-slate-500 space-y-3">
+              <div>No delivery logs found for the selected date range.</div>
+              <button
+                type="button"
+                onClick={() => applyLogPreset('all')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 cursor-pointer"
+              >
+                Clear date filter
+              </button>
+            </div>
           ) : (
             <>
             <div className="overflow-x-auto">
@@ -1163,7 +1303,7 @@ export default function GreetingTemplatesPage() {
             </div>
             <div className="border-t border-slate-200 px-3 py-2">
               <Pagination
-                total={logs.length}
+                total={filteredLogs.length}
                 page={logPage}
                 pageSize={logPageSize}
                 pageSizeOptions={[10, 20, 50, 100]}
