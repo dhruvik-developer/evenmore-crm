@@ -46,6 +46,15 @@ MANUAL_SOURCE = "Manual"
 # ---------------------------------------------------------------------------
 # Configuration (db.md §9.3, §9.5)
 # ---------------------------------------------------------------------------
+#: Fixed 4-column deal pipeline buckets (Draft -> In Progress -> Lost -> Won).
+DEAL_PIPELINE_STAGES = [
+    ("Draft", "Draft"),
+    ("In Progress", "In Progress"),
+    ("Lost", "Lost"),
+    ("Won", "Won"),
+]
+
+
 class Stage(TenantModel, LegacyIdMixin):
     """Lead stage catalogue. Shipped defaults: New Lead -> Details Collected ->
     Quotation Shared -> Demo Pending -> Demo Done -> Negotiation -> Won / Lost,
@@ -60,6 +69,9 @@ class Stage(TenantModel, LegacyIdMixin):
     is_won = models.BooleanField(default=False)
     is_lost = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
+    #: Optional tenant-admin mapping from this lead stage to one of the 4 fixed
+    #: deal pipeline stages (Draft, In Progress, Lost, Won).
+    deal_stage = models.TextField(choices=DEAL_PIPELINE_STAGES, null=True, blank=True)
 
     class Meta:
         db_table = "crm_stages"
@@ -716,6 +728,7 @@ class CallingPoolMember(TenantModel):
 class Deal(ApprovalMixin, TenantModel, LegacyIdMixin):
     STAGES = [
         ("Draft", "Draft"),
+        ("In Progress", "In Progress"),
         ("Sent", "Sent"),
         ("Open", "Open"),
         ("Revised", "Revised"),

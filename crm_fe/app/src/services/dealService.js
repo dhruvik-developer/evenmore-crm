@@ -31,13 +31,15 @@ export function getAvatarColorFromName(name = '') {
   return colors[hash % colors.length];
 }
 
+export const FIXED_DEAL_STAGES = ['Draft', 'In Progress', 'Lost', 'Won'];
+
 export const EMPTY_DEAL_FORM = {
   name: '',
   price: '',
   client: '',
   phone: '',
   product: '',
-  stage: 'New Lead',
+  stage: 'Draft',
   source: 'Website',
   assignedUser: '',
   date: '',

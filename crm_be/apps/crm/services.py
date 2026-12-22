@@ -655,6 +655,29 @@ def complete_task(
         comments=note,
     )
 
+    # Completing any task on a lead/deal moves a Draft deal to In Progress.
+    if not stage_changed:
+        if task.lead_id:
+            advance_deal_to_in_progress(
+                task.lead,
+                user=user,
+                reason=f" (task '{task.title}' completed)",
+            )
+        elif task.deal_id:
+            deal = task.deal
+            if deal and deal.deleted_at is None and (deal.stage or "").strip().lower() in DRAFT_DEAL_ALIASES:
+                previous_stage = deal.stage
+                deal.stage = "In Progress"
+                deal.closed_at = None
+                deal.lost_reason = None
+                deal.save(update_fields=["stage", "closed_at", "lost_reason", "updated_at"])
+                DealActivity.objects.create(
+                    deal=deal,
+                    type="stage_change",
+                    actor=_actor(user),
+                    description=f"Stage moved from {previous_stage} to In Progress (task '{task.title}' completed)",
+                )
+
     return {
         "task": task,
         "followUpTask": follow_up,
@@ -847,8 +870,77 @@ def annotate_lead_counters(client_id, leads):
 # ---------------------------------------------------------------------------
 # Lead status <-> Deals pipeline
 # ---------------------------------------------------------------------------
+#: Fixed 4-column deal pipeline order: Draft -> In Progress -> Lost -> Won.
+FIXED_DEAL_STAGES = ("Draft", "In Progress", "Lost", "Won")
 #: Deal stages that close a deal; a lead in a won / lost stage has its deals here.
 CLOSED_DEAL_STAGES = ("Won", "Lost")
+#: Legacy / initial stage names treated as Draft when auto-advancing on call/task.
+DRAFT_DEAL_ALIASES = {"", "draft", "new lead", "new"}
+
+
+def deal_stage_for_lead_stage(stage):
+    """Map a tenant lead ``Stage`` to one of the 4 fixed deal stages.
+
+    Respects the tenant admin's explicit ``stage.deal_stage`` setting first,
+    then ``is_won`` / ``is_lost`` flags, then sensible name defaults.
+    """
+    if stage is None:
+        return "Draft"
+    configured = (getattr(stage, "deal_stage", None) or "").strip()
+    if configured in FIXED_DEAL_STAGES:
+        return configured
+    if getattr(stage, "is_won", False):
+        return "Won"
+    if getattr(stage, "is_lost", False):
+        return "Lost"
+    name = (getattr(stage, "name", None) or "").strip().lower()
+    if name in ("won", "closed won"):
+        return "Won"
+    if name in ("lost", "closed lost", "deal lost", "declined"):
+        return "Lost"
+    if name in ("draft", "new lead", "new"):
+        return "Draft"
+    return "In Progress"
+
+
+def ensure_lead_deal(lead, *, user=None):
+    """A new lead joins the Deals pipeline in Draft (or its stage's mapped deal stage)."""
+    if lead.deleted_at is None and not lead_deals(lead).exists():
+        initial_stage = deal_stage_for_lead_stage(getattr(lead, "stage", None))
+        return open_lead_deal(lead, initial_stage, user=user, reason=" (new lead)")
+    return None
+
+
+@transaction.atomic
+def advance_deal_to_in_progress(lead, *, user=None, reason=""):
+    """Move a lead's Draft deal to ``In Progress`` after a call or task is done.
+
+    Won / Lost deals are never reopened automatically. A lead with no deal yet
+    gets one opened directly in ``In Progress``.
+    """
+    if lead is None or lead.deleted_at is not None:
+        return
+    deals = list(lead_deals(lead))
+    if not deals:
+        stage = getattr(lead, "stage", None)
+        if stage is not None and (stage.is_won or stage.is_lost):
+            return
+        open_lead_deal(lead, "In Progress", user=user, reason=reason)
+        return
+    for deal in deals:
+        if (deal.stage or "").strip().lower() not in DRAFT_DEAL_ALIASES:
+            continue
+        previous = deal.stage
+        deal.stage = "In Progress"
+        deal.closed_at = None
+        deal.lost_reason = None
+        deal.save(update_fields=["stage", "closed_at", "lost_reason", "updated_at"])
+        DealActivity.objects.create(
+            deal=deal,
+            type="stage_change",
+            actor=_actor(user),
+            description=f"Stage moved from {previous} to In Progress{reason}",
+        )
 
 
 def is_crm_admin(user):
@@ -958,14 +1050,6 @@ def open_lead_deal(lead, stage="Draft", *, user=None, reason=""):
     return deal
 
 
-def ensure_lead_deal(lead, *, user=None):
-    """A new lead joins the Deals pipeline in its current lead stage (once)."""
-    if lead.deleted_at is None and not lead_deals(lead).exists():
-        initial_stage = lead.stage.name if getattr(lead, "stage", None) else "New Lead"
-        return open_lead_deal(lead, initial_stage, user=user, reason=" (new lead)")
-    return None
-
-
 def _move_lead_deals(lead, stage, *, user=None, create=False, only_from=None, reason=""):
     """Put the lead's deals in ``stage``; with ``create``, open one if it has none."""
     now = timezone.now()
@@ -994,28 +1078,29 @@ def _move_lead_deals(lead, stage, *, user=None, create=False, only_from=None, re
 
 @transaction.atomic
 def sync_deals_after_lead_move(lead, previous_stage, *, user=None):
-    """A lead's stage moved: its deals follow.
+    """A lead's stage moved: its deals follow using the tenant's mapping.
 
     Lost / Won put the deals in Lost / Won (opening one when the lead has none,
     so a lost lead shows in the Deals pipeline's Lost column). Leaving Lost or
     Won reopens the deals that were closed.
     """
     target = lead.stage
+    target_deal_stage = deal_stage_for_lead_stage(target)
     reason = f" (lead moved to {target.name})"
-    if target.is_lost or target.is_won:
+    if target.is_lost or target.is_won or target_deal_stage in CLOSED_DEAL_STAGES:
         if previous_stage is not None and not (previous_stage.is_lost or previous_stage.is_won):
             lead.reopen_stage = previous_stage
             lead.save(update_fields=["reopen_stage", "updated_at"])
         _move_lead_deals(
-            lead, target.name, user=user, create=True, reason=reason
+            lead, target_deal_stage, user=user, create=True, reason=reason
         )
     elif previous_stage is not None and (previous_stage.is_lost or previous_stage.is_won):
         lead.reopen_stage = None
         lead.lost_reason = None
         lead.save(update_fields=["reopen_stage", "lost_reason", "updated_at"])
-        _move_lead_deals(lead, target.name, user=user, only_from=CLOSED_DEAL_STAGES, reason=reason)
+        _move_lead_deals(lead, target_deal_stage, user=user, only_from=CLOSED_DEAL_STAGES, reason=reason)
     else:
-        _move_lead_deals(lead, target.name, user=user, reason=reason)
+        _move_lead_deals(lead, target_deal_stage, user=user, reason=reason)
 
 
 def lead_stage_after_deal_move(lead, deal_stage, previous):
@@ -1326,21 +1411,18 @@ def mark_lead_won(lead, *, user=None):
 # ---------------------------------------------------------------------------
 #: Shipped default lead stages for a new tenant; admins can edit or delete any of them.
 DEFAULT_STAGES = [
-    ("New Lead", 1, "#2563eb", "UserPlus", "#eff6ff", "#1d4ed8", False, False, True),
-    ("Processing", 2, "#7c3aed", "Clock", "#f5f3ff", "#6d28d9", False, False, True),
-    ("Won", 3, "#15803d", "Trophy", "#f0fdf4", "#166534", True, False, True),
-    ("Lost", 4, "#b91c1c", "XCircle", "#fef2f2", "#991b1b", False, True, True),
+    ("New Lead", 1, "#2563eb", "UserPlus", "#eff6ff", "#1d4ed8", False, False, True, "Draft"),
+    ("Processing", 2, "#7c3aed", "Clock", "#f5f3ff", "#6d28d9", False, False, True, "In Progress"),
+    ("Won", 3, "#15803d", "Trophy", "#f0fdf4", "#166534", True, False, True, "Won"),
+    ("Lost", 4, "#b91c1c", "XCircle", "#fef2f2", "#991b1b", False, True, True, "Lost"),
 ]
 
-#: api.md §9.3 -- the deal catalogue is separate and independent.
+#: Fixed 4-column deal catalogue: Draft -> In Progress -> Lost -> Won.
 DEFAULT_DEAL_STAGES = [
     ("Draft", 1, False, False),
-    ("Sent", 2, False, False),
-    ("Open", 3, False, False),
-    ("Revised", 4, False, False),
-    ("Declined", 5, False, True),
-    ("Won", 6, True, False),
-    ("Lost", 7, False, True),
+    ("In Progress", 2, False, False),
+    ("Lost", 3, False, True),
+    ("Won", 4, True, False),
 ]
 
 
@@ -1350,7 +1432,7 @@ def seed_crm_configuration(client):
     from .models import DealStage, Source
 
     created = []
-    for name, sequence, color, icon, bg, fg, is_won, is_lost, is_active in DEFAULT_STAGES:
+    for name, sequence, color, icon, bg, fg, is_won, is_lost, is_active, deal_stage in DEFAULT_STAGES:
         stage, was_created = ensure_default(
             Stage,
             client=client,
@@ -1364,6 +1446,7 @@ def seed_crm_configuration(client):
                 "is_won": is_won,
                 "is_lost": is_lost,
                 "is_active": is_active,
+                "deal_stage": deal_stage,
             },
         )
         if was_created:

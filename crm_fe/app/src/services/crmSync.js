@@ -379,6 +379,7 @@ export const CRM_RESOURCES = {
       isWon: s.isWon ?? undefined,
       isLost: s.isLost ?? undefined,
       isActive: activeFlag(s),
+      dealStage: s.dealStage ?? s.deal_stage ?? undefined,
     }),
     fromApi: (row) => ({ ...row, _synced: true }),
   },

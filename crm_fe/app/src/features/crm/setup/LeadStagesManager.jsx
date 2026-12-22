@@ -57,6 +57,27 @@ function warn(err) {
 
 const BANNER_KEY = 'evenmore-crm-stages-banner-v1';
 
+const DEAL_STAGE_OPTIONS = ['Draft', 'In Progress', 'Lost', 'Won'];
+
+const DEAL_STAGE_BADGE = {
+  Draft: 'bg-blue-50 text-blue-700 border-blue-200',
+  'In Progress': 'bg-purple-50 text-purple-700 border-purple-200',
+  Lost: 'bg-rose-50 text-rose-700 border-rose-200',
+  Won: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
+
+function inferDealStage(stage) {
+  const configured = String(stage?.dealStage || stage?.deal_stage || '').trim();
+  if (DEAL_STAGE_OPTIONS.includes(configured)) return configured;
+  if (stage?.isWon || stage?.is_won) return 'Won';
+  if (stage?.isLost || stage?.is_lost) return 'Lost';
+  const name = String(stage?.name || '').trim().toLowerCase();
+  if (name === 'won' || name === 'closed won') return 'Won';
+  if (name === 'lost' || name === 'closed lost' || name === 'deal lost') return 'Lost';
+  if (!name || name === 'draft' || name === 'new lead' || name === 'new') return 'Draft';
+  return 'In Progress';
+}
+
 function LeadStageIcon({ icon, bg, fg }) {
   const size = 14;
   const style = { background: bg, color: fg };
@@ -139,11 +160,11 @@ export default function LeadStagesManager() {
   }
 
   function openAddLead() {
-    setLeadModal({ id: null, name: '', status: 'Active' });
+    setLeadModal({ id: null, name: '', status: 'Active', dealStage: 'In Progress' });
   }
 
   function openEditLead(stage) {
-    setLeadModal({ id: stage.id, name: stage.name, status: stage.status });
+    setLeadModal({ id: stage.id, name: stage.name, status: stage.status, dealStage: inferDealStage(stage) });
   }
 
   function saveLeadModal() {
@@ -156,11 +177,18 @@ export default function LeadStagesManager() {
       setLeadModal({ ...leadModal, error: `A stage named "${name}" already exists.` });
       return;
     }
+    const dealStage = DEAL_STAGE_OPTIONS.includes(leadModal.dealStage) ? leadModal.dealStage : 'In Progress';
+    const isWon = dealStage === 'Won';
+    const isLost = dealStage === 'Lost';
     if (leadModal.id) {
       const isActive = leadModal.status !== 'Inactive';
-      commitLeadStages((prev) => prev.map((s) => (s.id === leadModal.id ? { ...s, name, status: leadModal.status, isActive } : s)));
+      commitLeadStages((prev) => prev.map((s) => (
+        s.id === leadModal.id
+          ? { ...s, name, status: leadModal.status, isActive, dealStage, deal_stage: dealStage, isWon, isLost }
+          : s
+      )));
     } else {
-      const item = { id: `ld-${Date.now()}`, name, status: leadModal.status, isActive: leadModal.status !== 'Inactive', count: 0, icon: 'user', bg: '#e8f1ff', fg: '#2563eb' };
+      const item = { id: `ld-${Date.now()}`, name, status: leadModal.status, isActive: leadModal.status !== 'Inactive', dealStage, deal_stage: dealStage, isWon, isLost, count: 0, icon: 'user', bg: '#e8f1ff', fg: '#2563eb' };
       commitLeadStages((prev) => [...prev, item]);
     }
     setLeadModal(null);
@@ -211,8 +239,10 @@ export default function LeadStagesManager() {
             <Info size={15} />
           </span>
           <div className="flex-1 min-w-0">
-            <p className="text-[13px] font-bold text-blue-900">Understand the Difference</p>
-            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">Lead Stages are used to track and nurture potential leads. Deal Stages are used to track confirmed deals in the sales pipeline.</p>
+            <p className="text-[13px] font-bold text-blue-900">Automatic Deal Stage Flow</p>
+            <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+              The Deals page is fixed to 4 stages: <strong>Draft</strong> → <strong>In Progress</strong> → <strong>Lost</strong> → <strong>Won</strong>. New leads start in <strong>Draft</strong>, move to <strong>In Progress</strong> after any call or task is completed, move to <strong>Won</strong> when converted, and move to <strong>Lost</strong> when marked lost. You can also map each lead stage below to a deal stage.
+            </p>
             <button type="button" onClick={() => setShowDifferenceModal(true)} className="text-xs font-semibold text-blue-600 mt-1 hover:underline">Learn More</button>
           </div>
           <button type="button" onClick={hideBanner} className="text-slate-400 hover:text-slate-600 p-1" aria-label="Dismiss">
@@ -263,6 +293,7 @@ export default function LeadStagesManager() {
                   <th className="py-2.5 pl-4 pr-1 font-semibold w-10"><span className="sr-only">Reorder</span></th>
                   <th className="py-2.5 px-2 font-semibold w-8">#</th>
                   <th className="py-2.5 px-2 font-semibold">Stage Name</th>
+                  <th className="py-2.5 px-2 font-semibold">Deal Stage</th>
                   <th className="py-2.5 px-2 font-semibold">Status</th>
                   <th className="py-2.5 px-2 font-semibold text-right">Leads</th>
                   <th className="py-2.5 px-2 pr-4 font-semibold text-right">Actions</th>
@@ -286,6 +317,16 @@ export default function LeadStagesManager() {
                         {s.name}
                       </span>
                     </td>
+                    <td className="px-2 py-2.5">
+                      {(() => {
+                        const ds = inferDealStage(s);
+                        return (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border whitespace-nowrap ${DEAL_STAGE_BADGE[ds] || 'bg-slate-50 text-slate-600 border-slate-200'}`}>
+                            {ds}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td className="px-2 py-2.5"><StatusPill status={s.status} onToggle={() => toggleLeadStatus(s.id)} /></td>
                     <td className="px-2 py-2.5 text-text-secondary font-medium text-right tabular-nums">{s.count}</td>
                     <td className="px-2 pr-4 py-2.5">
@@ -298,7 +339,7 @@ export default function LeadStagesManager() {
                   </tr>
                 ))}
                 {visibleLeads.length === 0 && (
-                  <tr><td colSpan={6} className="text-center py-8 text-muted">No lead stages found.</td></tr>
+                  <tr><td colSpan={7} className="text-center py-8 text-muted">No lead stages found.</td></tr>
                 )}
               </tbody>
             </table>
@@ -367,6 +408,15 @@ export default function LeadStagesManager() {
                 <label className="text-xs font-semibold text-slate-600">Stage Name *</label>
                 <input value={leadModal.name} onChange={(e) => setLeadModal({ ...leadModal, name: e.target.value, error: '' })} placeholder="e.g. New Lead" aria-invalid={Boolean(leadModal.error)} className={`mt-1 w-full h-10 border rounded-lg px-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 ${leadModal.error ? 'border-rose-400' : 'border-slate-200'}`} />
                 {leadModal.error && <p role="alert" className="mt-1 text-xs text-rose-600">{leadModal.error}</p>}
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-600">Maps to Deal Stage</label>
+                <select value={leadModal.dealStage || 'In Progress'} onChange={(e) => setLeadModal({ ...leadModal, dealStage: e.target.value })} className="mt-1 w-full h-10 border border-slate-200 rounded-lg px-3 text-sm outline-none bg-white">
+                  {DEAL_STAGE_OPTIONS.map((ds) => (
+                    <option key={ds} value={ds}>{ds}</option>
+                  ))}
+                </select>
+                <p className="mt-1 text-[11px] text-slate-400">When a lead moves to this stage, its deal shows in this column on the Deals page.</p>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">Status</label>

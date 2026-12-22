@@ -81,6 +81,7 @@ class StageSerializer(BaseModelSerializer):
     directly, so they are persisted (api.md §9.3)."""
 
     order = serializers.IntegerField(source="sequence", required=False)
+    dealStage = serializers.CharField(source="deal_stage", required=False, allow_null=True, allow_blank=True)
     status = serializers.SerializerMethodField()
     count = serializers.SerializerMethodField()
 
@@ -88,7 +89,8 @@ class StageSerializer(BaseModelSerializer):
         model = Stage
         fields = [
             "id", "name", "order", "sequence", "color", "icon", "bg", "fg",
-            "is_won", "is_lost", "is_active", "status", "count",
+            "is_won", "is_lost", "is_active", "deal_stage", "dealStage",
+            "status", "count",
             "created_at", "updated_at",
         ]
 
@@ -104,6 +106,13 @@ class StageSerializer(BaseModelSerializer):
         if is_won and is_lost:
             raise serializers.ValidationError(
                 {"is_lost": "A stage cannot be marked both won and lost."}
+            )
+        deal_stage = attrs.get("deal_stage")
+        if deal_stage == "":
+            attrs["deal_stage"] = None
+        elif deal_stage is not None and deal_stage not in ("Draft", "In Progress", "Lost", "Won"):
+            raise serializers.ValidationError(
+                {"dealStage": "Must be one of: Draft, In Progress, Lost, Won."}
             )
         return attrs
 
@@ -1086,7 +1095,7 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
-    stage = serializers.CharField(required=False, default="New Lead")
+    stage = serializers.CharField(required=False, default="Draft")
 
     expectedCloseDate = serializers.DateField(
         source="expected_close_date", required=False, allow_null=True

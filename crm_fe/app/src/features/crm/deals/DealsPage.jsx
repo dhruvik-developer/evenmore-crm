@@ -46,7 +46,7 @@ import {
   AlertCircle,
 } from 'lucide-react';
 
-import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
+import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, FIXED_DEAL_STAGES, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useERP } from '../../../context/ERPContext';
 import { useAppStore } from '../../../stores/appStore';
@@ -54,11 +54,11 @@ import { sessionCan } from '../../../services/lazyModules';
 import { toISODate } from '../../../utils/dateUtils';
 import { api } from '../../../services/api';
 import StageTaskFormModal from './StageTaskFormModal';
+import WonDealProductModal from './WonDealProductModal';
 import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview';
 import { dealTotals } from './DealTabContent';
 import { formatTenantAmount, formatTenantCompact, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
-const DEFAULT_LEAD_STAGES = ['New Lead', 'Processing', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
 const DATE_RANGES = ['All Time', 'Last 30 Days', 'This Quarter', 'This Year'];
 
@@ -73,11 +73,40 @@ function isWonStage(stage) {
 
 function isLostStage(stage) {
   const n = String(stage || '').trim().toLowerCase();
-  return n === 'lost' || n === 'closed lost' || n === 'deal lost';
+  return n === 'lost' || n === 'closed lost' || n === 'deal lost' || n === 'declined';
+}
+
+function isDraftStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === '' || n === 'draft' || n === 'new lead' || n === 'new';
 }
 
 function isSameStage(a, b) {
   return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
+function mapStageNameToDealStage(rawStage, stageObjByLower) {
+  const raw = String(rawStage || '').trim();
+  const key = raw.toLowerCase();
+  if (!key) return 'Draft';
+
+  if (key === 'draft') return 'Draft';
+  if (key === 'in progress') return 'In Progress';
+  if (key === 'lost') return 'Lost';
+  if (key === 'won') return 'Won';
+
+  const stageObj = stageObjByLower?.get(key);
+  if (stageObj) {
+    const mapped = String(stageObj.dealStage || stageObj.deal_stage || '').trim();
+    if (FIXED_DEAL_STAGES.includes(mapped)) return mapped;
+    if (stageObj.isWon || stageObj.is_won) return 'Won';
+    if (stageObj.isLost || stageObj.is_lost) return 'Lost';
+  }
+
+  if (isWonStage(key)) return 'Won';
+  if (isLostStage(key)) return 'Lost';
+  if (isDraftStage(key)) return 'Draft';
+  return 'In Progress';
 }
 
 /** Whether a deal's date falls inside one of the `DATE_RANGES` windows. */
@@ -125,6 +154,15 @@ const STAGE_STYLES = {
     headerBadge: 'bg-blue-50 text-blue-700 border border-blue-200',
     countBadge: 'bg-blue-50 text-blue-700 border border-blue-200 font-bold',
     accentColor: 'text-blue-600',
+  },
+  'In Progress': {
+    title: 'In Progress',
+    icon: Clock,
+    iconColor: 'bg-purple-50 text-purple-600 border border-purple-200',
+    topBar: 'bg-purple-500',
+    headerBadge: 'bg-purple-50 text-purple-700 border border-purple-200',
+    countBadge: 'bg-purple-50 text-purple-700 border border-purple-200 font-bold',
+    accentColor: 'text-purple-600',
   },
   Sent: {
     title: 'Sent',
@@ -226,55 +264,46 @@ export default function DealsPage() {
   const hasPublicForms = hasPlanFeature('public_forms', planFeatures);
   const [deals, setDeals] = useState([]);
 
-  const STAGES = useMemo(() => {
-    const configured = (storeStages || [])
-      .filter((s) => s && s.isActive !== false && s.status !== 'Inactive' && s.name)
-      .slice()
-      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
-      .map((s) => s.name);
-    const unique = uniqueLabels(configured);
-    return unique.length > 0 ? unique : DEFAULT_LEAD_STAGES;
-  }, [storeStages]);
+  // Fixed 4-column deal pipeline order: Draft, In Progress, Lost, Won.
+  const STAGES = FIXED_DEAL_STAGES;
+  const KANBAN_STAGES = FIXED_DEAL_STAGES;
 
-  const KANBAN_STAGES = STAGES;
+  const reopenTargetStage = 'In Progress';
+  const lostTargetStage = 'Lost';
 
-  const reopenTargetStage = useMemo(
-    () => STAGES.find((s) => !isWonStage(s) && !isLostStage(s)) || STAGES[0] || 'New Lead',
-    [STAGES],
-  );
-
-  const lostTargetStage = useMemo(
-    () => STAGES.find((s) => isLostStage(s)) || 'Lost',
-    [STAGES],
-  );
-
-  const stageByLower = useMemo(() => {
+  const stageObjByLower = useMemo(() => {
     const map = new Map();
-    STAGES.forEach((s) => map.set(String(s).trim().toLowerCase(), s));
+    (storeStages || []).forEach((s) => {
+      if (s && s.name) {
+        map.set(String(s.name).trim().toLowerCase(), s);
+      }
+    });
     return map;
-  }, [STAGES]);
+  }, [storeStages]);
 
   const leadStageById = useMemo(() => {
     const map = new Map();
     (storeLeads || []).forEach((lead) => {
       if (!lead || lead.id == null) return;
-      const rawStage = String(lead.stage || lead.status || '').trim().toLowerCase();
-      const matched = stageByLower.get(rawStage);
-      if (matched) map.set(String(lead.id), matched);
+      const rawStage = String(lead.stage || lead.status || '').trim();
+      if (rawStage) {
+        map.set(String(lead.id), mapStageNameToDealStage(rawStage, stageObjByLower));
+      }
     });
     return map;
-  }, [storeLeads, stageByLower]);
+  }, [storeLeads, stageObjByLower]);
 
   const resolveDealStage = useCallback((deal) => {
-    const raw = String(deal?.stage || '').trim().toLowerCase();
-    const direct = stageByLower.get(raw);
-    if (direct) return direct;
+    const raw = String(deal?.stage || '').trim();
+    if (raw) {
+      return mapStageNameToDealStage(raw, stageObjByLower);
+    }
     if (deal?.leadId != null) {
       const fromLead = leadStageById.get(String(deal.leadId));
       if (fromLead) return fromLead;
     }
-    return reopenTargetStage;
-  }, [stageByLower, leadStageById, reopenTargetStage]);
+    return 'Draft';
+  }, [stageObjByLower, leadStageById]);
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
@@ -335,6 +364,10 @@ export default function DealsPage() {
   // Modal for Stage Task Forms when moving a deal to a stage that has linked forms
   const [stageFormModalContext, setStageFormModalContext] = useState(null);
   const [isStageFormSubmitting, setIsStageFormSubmitting] = useState(false);
+
+  // Modal for capturing interested/purchased product & amount when moving a 0-amount deal to Won
+  const [wonProductModalDeal, setWonProductModalDeal] = useState(null);
+  const [isWonProductSubmitting, setIsWonProductSubmitting] = useState(false);
 
   const getStageTaskFormsForStage = (stageName) => {
     const wanted = String(stageName || '').trim().toLowerCase();
@@ -704,6 +737,14 @@ export default function DealsPage() {
 
     // Sync the effective amount (line items total) if the deal price is 0
     const effectiveAmount = getEffectiveDealPrice(current);
+
+    // Moving to Won with amount 0: ask for the interested/purchased product(s) & price first.
+    if (isWonStage(targetStage) && effectiveAmount <= 0) {
+      setOpenMenuDealId(null);
+      setWonProductModalDeal(current);
+      return;
+    }
+
     const extraUpdates = {};
     if ((!current.price || Number(current.price) === 0) && effectiveAmount > 0) {
       extraUpdates.price = effectiveAmount;
@@ -760,6 +801,45 @@ export default function DealsPage() {
     }
   };
 
+  const handleWonProductSubmit = async (extraUpdates) => {
+    if (!wonProductModalDeal) return;
+    const deal = wonProductModalDeal;
+    const stageTaskForms = getStageTaskFormsForStage('Won');
+    if (stageTaskForms.length > 0) {
+      setWonProductModalDeal(null);
+      setStageFormModalContext({
+        deal,
+        targetStage: 'Won',
+        stageTaskForms,
+        extraUpdates,
+      });
+      return;
+    }
+    setIsWonProductSubmitting(true);
+    try {
+      const moved = await handleMoveStage(
+        deal.id,
+        'Won',
+        `Product details saved & deal moved to Won`,
+        extraUpdates
+      );
+      if (moved) {
+        const productSummary = (extraUpdates.products || [])
+          .map((p) => `${p.name} (${p.qty} × ${p.rate})`)
+          .join(', ');
+        if (isServerId(deal.id) && productSummary) {
+          api.post(`/crm/deals/${deal.id}/activities/`, {
+            type: 'won_products',
+            description: `Purchased product(s) recorded on Won: ${productSummary}`,
+          }).catch(() => {});
+        }
+        setWonProductModalDeal(null);
+      }
+    } finally {
+      setIsWonProductSubmitting(false);
+    }
+  };
+
   const handleMoveStage = async (dealId, targetStage, message, extraUpdates = {}) => {
     const current = deals.find((d) => String(d.id) === String(dealId));
     const currentStage = current ? resolveDealStage(current) : '';
@@ -796,6 +876,8 @@ export default function DealsPage() {
       tag: nextTag,
       ...(extraUpdates.price !== undefined ? { price: extraUpdates.price, value: extraUpdates.price } : {}),
       ...(extraUpdates.products ? { lineItems: extraUpdates.products } : {}),
+      ...(extraUpdates.product !== undefined ? { product: extraUpdates.product } : {}),
+      ...(extraUpdates.notes !== undefined ? { notes: extraUpdates.notes } : {}),
     };
 
     try {
@@ -1238,7 +1320,7 @@ export default function DealsPage() {
 
       {/* Kanban Pipeline / List View */}
       {viewMode === 'kanban' ? (
-        <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-start pb-4 pt-1">
           {KANBAN_STAGES.map((st) => {
             const items = filteredDeals.filter((d) => {
               const stName = String(resolveDealStage(d) || '').trim().toLowerCase();
@@ -1276,7 +1358,7 @@ export default function DealsPage() {
                     handleStageDrop(droppedId, st);
                   }
                 }}
-                className={`w-[min(290px,85vw)] min-w-[min(280px,85vw)] shrink-0 snap-start border rounded-2xl p-3.5 flex flex-col space-y-3 transition-all duration-200 shadow-2xs relative ${
+                className={`w-full min-w-0 border rounded-2xl p-3.5 flex flex-col space-y-3 transition-all duration-200 shadow-2xs relative ${
                   isDragOver ? 'ring-2 ring-blue-500/40 border-blue-400' : ''
                 }`}
                 style={{
@@ -1695,7 +1777,7 @@ export default function DealsPage() {
             <div className="rounded-2xl border border-purple-100 bg-purple-50 p-4">
               <h3 className="text-sm font-bold text-slate-900">Deal Stages</h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">Track a sales opportunity, its value and progress. Update its stage as the proposal moves forward, then record whether it was won or lost.</p>
-              <p className="mt-3 text-xs font-semibold text-purple-700">Synced with your Lead Stages: {STAGES.join(', ')}</p>
+              <p className="mt-3 text-xs font-semibold text-purple-700">Fixed 4 Deal Stages: Draft → In Progress → Lost → Won (new lead starts in Draft, call or task moves to In Progress, converted moves to Won, lost moves to Lost).</p>
             </div>
           </div>
           <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-600">For example, a customer asking about a product starts as a lead. A proposal for that product is a deal whose value and outcome you can track here.</p>
@@ -1865,6 +1947,15 @@ export default function DealsPage() {
           </div>
         </div>
       )}
+
+      <WonDealProductModal
+        open={Boolean(wonProductModalDeal)}
+        deal={wonProductModalDeal}
+        catalogItems={catalogItems}
+        submitting={isWonProductSubmitting}
+        onCancel={() => setWonProductModalDeal(null)}
+        onSubmit={handleWonProductSubmit}
+      />
 
       <StageTaskFormModal
         open={Boolean(stageFormModalContext)}

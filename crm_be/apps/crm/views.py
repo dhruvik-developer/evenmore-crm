@@ -553,18 +553,29 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             conversion.claim_for_lead_owner(party, lead, request.user)
 
         # Every lead already has its deal in the pipeline (a Draft from the day
-        # it came in); converting links that one to the customer rather than
-        # opening a second.
+        # it came in); converting moves that deal to Won and links the customer.
         deal = services.lead_deals(lead).exclude(stage__in=services.CLOSED_DEAL_STAGES).order_by("created_at").first()
         if deal is None:
-            # A lead whose deal is already Won converts into that deal: opening
-            # a fresh "Open" one put the won business back in the pipeline twice.
             deal = services.lead_deals(lead).filter(stage="Won").order_by("created_at").first()
         if deal is not None:
+            previous_stage = deal.stage
             deal.party = party
             if request.data.get("title"):
                 deal.title = request.data["title"]
-            deal.save(update_fields=["party", "title", "updated_at"])
+            update_fields = ["party", "title", "updated_at"]
+            if deal.stage != "Won":
+                deal.stage = "Won"
+                deal.closed_at = timezone.now()
+                deal.lost_reason = None
+                update_fields.extend(["stage", "closed_at", "lost_reason"])
+            deal.save(update_fields=update_fields)
+            if previous_stage != "Won":
+                DealActivity.objects.create(
+                    deal=deal,
+                    type="stage_change",
+                    actor=request.user,
+                    description=f"Stage moved from {previous_stage} to Won (lead converted)",
+                )
         else:
             deal = Deal.objects.create(
                 client_id=request.client_id,
@@ -573,13 +584,29 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
                 lead=lead,
                 party=party,
                 owner=lead.owner or request.user,
-                stage="Open",
+                stage="Won",
+                closed_at=timezone.now(),
                 value=lead.amount or ZERO,
                 created_by=request.user,
             )
+            DealActivity.objects.create(
+                deal=deal,
+                type="created",
+                actor=request.user,
+                description=f"Created in Won from lead {lead.lead_number} (lead converted)",
+            )
         lead.converted_deal = deal
-        lead.save(update_fields=["party", "converted_deal", "updated_at"])
-        self.write_audit("convert", lead, description=f"Converted to deal {deal.deal_number}")
+        if lead.conversion_date is None:
+            lead.conversion_date = timezone.now()
+            lead.converted_by = lead.converted_by or request.user
+        # Also move the lead to Won stage if the tenant has one, keeping lead/deal in sync.
+        won_stage = services.closing_stage(lead.client_id, lost=False)
+        if won_stage is not None and lead.stage_id != won_stage.id:
+            if lead.stage is not None and not (lead.stage.is_lost or lead.stage.is_won):
+                lead.reopen_stage = lead.stage
+            lead.stage = won_stage
+        lead.save(update_fields=["party", "converted_deal", "conversion_date", "converted_by", "stage", "reopen_stage", "updated_at"])
+        self.write_audit("convert", lead, description=f"Converted to deal {deal.deal_number} (Won)")
 
         return Response(
             {
@@ -759,7 +786,11 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         defaults = {"called_by": request.user}
         if not request.data.get("calledAt") and not request.data.get("called_at"):
             defaults["called_at"] = timezone.now()
-        return self._sub_resource(request, "calls", LeadCallSerializer, **defaults)
+        response = self._sub_resource(request, "calls", LeadCallSerializer, **defaults)
+        if request.method == "POST" and response.status_code == status.HTTP_201_CREATED:
+            lead = self.get_object()
+            services.advance_deal_to_in_progress(lead, user=request.user, reason=" (call logged)")
+        return response
 
     @action(detail=True, methods=["get", "post"], url_path="emails")
     def emails(self, request, pk=None):
@@ -1839,17 +1870,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
             self.get_client_id(), "DEAL"
         )
         if not self.request.data.get("stage"):
-            first_stage = (
-                DealStage.objects.filter(
-                    client_id=self.get_client_id(),
-                    is_active=True,
-                    deleted_at__isnull=True,
-                )
-                .order_by("sequence", "name")
-                .first()
-            )
-            if first_stage:
-                serializer.validated_data["stage"] = first_stage.name
+            serializer.validated_data["stage"] = "Draft"
         deal = super().perform_create(serializer)
         DealActivity.objects.create(
             deal=deal, type="created", description="Deal created", actor=self.request.user
