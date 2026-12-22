@@ -36,7 +36,7 @@
 /* ~1015px viewports (QA 2026-12-04): keep every column readable and let the
    table scroll sideways inside its card instead of squeezing Title, Industry,
    Lead Owner and Created On behind the pinned Actions column. */
-.crm-leads-list { min-width: 1280px; }
+.crm-leads-list { min-width: 1380px; }
 .crm-leads-list thead th,
 .crm-leads-list tbody td { white-space: nowrap; }
 .crm-leads-list tbody td:not(:last-child) { padding-right: 16px; }

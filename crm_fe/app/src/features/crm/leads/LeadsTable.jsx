@@ -55,6 +55,76 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
   );
 }
 
+function getLeadStatusBadge(lead, stages = []) {
+  const statusRaw = String(lead?.status || "").trim();
+  const statusLower = statusRaw.toLowerCase();
+  const matchedStage = stages.find(
+    (st) =>
+      (lead?.stageId !== undefined && lead?.stageId !== null && String(st.id) === String(lead.stageId)) ||
+      (statusLower && String(st.name || "").trim().toLowerCase() === statusLower)
+  );
+  const dealStage = String(matchedStage?.dealStage || matchedStage?.deal_stage || "").trim().toLowerCase();
+
+  const isConverted = Boolean(
+    lead?.party ||
+    lead?.convertedDealId ||
+    lead?.isWon ||
+    lead?.is_won ||
+    statusLower === "converted" ||
+    statusLower === "won" ||
+    matchedStage?.isWon ||
+    matchedStage?.is_won ||
+    dealStage === "won"
+  );
+  if (isConverted) {
+    return {
+      label: "Converted",
+      badgeClass: "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+      dotClass: "bg-emerald-500 dark:bg-emerald-400",
+      title: statusRaw && statusLower !== "converted" ? `Converted (${statusRaw})` : "Converted",
+    };
+  }
+
+  const isLost = Boolean(
+    lead?.isLost ||
+    lead?.is_lost ||
+    statusLower === "lost" ||
+    matchedStage?.isLost ||
+    matchedStage?.is_lost ||
+    dealStage === "lost"
+  );
+  if (isLost) {
+    return {
+      label: "Lost",
+      badgeClass: "bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+      dotClass: "bg-rose-500 dark:bg-rose-400",
+      title: statusRaw && statusLower !== "lost" ? `Lost (${statusRaw})` : "Lost",
+    };
+  }
+
+  const isDraft =
+    dealStage === "draft" ||
+    statusLower === "" ||
+    statusLower === "draft" ||
+    statusLower === "new lead" ||
+    statusLower === "new";
+  if (isDraft) {
+    return {
+      label: "Draft",
+      badgeClass: "bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30",
+      dotClass: "bg-slate-400 dark:bg-slate-300",
+      title: statusRaw && statusLower !== "draft" ? `Draft (${statusRaw})` : "Draft",
+    };
+  }
+
+  return {
+    label: "In Progress",
+    badgeClass: "bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
+    dotClass: "bg-blue-500 dark:bg-blue-400",
+    title: statusRaw && statusLower !== "in progress" ? `In Progress (${statusRaw})` : "In Progress",
+  };
+}
+
 export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters.", footer = null }) {
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const [openMenuId, setOpenMenuId] = useState(null);
@@ -118,6 +188,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
             <tr>
               <th>{renderSortableHeader("Lead ID", "leadNumber")}</th>
               <th>{renderSortableHeader("Lead Name", "name")}</th>
+              <th>{renderSortableHeader("Status", "status")}</th>
               <th>{renderSortableHeader("Company", "company")}</th>
               <th>{renderSortableHeader("Email", "email")}</th>
               <th>{renderSortableHeader("Phone", "phone")}</th>
@@ -177,6 +248,20 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                       </div>
                     )}
                   />
+                  <td>
+                    {(() => {
+                      const statusBadge = getLeadStatusBadge(row, stages);
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusBadge.badgeClass}`}
+                          title={statusBadge.title}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusBadge.dotClass}`} />
+                          {statusBadge.label}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <EditableCell row={row} field="company" className="muted" onUpdate={onUpdateLead} canEdit={canEditLead} />
                   <EditableCell row={row} field="email" className="mail-link" onUpdate={onUpdateLead} canEdit={canEditLead} />
                   <EditableCell
@@ -312,7 +397,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={12} className="empty-row py-12 px-4 text-center">
+                <td colSpan={13} className="empty-row py-12 px-4 text-center">
                   {/* Pinned to the visible part of the scroll box, so on a phone
                       the message is not cut off by a table wider than the screen. */}
                   <div className="sticky left-4 flex flex-col items-center justify-center w-[min(calc(100vw-72px),100%)] lg:w-auto lg:mx-auto">
