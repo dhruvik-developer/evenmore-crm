@@ -2,7 +2,7 @@ import CrmKpiCard from '../common/CrmKpiCard';
 import { Link } from 'react-router-dom';
 import { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
+import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, Clock, Users, UserPlus, TrendingUp, IndianRupee, Plus } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
 import DataTable from '../../../components/ui/DataTable';
 import StatusBadge from '../../../components/ui/StatusBadge';
@@ -19,7 +19,8 @@ import { formatCurrency } from '../../../utils/currencyUtils';
 import { computeCrmKpis } from '../common/crmKpis';
 import { isTaskOpen, isTaskOverdue, normaliseTaskStatus, taskDisplayStatus, taskDueISO } from '../common/crmTaskStatus';
 import { formatDateDDMMYYYY } from '../../../utils/dateUtils';
-import { updateAllocation } from './allocation/taskAllocationStore';
+import { createAllocation, updateAllocation, useCanManageAllocations } from './allocation/taskAllocationStore';
+import AssignTaskModal from './allocation/AssignTaskModal';
 import { describeError } from '../../../services/crmSync';
 
 
@@ -70,10 +71,12 @@ export default function TasksPage() {
   }, [leads, crmTasks, deals]);
   const permissions = useAppStore((s) => s.permissions) || [];
   const canViewTasks = ['view_all_crm_tasks', 'view_own_crm_tasks', '*'].some((code) => permissions.includes(code));
+  const canManage = useCanManageAllocations();
   const [activeStatus, setActiveStatus] = useState('All');
   const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState('dueDate');
   const [sortDirection, setSortDirection] = useState('asc');
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Complete Task Modal state
   const [completeTarget, setCompleteTarget] = useState(null);
@@ -122,6 +125,52 @@ export default function TasksPage() {
 
   function handleCompleteSuccess() {
     setCompleteTarget(null);
+  }
+
+  async function handleAssignTask(data) {
+    setIsModalOpen(false);
+    try {
+      if (data.leadId) {
+        const due = data.deadline ? new Date(data.deadline) : null;
+        const hasValidDue = due && !Number.isNaN(due.getTime());
+        const pad = (n) => String(n).padStart(2, '0');
+        const dueAt = hasValidDue
+          ? `${pad(due.getDate())}/${pad(due.getMonth() + 1)}/${due.getFullYear()}, ${pad(due.getHours())}:${pad(due.getMinutes())}`
+          : undefined;
+        await useCrmStore.getState().createTask({
+          title: data.title,
+          leadId: data.leadId,
+          assigneeId: data.assigneeId,
+          department: data.department,
+          priority: data.priority,
+          status: data.status || 'Open',
+          dueDate: hasValidDue ? data.deadline : undefined,
+          description: data.description,
+          extra: {
+            ...(dueAt ? { dueAt } : {}),
+            ...(data.fileName ? { fileName: data.fileName } : {}),
+          },
+        });
+      } else {
+        const allocationStatus = data.status === 'In Progress' || data.status === 'Completed'
+          ? data.status
+          : 'Pending';
+        await createAllocation({
+          title: data.title,
+          department: data.department,
+          assigneeId: data.assigneeId,
+          priority: data.priority === 'Urgent' ? 'High' : data.priority,
+          deadline: data.deadline,
+          status: allocationStatus,
+          description: data.description,
+          fileName: data.fileName,
+        });
+      }
+      setSuccessToast('Task assigned successfully.');
+      window.setTimeout(() => setSuccessToast(''), 2500);
+    } catch (err) {
+      useAppStore.getState().showToast?.(`Task not assigned — ${describeError(err)}`);
+    }
   }
 
   function handleSort(field) {
@@ -405,6 +454,16 @@ export default function TasksPage() {
         title="CRM Tasks"
         subtitle="Track follow-ups, scheduled calls, demos, and sales milestones."
         breadcrumb={[{ label: 'CRM', to: '/crm/leads' }, { label: 'Tasks' }]}
+        actions={canManage ? (
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <Plus size={15} strokeWidth={2.5} />
+            Assign Task
+          </button>
+        ) : null}
       />
 
       <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
@@ -486,6 +545,15 @@ export default function TasksPage() {
           emptyMessage="No tasks found matching your filters."
         />
       </div>
+
+      {/* Assign Task Modal */}
+      <AssignTaskModal
+        key={isModalOpen ? 'open' : 'closed'}
+        isOpen={isModalOpen}
+        showTaskFields
+        onClose={() => setIsModalOpen(false)}
+        onSubmit={handleAssignTask}
+      />
 
       {/* Complete Task Modal */}
       <CompleteTaskModal

@@ -1,8 +1,7 @@
 import Pagination from '../../../../components/ui/Pagination';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Plus, Search, RotateCcw, Eye, Trash2, ChevronUp, ChevronDown, ChevronsUpDown, CalendarClock, ListFilter, AlertTriangle, ClipboardList, Clock, Activity, CheckCircle2, Users, BarChart3 } from 'lucide-react';
-import AssignTaskModal from './AssignTaskModal';
+import { Search, RotateCcw, Eye, Trash2, ChevronUp, ChevronDown, ChevronsUpDown, CalendarClock, ListFilter, AlertTriangle, ClipboardList, Clock, Activity, CheckCircle2, Users, BarChart3 } from 'lucide-react';
 import InfoBanner from '../../common/InfoBanner';
 import KpiCard from '../../../../components/ui/KpiCard';
 import { useAppStore } from '../../../../stores/appStore';
@@ -16,7 +15,6 @@ import {
   useAllocationTasks,
   useCanManageAllocations,
   useCanViewAllCrmTasks,
-  createAllocation,
   deleteAllocation,
   formatDeadline,
   EMPLOYEES,
@@ -133,7 +131,6 @@ export default function TaskAllocationPage() {
   const [page, setPage] = useState(saved.page || 1);
   const [sortKey, setSortKey] = useState(saved.sortKey || '');
   const [sortDir, setSortDir] = useState(saved.sortDir || 'asc');
-  const [isModalOpen, setIsModalOpen] = useState(false);
   const [deleteId, setDeleteId] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
 
@@ -214,16 +211,6 @@ export default function TaskAllocationPage() {
     setSearch('');
   }
 
-  async function handleCreate(data) {
-    setIsModalOpen(false);
-    try {
-      // The server records who assigned it and writes the first audit line.
-      await createAllocation({ ...data, status: 'Pending' });
-    } catch (err) {
-      showToast?.(`Task not assigned — ${describeError(err)}`);
-    }
-  }
-
   async function confirmDelete() {
     if (!deleteId) return;
     const id = deleteId;
@@ -252,7 +239,7 @@ export default function TaskAllocationPage() {
         subtitle={(
           <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-soft border border-border text-[11px] font-semibold text-text-secondary">{filtered.length} tasks</span>
         )}
-        actions={canManage ? (
+        actions={canManage && (canOpenCallingPools || canOpenCallingReport) ? (
           <div className="flex flex-wrap items-center gap-2">
             {canOpenCallingPools && (
               <Link to="/crm/tasks/calling-pools" className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5">
@@ -264,14 +251,6 @@ export default function TaskAllocationPage() {
                 <BarChart3 size={14} /> Calling Report
               </Link>
             )}
-            <button
-              type="button"
-              onClick={() => setIsModalOpen(true)}
-              className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
-            >
-              <Plus size={15} strokeWidth={2.5} />
-              Assign Task
-            </button>
           </div>
         ) : null}
       />
@@ -503,9 +482,6 @@ export default function TaskAllocationPage() {
           />
         </div>
       </div>
-
-      {/* Keyed so each opening starts from a blank form. */}
-      <AssignTaskModal key={isModalOpen ? 'open' : 'closed'} isOpen={isModalOpen} onClose={() => setIsModalOpen(false)} onSubmit={handleCreate} />
 
       {deleteId && (
         <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-[2px] flex items-center justify-center z-[70] p-2 sm:p-4" onClick={() => setDeleteId(null)}>
