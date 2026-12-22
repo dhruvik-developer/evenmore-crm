@@ -15,26 +15,32 @@ Coverage:
   * Approval workflow for leads/deals/tasks (merged tests_approval.py)
   * CRM setup/dashboard endpoints
 """
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
+from django.core import mail
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.test import RequestFactory, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
+from unittest import mock
 
 from apps.accounts.authentication import build_tokens
-from apps.accounts.models import Client, Plan, Role, RolePermission, Subscription, User
+from apps.accounts.models import Client, Permission, Plan, Role, RolePermission, Subscription, User, UserPermission
 from apps.accounts.permission_catalogue import seed_roles, sync_permissions
 from apps.core.exceptions import Conflict
-from apps.crm.integrations.base import verify_shared_secret_or_token
-from apps.crm.integrations.services import ensure_account_not_claimed, resolve_integration
+from apps.core.models import Notification
+from apps.crm.greetings import seed_default_templates, run_daily_greetings
+from apps.crm.integrations.base import NormalizedLead, verify_shared_secret_or_token
+from apps.crm.integrations.services import create_crm_lead, ensure_account_not_claimed, resolve_integration
 from apps.crm.models import (
-    CallingPoolConfig, Contract, ContractTemplate, Deal, Form, FormSubmission,
-    Lead, LeadCall, LeadNote, LeadQuotation, LeadSourceIntegration, LostReason,
-    MasterTask, Source, Stage, StageTask, Task, TaskAllocation, UserLocation,
+    CallingPoolConfig, Contract, ContractTemplate, Deal, DealActivity,
+    Form, FormSubmission, Lead, LeadCall, LeadNote, LeadProduct,
+    LeadQuotation, LeadSourceIntegration, LostReason, MasterTask,
+    Source, Stage, StageTask, Task, TaskAllocation, UserLocation,
+    GreetingTemplate, GreetingLog,
 )
-from apps.masters.models import Party
+from apps.masters.models import Party, PartyContact
 
 API = "/api/v1/crm"
 
@@ -90,11 +96,11 @@ class CrmBase(TestCase):
         )
         self.api = as_user(self.manager)
 
-    def post(self, path, body, api=None):
-        return (api or self.api).post(f"{API}{path}", body, format="json")
+    def post(self, path, body, api=None, format="json"):
+        return (api or self.api).post(f"{API}{path}", body, format=format)
 
-    def patch(self, path, body, api=None):
-        return (api or self.api).patch(f"{API}{path}", body, format="json")
+    def patch(self, path, body, api=None, format="json"):
+        return (api or self.api).patch(f"{API}{path}", body, format=format)
 
     def make_lead(self, name="Acme", owner=None, stage=None, **extra):
         defaults = {
@@ -535,7 +541,6 @@ class LeadIntegrationServiceTests(CrmBase):
         )
 
     def test_create_crm_lead_uses_company_when_no_name(self):
-        from apps.crm.integrations.base import NormalizedLead
         from apps.crm.integrations.services import create_crm_lead
         integ = LeadSourceIntegration.objects.create(
             client=self.tenant, provider="meta", name="Test Page",
@@ -1004,10 +1009,10 @@ class LeadAssignmentAndOwnerScopingTests(CrmBase):
     def test_manager_sees_all_team_leads_salesperson_sees_own(self):
         mine = self.make_lead("My Lead", owner=self.se1)
         theirs = self.make_lead("Their Lead", owner=self.se2)
-        mgr_ids = {r["id"] for r in self.api.get("/leads/").json()["results"]}
+        mgr_ids = {r["id"] for r in self.api.get(f"{API}/leads/").json()["results"]}
         self.assertTrue({str(mine.id), str(theirs.id)} <= mgr_ids)
 
-        se1_ids = {r["id"] for r in as_user(self.se1).get("/leads/").json()["results"]}
+        se1_ids = {r["id"] for r in as_user(self.se1).get(f"{API}/leads/").json()["results"]}
         self.assertIn(str(mine.id), se1_ids)
         self.assertNotIn(str(theirs.id), se1_ids)
 
@@ -1020,7 +1025,7 @@ class LeadAssignmentAndOwnerScopingTests(CrmBase):
         mine = self.make_lead("Mine", owner=self.se1)
         other_api = as_user(self.other_manager)
         self.assertEqual(other_api.get(f"/leads/{mine.id}/").status_code, 404)
-        ids = {r["id"] for r in other_api.get("/leads/").json()["results"]}
+        ids = {r["id"] for r in other_api.get(f"{API}/leads/").json()["results"]}
         self.assertNotIn(str(mine.id), ids)
 
 
@@ -1039,9 +1044,11 @@ class CallingPoolRoundRobinTests(CrmBase):
         from apps.crm.models import CallingPoolMember
         CallingPoolMember.objects.create(
             pool=pool, user=self.tc1, sequence=1, is_active=True, is_available=True,
+            client=self.tenant,
         )
         CallingPoolMember.objects.create(
             pool=pool, user=self.tc2, sequence=2, is_active=True, is_available=True,
+            client=self.tenant,
         )
         owners = []
         for i in range(4):
@@ -1233,19 +1240,23 @@ class LeadWebhookDedupTests(CrmBase):
 
     def test_duplicate_portal_lead_is_deduplicated(self):
         from apps.crm.integrations.services import create_crm_lead
-        from apps.crm.integrations.base import NormalizedLead
         integ = LeadSourceIntegration.objects.create(
             client=self.tenant, provider="website_lead", name="Company Website",
             external_account_id="example.com", settings={"webhook_token": "tok-web"},
             is_active=True,
         )
+        # Clean up any existing leads with this external ID
+        Lead.objects.filter(
+            client=self.tenant, source_provider="website_lead",
+            external_lead_id="WEB-999",
+        ).delete()
         lead1 = create_crm_lead(integ, NormalizedLead(
             provider="website_lead", external_lead_id="WEB-999",
-            name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
+            full_name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
         ))
         lead2 = create_crm_lead(integ, NormalizedLead(
             provider="website_lead", external_lead_id="WEB-999",
-            name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
+            full_name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
         ))
         self.assertEqual(lead1.id, lead2.id)
         self.assertEqual(
@@ -1365,6 +1376,33 @@ class ContractTests(CrmBase):
     def test_date_edit_still_validated(self):
         resp = self.patch(self.url(), {"endDate": "2025-12-31"})
         self.assertEqual(resp.status_code, 400, resp.content)
+
+    def test_customer_cannot_be_changed_after_contract_creation(self):
+        other_party = Party.objects.create(
+            client=self.tenant, code="CUST-C2", type="Customer",
+            name="Other Customer Co", email="other@contract.test",
+        )
+        # Changing customerId is rejected
+        resp = self.patch(self.url(), {"customerId": str(other_party.id)})
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.contract.refresh_from_db()
+        self.assertEqual(self.contract.party_id, self.party.id)
+
+        # Changing customerName is rejected
+        resp = self.patch(self.url(), {"customerName": "Different Name"})
+        self.assertEqual(resp.status_code, 400, resp.content)
+        self.contract.refresh_from_db()
+        self.assertNotEqual(self.contract.customer_name, "Different Name")
+
+        # Updating other fields (even resending the unchanged customer) succeeds
+        resp = self.patch(self.url(), {
+            "customerId": str(self.party.id),
+            "customerName": self.party.name,
+            "description": "Updated scope",
+        })
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.contract.refresh_from_db()
+        self.assertEqual(self.contract.description, "Updated scope")
 
     def test_workflow_status_accepts_closed(self):
         resp = self.post(self.url("workflow-status/"), {"status": "Closed"})
@@ -1679,7 +1717,6 @@ class GreetingTemplateTests(TestCase):
 
     def test_selected_recipients_auto_forward_and_already_sent_flag(self):
         from apps.accounts.models import Role, RolePermission
-        from apps.masters.models import Party, PartyContact
 
         api = APIClient()
         api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(self.employee)['access']}")

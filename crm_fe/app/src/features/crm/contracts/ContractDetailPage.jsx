@@ -14,7 +14,6 @@ import { describeError, pullDealActivities } from '../../../services/crmSync';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
 import { api, resolveFileUrl } from '../../../services/api';
 import { useCrmStore } from '../../../stores/crmStore';
-import { useERP } from '../../../context/ERPContext';
 import {
   captureContractSignature,
   updateContractWorkflowStatus,
@@ -133,7 +132,6 @@ export default function ContractDetailPage() {
   // Matches ContractViewSet.permission_map["write"]: manage_contracts OR manage_deals.
   const canManageContracts = hasPermission('manage_contracts') || hasPermission('manage_deals');
   const moreMenuRef = useRef(null);
-  const { customers: erpCustomers = [] } = useERP();
   const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
   const [record, setRecord] = useState({ contract: null, deal: null, loading: true });
   const [tab, setTab] = useState('Overview');
@@ -440,19 +438,6 @@ export default function ContractDetailPage() {
   }, [dealActivities, contract]);
   const relatedCount = Number(Boolean(contract?.customer)) + Number(Boolean(deal)) + Number(deal?.leadId != null);
 
-  const availableCustomers = useMemo(() => {
-    const map = new Map();
-    (erpCustomers || []).forEach((c) => {
-      const name = c.name || c.companyName || c.company || '';
-      if (name) map.set(name.toLowerCase(), { id: c.id, name, code: c.code || c.customerCode || '' });
-    });
-    const cName = record?.contract?.customer || form?.customer || '';
-    if (cName && !map.has(cName.toLowerCase())) {
-      map.set(cName.toLowerCase(), { id: record?.contract?.customerId || '', name: cName, code: '' });
-    }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [erpCustomers, record, form?.customer]);
-
   const tabs = useMemo(() => [
     { name: 'Overview' },
     { name: 'Documents', count: attachments.length },
@@ -473,7 +458,7 @@ export default function ContractDetailPage() {
   function openEdit() {
     setFormError('');
     setForm({
-      customer: contract.customer || '', contractType: contract.contractType || '',
+      contractType: contract.contractType || '',
       amount: contract.amount ?? '', startDate: contract.startDate || '', endDate: contract.endDate || '',
       template: contract.template || '', description: contract.description || '',
       terms: contract.terms || '', status: contract.status || 'Active',
@@ -1070,16 +1055,16 @@ export default function ContractDetailPage() {
               </select>
             </label>
             <label className="space-y-1.5 font-semibold text-slate-600">
-              Customer *
-              <select required value={form.customerId || form.customer || ''} onChange={(e) => {
-                const val = e.target.value;
-                const found = availableCustomers.find((c) => String(c.id) === val || c.name === val);
-                setForm({ ...form, customer: found ? found.name : val, customerId: found ? found.id : (form.customerId || '') });
-              }} className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
-                <option value="">Select customer</option>
-                {availableCustomers.map((cust) => <option key={cust.id || cust.name} value={cust.id || cust.name}>{cust.name}{cust.code ? ` (${cust.code})` : ''}</option>)}
-              </select>
-
+              Customer
+              <input
+                type="text"
+                readOnly
+                value={contract.customer || ''}
+                className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs bg-slate-50 text-slate-500 outline-none cursor-not-allowed"
+              />
+              <span className="block text-[11px] font-normal text-slate-400">
+                Customer cannot be changed after creation. Create a new contract for this lead instead.
+              </span>
             </label>
             <label className="space-y-1.5 font-semibold text-slate-600">
               Contract Value *

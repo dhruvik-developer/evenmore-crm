@@ -157,8 +157,14 @@ export async function createContract(input = {}) {
 export async function updateContract(dealId, contractId, patch = {}) {
   const current = useCrmStore.getState().contracts.find((item) => sameId(item.id, contractId));
   if (!current) throw new Error('Contract was not found.');
+  if (patch.customerId !== undefined && !sameId(patch.customerId, current.customerId)) {
+    throw new Error('Customer cannot be changed after a contract is created. Create a new contract for this lead instead.');
+  }
+  if (patch.customer !== undefined && String(patch.customer ?? '').trim() !== String(current.customer || '').trim()) {
+    throw new Error('Customer cannot be changed after a contract is created. Create a new contract for this lead instead.');
+  }
   const updates = {};
-  for (const field of ['customer', 'contractType', 'description', 'terms', 'template', 'status']) {
+  for (const field of ['contractType', 'description', 'terms', 'template', 'status']) {
     if (patch[field] !== undefined) updates[field] = typeof patch[field] === 'string' ? patch[field].trim() : patch[field];
   }
   if (patch.amount !== undefined) updates.amount = cleanAmount(patch.amount);
@@ -169,7 +175,6 @@ export async function updateContract(dealId, contractId, patch = {}) {
   const next = { ...current, ...updates };
   // Validate only what this patch edits: a status-only transition such as
   // { status: 'Closed' } must not fail on unrelated (possibly legacy) fields.
-  if ('customer' in updates && !next.customer) throw new Error('Customer is required.');
   if ('contractType' in updates && !next.contractType) throw new Error('Select a contract type.');
   if ('startDate' in updates || 'endDate' in updates) assertContractDates(next.startDate, next.endDate);
   const saved = await useCrmStore.getState().updateRecord('contracts', contractId, updates);

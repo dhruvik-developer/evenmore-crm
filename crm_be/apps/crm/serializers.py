@@ -1236,11 +1236,30 @@ class ContractSerializer(BaseModelSerializer):
     def validate(self, attrs):
         """``assertContractDates`` moved server-side (api.md §9.5).
 
-        Only checked when the request touches a date: a status-only PATCH
-        (``{"status": "Closed"}``) must not fail on a legacy row whose stored
-        dates predate this rule."""
-        if self.instance is not None and "start_date" not in attrs and "end_date" not in attrs:
-            return attrs
+        Once a contract is created, its customer cannot be changed -- users
+        must create a new contract for the lead instead.
+
+        Date order is only checked when the request touches a date: a
+        status-only PATCH (``{"status": "Closed"}``) must not fail on a legacy
+        row whose stored dates predate this rule."""
+        if self.instance is not None:
+            if "party" in attrs and attrs["party"] != self.instance.party:
+                raise serializers.ValidationError(
+                    {"customerId": ["Customer cannot be changed after a contract is created. Create a new contract for this lead instead."]}
+                )
+            if "customer_name" in attrs:
+                existing_name = (
+                    self.instance.customer_name
+                    or (self.instance.party.name if self.instance.party_id else "")
+                    or ""
+                ).strip()
+                incoming_name = (attrs["customer_name"] or "").strip()
+                if incoming_name != existing_name:
+                    raise serializers.ValidationError(
+                        {"customerName": ["Customer cannot be changed after a contract is created. Create a new contract for this lead instead."]}
+                    )
+            if "start_date" not in attrs and "end_date" not in attrs:
+                return attrs
         start = attrs.get("start_date") or getattr(self.instance, "start_date", None)
         end = attrs.get("end_date") or getattr(self.instance, "end_date", None)
         if start and end and end <= start:
@@ -1487,6 +1506,21 @@ class GreetingTemplateSerializer(BaseModelSerializer):
         if value is not None and value < timezone.localdate():
             raise serializers.ValidationError("Celebration date cannot be in the past.")
         return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        audience = attrs.get("audience", getattr(self.instance, "audience", None))
+        channel = attrs.get("channel", getattr(self.instance, "channel", None))
+        if audience == "customer" and channel == "in_app":
+            raise serializers.ValidationError(
+                {
+                    "channel": (
+                        "In-app notifications are only available for employees. "
+                        "Select Email or Email & In-App for customer greetings."
+                    )
+                }
+            )
+        return attrs
 
 
 class GreetingLogSerializer(BaseModelSerializer):
