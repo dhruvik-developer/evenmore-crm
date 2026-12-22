@@ -197,7 +197,7 @@ export default function PartiesPage() {
               </tbody>
             </table>
           </div>
-          <div className="border-t border-border px-3 py-2">
+          <div className="border-t border-border-subtle px-3">
             <Pagination
               total={filtered.length}
               page={safePage}

@@ -5857,7 +5857,7 @@ html.dark select option,
 }
 
 /* DataTable footer (pagination) */
-.data-table-footer { padding: 6px 12px; }
+.data-table-footer { padding: 0 12px; }
 
 .empty-state {
   display: flex;

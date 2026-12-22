@@ -1655,7 +1655,7 @@ export default function DealsPage() {
             </table>
           </div>
           {filteredDeals.length > 0 && (
-            <div className="border-t border-slate-200 bg-slate-50 px-4 py-2">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filteredDeals.length}
                 page={listPage}

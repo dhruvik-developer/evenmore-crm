@@ -1348,7 +1348,7 @@ export default function SuperAdminTenantsPage() {
             </tbody>
           </table>
         </div>
-        <div className="border-t border-border-subtle px-4 py-2">
+        <div className="border-t border-border-subtle px-3">
           <Pagination
             total={totalTenants}
             page={page}

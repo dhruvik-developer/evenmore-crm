@@ -301,7 +301,7 @@ export function SuperAdminUsersPage() {
             </tbody>
           </table>
         </div>
-        <div className="border-t border-border-subtle px-4 py-2">
+        <div className="border-t border-border-subtle px-3">
           <Pagination
             total={totalUsers}
             page={page}
@@ -615,7 +615,7 @@ export function SuperAdminLeadsPage() {
                         </tbody>
                       </table>
                     </div>
-                    <div className="border-t border-border-subtle px-4 py-2">
+                    <div className="border-t border-border-subtle px-3">
                       <Pagination
                         total={group.leads.length}
                         page={safeTenantPage}
@@ -651,7 +651,7 @@ export function SuperAdminLeadsPage() {
               </tbody>
             </table>
           </div>
-          <div className="border-t border-border-subtle px-4 py-2">
+          <div className="border-t border-border-subtle px-3">
             <Pagination
               total={totalLeads}
               page={flatPage}

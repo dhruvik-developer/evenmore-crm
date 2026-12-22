@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
 import KpiCard from '../../components/ui/KpiCard';
+import Pagination from '../../components/ui/Pagination';
 import { hrmsApi } from '../../services/hrmsApi';
 import { useAppStore } from '../../stores/appStore';
 import { describeError } from '../../services/resourceSync';
@@ -51,6 +52,8 @@ export default function AttendanceReportPage() {
   const [rows, setRows] = useState([]);
   const [aggregates, setAggregates] = useState({});
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   // Every department seen so far, so filtering by one department does not
   // collapse the dropdown down to just that department.
   const [knownDepartments, setKnownDepartments] = useState([]);
@@ -97,6 +100,16 @@ export default function AttendanceReportPage() {
     if (department) set.add(department);
     return Array.from(set).sort();
   }, [knownDepartments, department]);
+
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageRows = useMemo(
+    () => rows.slice((safePage - 1) * pageSize, safePage * pageSize),
+    [rows, safePage, pageSize],
+  );
+
+  useEffect(() => { setPage(1); }, [fromDate, toDate, department, search, pageSize]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const [exporting, setExporting] = useState('');
 
@@ -290,7 +303,7 @@ export default function AttendanceReportPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((r) => (
+                pageRows.map((r) => (
                   <tr key={r.userId} className="hover:bg-black/[0.02]">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-text">{r.employeeName}</p>
@@ -322,6 +335,17 @@ export default function AttendanceReportPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="border-t border-border-subtle px-3">
+          <Pagination
+            total={rows.length}
+            page={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 50, 100]}
+            onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+            onChange={setPage}
+          />
         </div>
       </div>
     </section>

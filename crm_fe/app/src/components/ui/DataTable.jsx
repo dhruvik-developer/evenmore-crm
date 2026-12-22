@@ -458,7 +458,7 @@ export function DataTable({
 
       {/* Pagination Footer */}
       {showPagination && sorted.length > 0 && (
-        <div className="data-table-footer border-t border-border bg-card-alt">
+        <div className="data-table-footer border-t border-border-subtle bg-card">
           <Pagination
             total={sorted.length}
             page={page}

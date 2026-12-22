@@ -471,7 +471,7 @@ export default function TaskAllocationPage() {
         </div>
         <p className="table-scroll-hint">Scroll sideways to see every column.</p>
 
-        <div className="border-t border-slate-100 bg-slate-50/50">
+        <div className="border-t border-border-subtle px-3">
           <Pagination
             total={filtered.length}
             page={safePage}

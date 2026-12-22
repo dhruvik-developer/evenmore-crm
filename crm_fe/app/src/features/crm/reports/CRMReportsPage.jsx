@@ -233,7 +233,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
             </table>
           </div>
           {rows.length > 0 && (
-            <div className="border-t border-border bg-card-alt px-3 py-1">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={rows.length}
                 page={page}
@@ -905,27 +905,39 @@ export default function CRMReportsPage() {
             <CrmKpiCard
               label="Total Won Deals"
               value={attribution?.total_won_count ?? '0'}
-              helper="Decided closed-won transactions"
-              tone="positive"
-            />
+              icon={Trophy}
+              tone="emerald"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">Decided closed-won transactions</div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Won Revenue"
               value={formatINR(attribution?.total_won_value ?? 0)}
-              helper="Total closed-won contract value"
-              tone="positive"
-            />
+              symbol={tenantCurrencySymbol()}
+              tone="teal"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">Total closed-won contract value</div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Top Performing Rep"
               value={attribution?.by_rep?.[0]?.rep || '—'}
-              helper={attribution?.by_rep?.[0] ? `${formatINR(attribution.by_rep[0].value)} won` : 'No data'}
-              tone="neutral"
-            />
+              icon={UserCheck}
+              tone="blue"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">
+                {attribution?.by_rep?.[0] ? `${formatINR(attribution.by_rep[0].value)} won` : 'No data'}
+              </div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Top Lead Source"
               value={attribution?.by_source?.[0]?.source || '—'}
-              helper={attribution?.by_source?.[0] ? `${formatINR(attribution.by_source[0].value)} won` : 'No data'}
-              tone="neutral"
-            />
+              icon={Globe}
+              tone="purple"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">
+                {attribution?.by_source?.[0] ? `${formatINR(attribution.by_source[0].value)} won` : 'No data'}
+              </div>
+            </CrmKpiCard>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">

@@ -650,7 +650,7 @@ export default function SupportTicketsPage() {
                 </div>
               ))}
             </div>
-            <div className="border-t border-border px-2 py-1">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filteredTickets.length}
                 page={safePage}
@@ -724,21 +724,6 @@ export default function SupportTicketsPage() {
                     {selectedTicket.message}
                   </div>
                 </div>
-
-                {selectedTicket.page_url && (
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1">Context Page URL</label>
-                    <a
-                      href={selectedTicket.page_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-xs text-blue-600 hover:underline flex items-center gap-1.5 truncate"
-                    >
-                      <ExternalLink size={12} className="shrink-0" />
-                      <span className="truncate">{selectedTicket.page_url}</span>
-                    </a>
-                  </div>
-                )}
 
                 <div className="pt-2 border-t border-border">
                   <label className="text-xs font-bold text-slate-700 block mb-1">

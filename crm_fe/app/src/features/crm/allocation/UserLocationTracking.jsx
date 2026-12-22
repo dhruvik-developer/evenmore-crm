@@ -734,7 +734,7 @@ export default function UserLocationTracking() {
                 </tbody>
               </table>
             </div>
-            <div className="border-t border-slate-100">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filtered.length}
                 page={safePage}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
+import Pagination from '../../components/ui/Pagination';
 import { useAppStore } from '../../stores/appStore';
 import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { fetchCustomFields, createCustomField, deleteCustomField } from '../../services/upgradeService';
@@ -45,6 +46,10 @@ export default function CustomFieldsPage() {
   const [loading, setLoading] = useState(false);
   const [selectedEntity, setSelectedEntity] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => { setPage(1); }, [selectedEntity, searchTerm, pageSize]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
@@ -278,7 +283,7 @@ export default function CustomFieldsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredFields.map((f) => {
+                {filteredFields.slice((Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize))) - 1) * pageSize, Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize))) * pageSize).map((f) => {
                   const typeObj = FIELD_TYPES.find((t) => t.value === (f.field_type || f.fieldType)) || FIELD_TYPES[0];
                   const Icon = typeObj.icon;
                   const opts = Array.isArray(f.options) ? f.options.join(', ') : f.options;
@@ -336,6 +341,19 @@ export default function CustomFieldsPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {filteredFields.length > 0 && (
+          <div className="border-t border-border-subtle px-3">
+            <Pagination
+              total={filteredFields.length}
+              page={Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize)))}
+              pageSize={pageSize}
+              pageSizeOptions={[10, 20, 50, 100]}
+              onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+              onChange={setPage}
+            />
           </div>
         )}
       </div>

@@ -504,7 +504,7 @@ export function ProductsPage() {
                 </tbody>
               </table>
               </div>
-              <div className="border-t border-border bg-card px-3 py-2">
+              <div className="border-t border-border-subtle px-3">
                 <Pagination
                   total={filteredCategories.length}
                   page={categoryPage}
@@ -593,7 +593,7 @@ export function ProductsPage() {
             </table>
           </div>
           {filteredProducts.length > 0 && (
-            <div className="border-t border-border bg-card px-3 py-2">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filteredProducts.length}
                 page={productPage}

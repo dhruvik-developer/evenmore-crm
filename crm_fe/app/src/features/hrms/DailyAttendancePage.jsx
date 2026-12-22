@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
 import KpiCard from '../../components/ui/KpiCard';
+import Pagination from '../../components/ui/Pagination';
 import { hrmsApi } from '../../services/hrmsApi';
 import { useAppStore } from '../../stores/appStore';
 import { canUse, isTenantAdmin } from '../../utils/navAccess';
@@ -130,6 +131,8 @@ export default function DailyAttendancePage() {
   const [dateFilter, setDateFilter] = useState(todayISO);
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [staffList, setStaffList] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -376,6 +379,13 @@ export default function DailyAttendancePage() {
       setSavingModal(false);
     }
   };
+
+  const totalPages = Math.max(1, Math.ceil(records.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageRecords = records.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useEffect(() => { setPage(1); }, [dateFilter, statusFilter, search, pageSize]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const isCheckedIn = Boolean(todayRecord?.checkIn);
   const isCheckedOut = Boolean(todayRecord?.checkOut);
@@ -632,7 +642,7 @@ export default function DailyAttendancePage() {
                   </td>
                 </tr>
               ) : (
-                records.map((row) => (
+                pageRecords.map((row) => (
                   <tr key={row.id} className="hover:bg-black/[0.02]">
                     <td className="px-4 py-3">
                       <p className="font-semibold text-text">{row.employeeName}</p>
@@ -683,6 +693,17 @@ export default function DailyAttendancePage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="border-t border-border-subtle px-3">
+          <Pagination
+            total={records.length}
+            page={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 50, 100]}
+            onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+            onChange={setPage}
+          />
         </div>
       </div>
 

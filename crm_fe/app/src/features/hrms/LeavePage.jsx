@@ -9,6 +9,7 @@ import {
   Edit2,
 } from 'lucide-react';
 import PageHeader from '../../components/ui/PageHeader';
+import Pagination from '../../components/ui/Pagination';
 import { hrmsApi } from '../../services/hrmsApi';
 import { useAppStore } from '../../stores/appStore';
 import { canUse } from '../../utils/navAccess';
@@ -64,6 +65,8 @@ export default function LeavePage() {
   const [leaveTypes, setLeaveTypes] = useState([]);
   const [balances, setBalances] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [applyOpen, setApplyOpen] = useState(false);
   const [applyForm, setApplyForm] = useState({
@@ -119,6 +122,13 @@ export default function LeavePage() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const totalPages = Math.max(1, Math.ceil(leaves.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageLeaves = leaves.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useEffect(() => { setPage(1); }, [statusFilter, pageSize]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const handleApplyLeave = async (e) => {
     e.preventDefault();
@@ -335,8 +345,9 @@ export default function LeavePage() {
 
       {/* Tab Content */}
       {tab === 'requests' ? (
-        <div className="bg-card border border-border rounded-2xl shadow-sm overflow-x-auto">
-          <table className="w-full text-left text-xs">
+        <div className="bg-card border border-border rounded-2xl shadow-sm overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
             <thead className="bg-black/[0.02] border-b border-border text-muted uppercase text-[11px]">
               <tr>
                 <th className="px-4 py-3 font-semibold">Staff</th>
@@ -362,7 +373,7 @@ export default function LeavePage() {
                   </td>
                 </tr>
               ) : (
-                leaves.map((row) => {
+                pageLeaves.map((row) => {
                   const isOwn = row.userId === currentUser?.id;
                   return (
                     <tr key={row.id} className="hover:bg-black/[0.02]">
@@ -431,7 +442,19 @@ export default function LeavePage() {
                 })
               )}
             </tbody>
-          </table>
+            </table>
+          </div>
+
+          <div className="border-t border-border-subtle px-3">
+            <Pagination
+              total={leaves.length}
+              page={safePage}
+              pageSize={pageSize}
+              pageSizeOptions={[10, 20, 50, 100]}
+              onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+              onChange={setPage}
+            />
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">

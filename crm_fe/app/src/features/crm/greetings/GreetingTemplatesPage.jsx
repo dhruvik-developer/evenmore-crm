@@ -1033,7 +1033,7 @@ export default function GreetingTemplatesPage() {
                 </div>
               ))}
             </div>
-            <div className="bg-white border border-slate-200 rounded-xl px-3 py-2">
+            <div className="bg-card border border-border rounded-xl px-3">
               <Pagination
                 total={filteredTemplates.length}
                 page={templatePage}
@@ -1149,7 +1149,7 @@ export default function GreetingTemplatesPage() {
               </tbody>
             </table>
             </div>
-            <div className="border-t border-slate-200 px-3 py-2">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={celebrations.length}
                 page={celebrationPage}
@@ -1301,7 +1301,7 @@ export default function GreetingTemplatesPage() {
               </tbody>
             </table>
             </div>
-            <div className="border-t border-slate-200 px-3 py-2">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filteredLogs.length}
                 page={logPage}

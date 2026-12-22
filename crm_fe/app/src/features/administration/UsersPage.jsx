@@ -1184,7 +1184,7 @@ export function UsersPage() {
           )}
 
           {/* ── Footer / Pagination ─────────────────────────────── */}
-          <div className="bg-white border border-slate-200 rounded-2xl">
+          <div className="bg-card border border-border rounded-2xl px-3">
             <Pagination
               total={filteredUsers.length}
               page={currentPage}

@@ -447,7 +447,7 @@ export default function ContractsPage() {
         )}
 
         {filtered.length > 0 && (
-          <div className="border-t border-border-subtle mt-3 pt-1">
+          <div className="border-t border-border-subtle px-3">
             <Pagination
               total={filtered.length}
               page={safePage}

@@ -483,7 +483,7 @@ export default function LeadFormsManager({
           </div>
         )}
 
-        <div className="mt-3 border-t border-border-subtle pt-2">
+        <div className="border-t border-border-subtle px-3">
           <Pagination
             total={filteredForms.length}
             page={page}

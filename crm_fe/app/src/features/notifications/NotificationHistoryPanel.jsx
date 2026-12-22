@@ -225,7 +225,7 @@ export default function NotificationHistoryPanel() {
       </div>
 
       {state.count > 0 && (
-        <div className="bg-card border border-border rounded-xl px-3 py-2">
+        <div className="bg-card border border-border rounded-xl px-3">
           <Pagination
             total={state.count}
             page={page}

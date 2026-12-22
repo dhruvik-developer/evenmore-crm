@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, ClipboardList, Clock, Download, RotateCcw, Search, Settings2 } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
 import KpiCard from '../../../components/ui/KpiCard';
+import Pagination from '../../../components/ui/Pagination';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { describeError } from '../../../services/crmSync';
@@ -31,6 +32,8 @@ export default function CallingReportPage() {
   const [data, setData] = useState({ results: [], totals: {} });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   useEffect(() => {
     listCallingPools().then((body) => setPools(body?.results || [])).catch(() => setPools([]));
@@ -50,6 +53,13 @@ export default function CallingReportPage() {
   }, [filters]);
 
   useEffect(() => { load(); }, [load]);
+
+  const totalPages = Math.max(1, Math.ceil(data.results.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const pageResults = data.results.slice((safePage - 1) * pageSize, safePage * pageSize);
+
+  useEffect(() => { setPage(1); }, [filters, pageSize]);
+  useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
 
   const totals = data.totals || {};
 
@@ -158,7 +168,7 @@ export default function CallingReportPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {data.results.map((row) => (
+              {pageResults.map((row) => (
                 <tr key={row.userId || 'unassigned'} className="hover:bg-card-hover">
                   <td className="px-4 py-2.5 font-semibold text-text">{row.employee}</td>
                   <td className="px-4 py-2.5 text-right tabular-nums">{row.allocated}</td>
@@ -173,6 +183,17 @@ export default function CallingReportPage() {
               )}
             </tbody>
           </table>
+        </div>
+
+        <div className="border-t border-border-subtle px-3">
+          <Pagination
+            total={data.results.length}
+            page={safePage}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 20, 50, 100]}
+            onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+            onChange={setPage}
+          />
         </div>
       </div>
     </section>

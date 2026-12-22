@@ -852,7 +852,7 @@ export default function LeadsPage() {
                 onAddNote={openNotes}
                 onOpenLead={openLeadDetails}
               />
-              <div className="table-card pager-wrap" style={{ marginTop: 10 }}>
+              <div className="table-card pager-wrap px-3" style={{ marginTop: 10 }}>
                 <Pagination
                   total={rows.length}
                   page={page}
@@ -896,7 +896,7 @@ export default function LeadsPage() {
                 canEditLead={canEditLead}
                 canDeleteLead={canDeleteLead}
               />
-              <div className="table-card pager-wrap" style={{ marginTop: 10 }}>
+              <div className="table-card pager-wrap px-3" style={{ marginTop: 10 }}>
                 <Pagination
                   total={rows.length}
                   page={page}
