@@ -51,6 +51,10 @@ export default function AssignTaskModal({ isOpen, initial, showTaskFields = fals
       setError('Task title is required.');
       return;
     }
+    if (showTaskFields && !form.leadId) {
+      setError('Please select a related lead.');
+      return;
+    }
     if (!form.assigneeId) {
       setError('Please select an employee.');
       return;
@@ -58,7 +62,7 @@ export default function AssignTaskModal({ isOpen, initial, showTaskFields = fals
     setError('');
     onSubmit({
       title: form.title.trim(),
-      ...(showTaskFields ? { leadId: form.leadId || null, status: form.status } : {}),
+      ...(showTaskFields ? { leadId: form.leadId, status: form.status } : {}),
       department: form.department === 'Any' ? assigneeDept(form.assigneeId) : form.department,
       assigneeId: form.assigneeId,
       priority: form.priority,
@@ -101,20 +105,20 @@ export default function AssignTaskModal({ isOpen, initial, showTaskFields = fals
           {showTaskFields && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Related Lead</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Related Lead<span className="text-rose-500">*</span></label>
                 <select
                   value={form.leadId}
                   onChange={(e) => update('leadId', e.target.value)}
                   className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
                 >
-                  <option value="">None (General Task)</option>
+                  <option value="">Select lead</option>
                   {leads.map((lead) => (
                     <option key={lead.id} value={lead.id}>
                       {lead.leadNumber ? `${lead.leadNumber} — ` : ''}{lead.name || lead.company || 'Unnamed Lead'}
                     </option>
                   ))}
                 </select>
-                <p className="text-[11px] text-slate-400 mt-1">Optional — link to a lead for Lead ID.</p>
+                <p className="text-[11px] text-slate-400 mt-1">Required — link to a lead for Lead ID.</p>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1.5">Status</label>
