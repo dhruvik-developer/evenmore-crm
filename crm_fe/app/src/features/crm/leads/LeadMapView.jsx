@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  ChevronLeft,
-  ChevronRight,
   ChevronsUpDown,
   Mail,
   MapPin,
@@ -10,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import LeadAvatar from "./LeadAvatar";
+import { Pagination } from "../../../components/ui/Pagination";
 
 import { formatCurrency } from "../../../utils/currencyUtils";
 
@@ -61,12 +60,11 @@ export default function LeadMapView({
 }) {
   const [activeLeadId, setActiveLeadId] = useState(rows[0]?.id ?? null);
   const [listPage, setListPage] = useState(1);
+  const [listPageSize, setListPageSize] = useState(8);
   const [mapMode, setMapMode] = useState("map");
   const [zoom, setZoom] = useState(1);
   const [sortMode, setSortMode] = useState(0);
   const [detailClosedId, setDetailClosedId] = useState(null);
-
-  const LIST_PAGE_SIZE = 8;
 
   useEffect(() => {
     if (!rows.some((row) => row.id === activeLeadId)) {
@@ -100,13 +98,9 @@ export default function LeadMapView({
     return list;
   }, [rows, sortMode]);
 
-  const totalListPages = Math.max(1, Math.ceil(sortedRows.length / LIST_PAGE_SIZE));
+  const totalListPages = Math.max(1, Math.ceil(sortedRows.length / listPageSize));
   const safeListPage = Math.min(listPage, totalListPages);
-  const pagedRows = sortedRows.slice((safeListPage - 1) * LIST_PAGE_SIZE, safeListPage * LIST_PAGE_SIZE);
-  const listPageNumbers = [];
-  for (let p = Math.max(1, safeListPage - 1); p <= Math.min(totalListPages, safeListPage + 1); p += 1) {
-    listPageNumbers.push(p);
-  }
+  const pagedRows = sortedRows.slice((safeListPage - 1) * listPageSize, safeListPage * listPageSize);
 
   const showDetailPane = Boolean(activeLead) && detailClosedId !== activeLead.id;
   const pinnedRows = rows
@@ -161,49 +155,19 @@ export default function LeadMapView({
             ))}
           </div>
 
-          <div className="leads-map-pagination">
-            <button
-              type="button"
-              className="page-nav"
-              aria-label="Previous page"
-              disabled={safeListPage <= 1}
-              onClick={() => setListPage((p) => Math.max(1, p - 1))}
-            >
-              <ChevronLeft size={15} />
-            </button>
-            {listPageNumbers[0] > 1 && (
-              <>
-                <button type="button" className="page-num" onClick={() => setListPage(1)}>1</button>
-                {listPageNumbers[0] > 2 && <span>...</span>}
-              </>
-            )}
-            {listPageNumbers.map((p) => (
-              <button
-                key={p}
-                type="button"
-                className={`page-num${p === safeListPage ? " active" : ""}`}
-                onClick={() => setListPage(p)}
-              >
-                {p}
-              </button>
-            ))}
-            {listPageNumbers[listPageNumbers.length - 1] < totalListPages && (
-              <>
-                {listPageNumbers[listPageNumbers.length - 1] < totalListPages - 1 && <span>...</span>}
-                <button type="button" className="page-num" onClick={() => setListPage(totalListPages)}>
-                  {totalListPages}
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              className="page-nav"
-              aria-label="Next page"
-              disabled={safeListPage >= totalListPages}
-              onClick={() => setListPage((p) => Math.min(totalListPages, p + 1))}
-            >
-              <ChevronRight size={15} />
-            </button>
+          <div className="border-t border-border px-3 py-2 bg-card">
+            <Pagination
+              compact
+              total={sortedRows.length}
+              page={safeListPage}
+              pageSize={listPageSize}
+              pageSizeOptions={[8, 10, 20, 50]}
+              onPageSizeChange={(newSize) => {
+                setListPageSize(newSize);
+                setListPage(1);
+              }}
+              onChange={setListPage}
+            />
           </div>
         </aside>
 

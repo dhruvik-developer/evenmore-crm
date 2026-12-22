@@ -6,8 +6,9 @@ import { onRealtime } from '../../services/realtime';
 import { fetchNotificationHistory, markAllRead, markNotificationRead, markNotificationUnread } from './notificationApi';
 import { NOTIFICATION_MODULES, routeForNotification } from './notificationRoutes';
 import { useNotificationFeed } from './useNotifications';
+import { Pagination } from '../../components/ui/Pagination';
 
-const PAGE_SIZE = 25;
+const DEFAULT_PAGE_SIZE = 25;
 
 function formatWhen(value) {
   if (!value) return '';
@@ -30,13 +31,14 @@ export default function NotificationHistoryPanel() {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [state, setState] = useState({ rows: [], count: 0, aggregates: {}, loading: true, error: null });
 
   const load = useCallback(async () => {
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const body = await fetchNotificationHistory({
-        page, pageSize: PAGE_SIZE, module, unread: readState, search: search.trim(), dateFrom, dateTo,
+        page, pageSize, module, unread: readState, search: search.trim(), dateFrom, dateTo,
       });
       setState({
         rows: body?.results || [],
@@ -48,7 +50,7 @@ export default function NotificationHistoryPanel() {
     } catch (err) {
       setState((s) => ({ ...s, loading: false, error: err?.message || 'Could not load notifications.' }));
     }
-  }, [page, module, readState, search, dateFrom, dateTo]);
+  }, [page, pageSize, module, readState, search, dateFrom, dateTo]);
 
   useEffect(() => {
     const timer = setTimeout(load, search ? 300 : 0);
@@ -94,7 +96,6 @@ export default function NotificationHistoryPanel() {
     }
   };
 
-  const pages = Math.max(1, Math.ceil(state.count / PAGE_SIZE));
   const byModule = state.aggregates.byModule || {};
   const resetPage = (setter) => (value) => { setter(value); setPage(1); };
 
@@ -223,11 +224,19 @@ export default function NotificationHistoryPanel() {
         })}
       </div>
 
-      {pages > 1 && (
-        <div className="flex items-center justify-end gap-2 text-xs">
-          <button type="button" className="btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</button>
-          <span className="text-muted">Page {page} of {pages}</span>
-          <button type="button" className="btn-outline btn-sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Next</button>
+      {state.count > 0 && (
+        <div className="bg-card border border-border rounded-xl px-3 py-2">
+          <Pagination
+            total={state.count}
+            page={page}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50, 100]}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setPage(1);
+            }}
+            onChange={setPage}
+          />
         </div>
       )}
     </div>

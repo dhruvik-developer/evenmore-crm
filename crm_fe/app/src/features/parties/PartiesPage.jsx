@@ -3,6 +3,7 @@ import { Building2, Edit2, Mail, Phone, Plus, Search } from 'lucide-react';
 import { PageHeader } from '../../components/common/PageHeader';
 import { PartyWizardModal } from '../../components/common/PartyWizardModal';
 import { Button } from '../../components/ui/Button';
+import { Pagination } from '../../components/ui/Pagination';
 import { partiesService } from '../../services/domainServices';
 import { describeError } from '../../services/resourceSync';
 import { useAppStore } from '../../stores/appStore';
@@ -59,8 +60,6 @@ export default function PartiesPage() {
     () => filtered.slice((safePage - 1) * perPage, safePage * perPage),
     [filtered, safePage, perPage]
   );
-  const fromIdx = filtered.length === 0 ? 0 : (safePage - 1) * perPage + 1;
-  const toIdx = Math.min(safePage * perPage, filtered.length);
 
   const handleSave = async (payload) => {
     try {
@@ -198,45 +197,18 @@ export default function PartiesPage() {
               </tbody>
             </table>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-border bg-soft/40 text-xs text-text-secondary">
-            <div className="flex items-center gap-3">
-              <span>
-                {fromIdx}–{toIdx} of {filtered.length} records
-              </span>
-              <label className="inline-flex items-center gap-1.5">
-                <span>Per page:</span>
-                <select
-                  value={perPage}
-                  onChange={(e) => setPerPage(Number(e.target.value))}
-                  className="h-7 rounded-lg border border-border bg-bg px-2 text-xs text-text focus:outline-none"
-                >
-                  {[10, 25, 50, 100].map((size) => (
-                    <option key={size} value={size}>{size}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={safePage <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="h-7 px-2.5 rounded-lg border border-border bg-bg text-xs font-medium text-text hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              >
-                Prev
-              </button>
-              <span className="px-2 font-semibold text-text">
-                {safePage} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={safePage >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="h-7 px-2.5 rounded-lg border border-border bg-bg text-xs font-medium text-text hover:bg-soft disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-              >
-                Next
-              </button>
-            </div>
+          <div className="border-t border-border px-3 py-2">
+            <Pagination
+              total={filtered.length}
+              page={safePage}
+              pageSize={perPage}
+              pageSizeOptions={[10, 20, 50, 100]}
+              onPageSizeChange={(newSize) => {
+                setPerPage(newSize);
+                setPage(1);
+              }}
+              onChange={setPage}
+            />
           </div>
           </>
         )}

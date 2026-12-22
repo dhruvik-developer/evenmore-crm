@@ -508,7 +508,6 @@ export default function DashboardView() {
             pageSizeOptions={[5, 10, 20, 50]}
             onChange={setPage}
             onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
-            showTotalRecords
           />
         )}
       </div>
