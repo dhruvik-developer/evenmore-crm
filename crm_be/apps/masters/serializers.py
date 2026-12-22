@@ -1,7 +1,8 @@
 """Serializers for parties, items, categories, units, locations and BOM (api.md §4)."""
 from decimal import Decimal
 import re
-from django.db import models
+import uuid
+from django.db import models, transaction
 
 from rest_framework import serializers
 
@@ -193,6 +194,7 @@ class MaterialGradeSerializer(BaseModelSerializer):
 # Parties (api.md §4.1)
 # ---------------------------------------------------------------------------
 class PartyContactSerializer(BaseModelSerializer):
+    id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     name = serializers.CharField(required=False, allow_blank=True, default="")
 
     class Meta:
@@ -509,45 +511,75 @@ class PartySerializer(BaseModelSerializer):
     def _sync_contacts(self, party, contacts_data):
         if contacts_data is None:
             return
-        existing_ids = []
-        has_primary = False
-        for c_data in contacts_data:
-            if not isinstance(c_data, dict):
-                continue
-            name = c_data.get("name")
-            if not name:
-                continue
-            c_id = c_data.get("id")
-            is_prim = bool(c_data.get("is_primary", False))
-            if is_prim and has_primary:
-                is_prim = False
-            elif is_prim:
-                has_primary = True
-
-            if c_id:
-                contact = PartyContact.objects.filter(pk=c_id, party=party, client_id=party.client_id).first()
-                if contact:
-                    contact.name = name
-                    contact.role = c_data.get("role", contact.role)
-                    contact.phone = c_data.get("phone", contact.phone)
-                    contact.email = c_data.get("email", contact.email)
-                    contact.is_primary = is_prim
-                    contact.save()
-                    existing_ids.append(contact.id)
-                    continue
-
-            contact = PartyContact.objects.create(
-                client_id=party.client_id,
+        with transaction.atomic():
+            # Clear existing primary flags first so swapping or replacing the
+            # primary contact never trips uq_party_primary_contact before the
+            # removed rows are deleted at the end.
+            PartyContact.objects.filter(
                 party=party,
-                name=name,
-                role=c_data.get("role") or "",
-                phone=c_data.get("phone") or "",
-                email=c_data.get("email") or "",
-                is_primary=is_prim,
-            )
-            existing_ids.append(contact.id)
+                client_id=party.client_id,
+                is_primary=True,
+                deleted_at__isnull=True,
+            ).update(is_primary=False)
 
-        PartyContact.objects.filter(party=party, client_id=party.client_id).exclude(id__in=existing_ids).delete()
+            existing_ids = []
+            has_primary = False
+            for c_data in contacts_data:
+                if not isinstance(c_data, dict):
+                    continue
+                name = c_data.get("name")
+                if not name:
+                    continue
+                c_id = c_data.get("id")
+                parsed_id = None
+                if c_id:
+                    try:
+                        parsed_id = uuid.UUID(str(c_id))
+                    except (ValueError, TypeError, AttributeError):
+                        parsed_id = None
+                is_prim = bool(c_data.get("is_primary", False))
+                if is_prim and has_primary:
+                    is_prim = False
+                elif is_prim:
+                    has_primary = True
+
+                if parsed_id:
+                    contact = PartyContact.objects.filter(
+                        pk=parsed_id, party=party, client_id=party.client_id
+                    ).first()
+                    if contact:
+                        contact.name = name
+                        contact.role = c_data.get("role", contact.role)
+                        contact.phone = c_data.get("phone", contact.phone)
+                        contact.email = c_data.get("email", contact.email)
+                        if "date_of_birth" in c_data:
+                            contact.date_of_birth = c_data.get("date_of_birth")
+                        if "anniversary_date" in c_data:
+                            contact.anniversary_date = c_data.get("anniversary_date")
+                        if "greeting_opt_out" in c_data:
+                            contact.greeting_opt_out = bool(c_data.get("greeting_opt_out"))
+                        contact.is_primary = is_prim
+                        contact.save()
+                        existing_ids.append(contact.id)
+                        continue
+
+                contact = PartyContact.objects.create(
+                    client_id=party.client_id,
+                    party=party,
+                    name=name,
+                    role=c_data.get("role") or "",
+                    phone=c_data.get("phone") or "",
+                    email=c_data.get("email") or "",
+                    date_of_birth=c_data.get("date_of_birth"),
+                    anniversary_date=c_data.get("anniversary_date"),
+                    greeting_opt_out=bool(c_data.get("greeting_opt_out", False)),
+                    is_primary=is_prim,
+                )
+                existing_ids.append(contact.id)
+
+            PartyContact.objects.filter(party=party, client_id=party.client_id).exclude(
+                id__in=existing_ids
+            ).delete()
 
     def validate_contacts(self, value):
         if not value:

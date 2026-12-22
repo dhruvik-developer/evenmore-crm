@@ -1152,7 +1152,14 @@ export default function GreetingTemplatesPage() {
                   <label className="block text-xs font-medium text-slate-700 mb-1">Audience</label>
                   <select
                     value={form.audience}
-                    onChange={(e) => setForm({ ...form, audience: e.target.value })}
+                    onChange={(e) => {
+                      const nextAudience = e.target.value;
+                      setForm({
+                        ...form,
+                        audience: nextAudience,
+                        channel: nextAudience === 'customer' && form.channel === 'in_app' ? 'email' : form.channel,
+                      });
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   >
                     {AUDIENCE_OPTIONS.map((o) => (
@@ -1179,7 +1186,7 @@ export default function GreetingTemplatesPage() {
                     onChange={(e) => setForm({ ...form, channel: e.target.value })}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                   >
-                    {CHANNEL_OPTIONS.map((o) => (
+                    {CHANNEL_OPTIONS.filter((o) => !(form.audience === 'customer' && o.value === 'in_app')).map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
@@ -1511,7 +1518,7 @@ export default function GreetingTemplatesPage() {
                       onChange={(e) => setCelebrationModal((prev) => ({ ...prev, channel: e.target.value }))}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                     >
-                      {CHANNEL_OPTIONS.map((o) => (
+                      {CHANNEL_OPTIONS.filter((o) => !(celebrationModal.audience === 'customer' && o.value === 'in_app')).map((o) => (
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
                     </select>
