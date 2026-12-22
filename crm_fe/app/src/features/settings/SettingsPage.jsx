@@ -348,7 +348,7 @@ export const SettingsPage = () => {
         setShowConfirmReset(false);
     };
 
-    return (<div className={`space-y-4 ${settingsTab === 'tds' ? '' : 'max-w-4xl'}`}>
+    return (<div className="w-full space-y-4">
       {/* Breadcrumb Navigation */}
       <div className="flex items-center gap-1.5 text-xs text-muted">
         <Link to="/crm/dashboard" className="hover:text-blue-600 transition-colors">
