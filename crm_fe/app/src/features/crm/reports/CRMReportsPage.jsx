@@ -727,14 +727,6 @@ export default function CRMReportsPage() {
             rows={leadTableRows}
             empty="No leads available yet."
           />
-          <ReportBlock
-            title="Top Sources"
-            subtitle="Lead acquisition by source"
-            actions={<ExportButtons onExport={exportBySource} />}
-            columns={['Source', 'Leads', 'Pipeline Value', 'Share %']}
-            rows={sourceTableRows}
-            empty="No leads available yet."
-          />
         </div>
       )}
 
