@@ -55,7 +55,7 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
   );
 }
 
-export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters." }) {
+export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters.", footer = null }) {
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const [openMenuId, setOpenMenuId] = useState(null);
   // The menu is fixed to the viewport: inside the table's scroll box an
@@ -231,57 +231,51 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                             Edit Lead Information
                           </button>
                           )}
-                          {/* A lead with a customer party is converted already. */}
-                          {Boolean(onConvertLead) && (
-                          <button
-                            type="button"
-                            disabled={Boolean(row.party)}
-                            title={row.party ? "Already converted to a customer" : undefined}
-                            style={row.party ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onConvertLead?.(row);
-                            }}
-                          >
-                            <UserCheck size={16} />
-                            {row.party ? "Converted to Customer" : "Convert to Customer"}
-                          </button>
-                          )}
-                          {Boolean(onMarkLost) && (() => {
+                          {/* Hide Convert once converted or lost; hide Lost Deal once lost, converted, or won. */}
+                          {(() => {
+                            const statusLower = String(row.status || "").trim().toLowerCase();
+                            const isAlreadyConverted = Boolean(row.party || statusLower === "converted");
                             const isConvertedOrWon = Boolean(
-                              row.party ||
+                              isAlreadyConverted ||
                               row.convertedDealId ||
                               row.isWon ||
-                              row.status === "Converted" ||
-                              row.status === "Won" ||
-                              stages.some((st) => st.isWon && (String(st.id) === String(row.stageId) || st.name === row.status))
+                              statusLower === "won" ||
+                              stages.some((st) => st.isWon && (String(st.id) === String(row.stageId) || String(st.name || "").trim().toLowerCase() === statusLower))
                             );
                             const isAlreadyLost = Boolean(
                               row.isLost ||
-                              row.status === "Lost" ||
-                              stages.some((st) => st.isLost && (String(st.id) === String(row.stageId) || st.name === row.status))
+                              statusLower === "lost" ||
+                              stages.some((st) => st.isLost && (String(st.id) === String(row.stageId) || String(st.name || "").trim().toLowerCase() === statusLower))
                             );
-                            const disabled = isConvertedOrWon || isAlreadyLost;
                             return (
-                              <button
-                                type="button"
-                                disabled={disabled}
-                                title={
-                                  isAlreadyLost
-                                    ? "Already marked as lost"
-                                    : isConvertedOrWon
-                                      ? "Converted or won leads cannot be marked as lost"
-                                      : "Mark deal as lost (moves lead to Lost)"
-                                }
-                                style={disabled ? { opacity: 0.5, cursor: "not-allowed" } : { color: "#dc2626" }}
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  onMarkLost?.(row);
-                                }}
-                              >
-                                <XCircle size={16} />
-                                Lost Deal
-                              </button>
+                              <>
+                                {Boolean(onConvertLead) && !isAlreadyConverted && !isAlreadyLost && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onConvertLead?.(row);
+                                    }}
+                                  >
+                                    <UserCheck size={16} />
+                                    Convert to Customer
+                                  </button>
+                                )}
+                                {Boolean(onMarkLost) && !isConvertedOrWon && !isAlreadyLost && (
+                                  <button
+                                    type="button"
+                                    title="Mark deal as lost (moves lead to Lost)"
+                                    style={{ color: "#dc2626" }}
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onMarkLost?.(row);
+                                    }}
+                                  >
+                                    <XCircle size={16} />
+                                    Lost Deal
+                                  </button>
+                                )}
+                              </>
                             );
                           })()}
                           {canEditLead && (
@@ -331,6 +325,11 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
         </table>
       </div>
       <p className="table-scroll-hint">Scroll sideways to see every column.</p>
+      {footer && (
+        <div className="border-t border-border-subtle px-3">
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

@@ -3923,8 +3923,17 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
     }
   };
 
-  const isLostStage = (storeStages || []).some((st) => st.isLost && (String(st.id) === String(activeLeadData.stageId) || st.name === activeLeadData.status));
-  const isWonStage = (storeStages || []).some((st) => st.isWon && (String(st.id) === String(activeLeadData.stageId) || st.name === activeLeadData.status));
+  const activeStatusLower = String(activeLeadData.status || '').trim().toLowerCase();
+  const isLostStage = Boolean(
+    activeLeadData.isLost ||
+    activeStatusLower === 'lost' ||
+    (storeStages || []).some((st) => st.isLost && (String(st.id) === String(activeLeadData.stageId) || String(st.name || '').trim().toLowerCase() === activeStatusLower))
+  );
+  const isWonStage = Boolean(
+    activeLeadData.isWon ||
+    activeStatusLower === 'won' ||
+    (storeStages || []).some((st) => st.isWon && (String(st.id) === String(activeLeadData.stageId) || String(st.name || '').trim().toLowerCase() === activeStatusLower))
+  );
   const customerId = activeLeadData.customerId || (typeof activeLeadData.party === 'string' ? activeLeadData.party : null);
 
   const displayName = activeLeadData.name || 'Untitled Lead';
@@ -3978,7 +3987,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             <Pencil size={13} className="text-slate-500" /> Edit
           </button>
           )}
-          {canEditLead && !isConverted && (
+          {canEditLead && !isConverted && !isLostStage && (
           <button
             type="button"
             onClick={handleConvert}
