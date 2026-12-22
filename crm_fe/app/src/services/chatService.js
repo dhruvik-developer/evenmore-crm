@@ -1,4 +1,5 @@
 import { api, buildQuery } from './api';
+import { uploadFileToBackend } from './fileUploadService';
 
 export const chatService = {
   async listEmployees({ department = '', search = '' } = {}) {
@@ -52,10 +53,15 @@ export const chatService = {
     return api.get(`/chat/rooms/${roomId}/messages/${qs}`);
   },
 
-  async sendMessage(roomId, { body, replyToId = null }) {
+  async uploadAttachment(file) {
+    return uploadFileToBackend(file, file?.name, 'chat_attachment');
+  },
+
+  async sendMessage(roomId, { body = '', replyToId = null, attachmentId = null }) {
     return api.post(`/chat/rooms/${roomId}/messages/`, {
       body,
       ...(replyToId ? { replyToId } : {}),
+      ...(attachmentId ? { attachmentId } : {}),
     });
   },
 

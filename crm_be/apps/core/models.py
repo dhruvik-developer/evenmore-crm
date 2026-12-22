@@ -163,6 +163,7 @@ class File(AuditedModel):
         ("policy", "Policy"),
         ("product_image", "Product image"),
         ("category_image", "Category image"),
+        ("chat_attachment", "Chat attachment"),
         ("import", "Bulk import"),
         ("export", "Export"),
         ("other", "Other"),

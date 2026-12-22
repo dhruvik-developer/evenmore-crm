@@ -94,8 +94,15 @@ class ChatMessage(TenantModel):
         on_delete=models.PROTECT,
         related_name="sent_chat_messages",
     )
-    body = models.TextField()
+    body = models.TextField(blank=True, default="")
     message_type = models.TextField(choices=TYPE_CHOICES, default=TYPE_TEXT)
+    attachment = models.ForeignKey(
+        "core.File",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
     reply_to = models.ForeignKey(
         "self",
         null=True,

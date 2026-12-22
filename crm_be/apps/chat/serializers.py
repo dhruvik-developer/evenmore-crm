@@ -2,6 +2,7 @@
 from rest_framework import serializers
 
 from apps.accounts.models import User
+from apps.core.files import public_url
 from apps.core.permissions import is_portal_customer
 
 from .models import ChatMessage, ChatParticipant, ChatRoom
@@ -67,13 +68,33 @@ class ChatParticipantSerializer(serializers.ModelSerializer):
         return obj.user.display_role or ""
 
 
+def _serialize_attachment(file_obj, request=None):
+    if file_obj is None or file_obj.status != "committed":
+        return None
+    content_type = file_obj.content_type or "application/octet-stream"
+    return {
+        "id": str(file_obj.id),
+        "fileName": file_obj.file_name,
+        "contentType": content_type,
+        "fileSize": file_obj.file_size,
+        "url": public_url(file_obj, request=request),
+        "isImage": content_type.startswith("image/"),
+    }
+
+
 class ChatReplyPreviewSerializer(serializers.ModelSerializer):
     senderId = serializers.UUIDField(source="sender_id", read_only=True)
     senderName = serializers.CharField(source="sender.name", read_only=True)
+    attachmentName = serializers.SerializerMethodField()
 
     class Meta:
         model = ChatMessage
-        fields = ["id", "senderId", "senderName", "body", "message_type"]
+        fields = ["id", "senderId", "senderName", "body", "message_type", "attachmentName"]
+
+    def get_attachmentName(self, obj):
+        if obj.attachment_id and obj.attachment and obj.attachment.status == "committed":
+            return obj.attachment.file_name
+        return None
 
 
 class ChatMessageSerializer(serializers.ModelSerializer):
@@ -83,6 +104,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
     senderDepartment = serializers.SerializerMethodField()
     senderAvatarUrl = serializers.CharField(source="sender.avatar_url", read_only=True)
     messageType = serializers.CharField(source="message_type", read_only=True)
+    attachment = serializers.SerializerMethodField()
     replyTo = serializers.SerializerMethodField()
     createdAt = serializers.DateTimeField(source="created_at", read_only=True)
     editedAt = serializers.DateTimeField(source="edited_at", read_only=True)
@@ -98,6 +120,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
             "senderAvatarUrl",
             "body",
             "messageType",
+            "attachment",
             "replyTo",
             "createdAt",
             "editedAt",
@@ -105,6 +128,11 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
     def get_senderDepartment(self, obj):
         return obj.sender.department or ""
+
+    def get_attachment(self, obj):
+        if not obj.attachment_id:
+            return None
+        return _serialize_attachment(obj.attachment, request=self.context.get("request"))
 
     def get_replyTo(self, obj):
         if not obj.reply_to_id or obj.reply_to is None or obj.reply_to.deleted_at is not None:

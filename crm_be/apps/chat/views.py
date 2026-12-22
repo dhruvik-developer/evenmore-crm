@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.models import Department, User
+from apps.core.models import File
 from apps.core.permissions import HasModulePermission, is_portal_customer
 from apps.core.realtime import emit, user_room
 
@@ -58,6 +59,17 @@ def _is_chat_admin(user):
     code = (getattr(role, "code", "") or "").upper()
     name = (getattr(role, "name", "") or "").strip().lower()
     return code in ("AD", "FC") or name in ("admin", "administrator")
+
+
+def _message_preview(body, attachment=None):
+    text = (body or "").strip()
+    if text:
+        return text[:200]
+    if attachment is not None:
+        is_image = (attachment.content_type or "").startswith("image/")
+        prefix = "Image: " if is_image else "Document: "
+        return f"{prefix}{attachment.file_name}"[:200]
+    return ""
 
 
 def _require_participant(room, user):
@@ -504,7 +516,7 @@ class ChatMessageListCreateView(APIView):
 
         qs = (
             ChatMessage.live_objects.filter(room=room)
-            .select_related("sender", "reply_to", "reply_to__sender")
+            .select_related("sender", "attachment", "reply_to", "reply_to__sender", "reply_to__attachment")
             .order_by("-created_at", "-id")
         )
         before = request.query_params.get("before")
@@ -515,7 +527,7 @@ class ChatMessageListCreateView(APIView):
 
         batch = list(qs[:limit])
         batch.reverse()
-        return Response({"messages": ChatMessageSerializer(batch, many=True).data})
+        return Response({"messages": ChatMessageSerializer(batch, many=True, context={"request": request}).data})
 
     @transaction.atomic
     def post(self, request, pk):
@@ -525,7 +537,21 @@ class ChatMessageListCreateView(APIView):
         participant = _require_participant(room, request.user)
 
         body = (request.data.get("body") or "").strip()
-        if not body:
+        attachment_id = request.data.get("attachmentId")
+        attachment = None
+        if attachment_id:
+            attachment_qs = File.objects.filter(
+                id=attachment_id,
+                client_id=request.client_id,
+                status="committed",
+            )
+            if not request.user.is_superuser:
+                attachment_qs = attachment_qs.filter(uploaded_by=request.user)
+            attachment = attachment_qs.first()
+            if attachment is None:
+                raise ValidationError({"attachmentId": "Attached file was not found or is not ready."})
+
+        if not body and attachment is None:
             raise ValidationError({"body": "Message cannot be empty."})
 
         reply_to = None
@@ -540,12 +566,13 @@ class ChatMessageListCreateView(APIView):
             sender=request.user,
             body=body,
             message_type=ChatMessage.TYPE_TEXT,
+            attachment=attachment,
             reply_to=reply_to,
             created_by=request.user,
         )
 
         room.last_message_at = msg.created_at or now
-        room.last_message_preview = body[:200]
+        room.last_message_preview = _message_preview(body, attachment)
         room.last_message_sender = request.user
         room.save(update_fields=["last_message_at", "last_message_preview", "last_message_sender", "updated_at"])
 
@@ -564,8 +591,10 @@ class ChatMessageListCreateView(APIView):
         for uid in recipient_ids:
             emit("chat:activity", payload, room=user_room(uid))
 
-        msg = ChatMessage.live_objects.select_related("sender", "reply_to", "reply_to__sender").get(id=msg.id)
-        return Response(ChatMessageSerializer(msg).data, status=status.HTTP_201_CREATED)
+        msg = ChatMessage.live_objects.select_related(
+            "sender", "attachment", "reply_to", "reply_to__sender", "reply_to__attachment"
+        ).get(id=msg.id)
+        return Response(ChatMessageSerializer(msg, context={"request": request}).data, status=status.HTTP_201_CREATED)
 
 
 class ChatMessageDeleteView(APIView):
@@ -588,10 +617,10 @@ class ChatMessageDeleteView(APIView):
             raise PermissionDenied("You can only delete your own messages.")
 
         msg.soft_delete(user=request.user)
-        latest = ChatMessage.live_objects.filter(room=room).order_by("-created_at", "-id").first()
+        latest = ChatMessage.live_objects.filter(room=room).select_related("attachment", "sender").order_by("-created_at", "-id").first()
         if latest:
             room.last_message_at = latest.created_at
-            room.last_message_preview = latest.body[:200]
+            room.last_message_preview = _message_preview(latest.body, latest.attachment)
             room.last_message_sender = latest.sender
         else:
             room.last_message_at = None
