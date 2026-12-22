@@ -17,9 +17,8 @@ import { computeCrmKpis } from "../common/crmKpis";
 import Pagination from "../../../components/ui/Pagination";
 import { isTaskOverdue, taskDueISO, normaliseTaskStatus } from "../common/crmTaskStatus";
 import { formatTenantCompact, tenantCurrencySymbol, currencySymbolFor } from '../../../utils/currencyUtils';
-// The Deals board's stages: every lead has a deal here, moved with the lead.
-const DEAL_STAGES = ["Draft", "Sent", "Open", "Revised", "Declined", "Won", "Lost"];
-const CLOSED_DEAL_STAGES = ["Won", "Lost", "Declined"];
+// Default fallback if no Lead Stages are configured yet (matches DealsPage).
+const DEFAULT_LEAD_STAGES = ["New Lead", "Processing", "Won", "Lost"];
 const SOURCE_COLORS = ["#2f6fed", "#7c3aed", "#f59e0b", "#10b981", "#ec4899", "#06b6d4", "#64748b"];
 const AVATAR_COLORS = ["#2f6fed", "#7c3aed", "#059669", "#ea580c", "#db2777", "#0891b2", "#4f46e5"];
 // Pipeline stage cards: light-mode pastel surfaces + dark text, dark-mode
@@ -182,7 +181,7 @@ export default function DashboardView() {
   // Local calendar day — the same "today" the shared task helpers use.
   const todayISO = getCurrentISODate();
   // Headline KPIs: the shared selector CRM Reports and Leads use too (BUG-030).
-  const crmDealStages = useCrmStore((s) => s.dealStages) || [];
+  const crmStages = useCrmStore((s) => s.stages) || [];
   const crmKpis = computeCrmKpis({ leads, tasks, deals }, todayISO);
   const totalLeads = crmKpis.totalLeads;
   const weekAgoISO = toISODate(new Date(Date.now() - 7 * 86400000));
@@ -205,18 +204,51 @@ export default function DashboardView() {
     { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: currencyIcon, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
   ];
   const activePipelineStages = useMemo(() => {
-    const dynamic = crmDealStages.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);
-    const dealOwned = deals.map((d) => String(d?.stage || '').trim()).filter(Boolean);
-    const merged = [...new Set([...(dynamic.length ? dynamic : DEAL_STAGES), ...dealOwned])];
-    return merged.slice(0, 8);
-  }, [crmDealStages, deals]);
-  const pipeline = activePipelineStages.map((stage, i) => ({
-    label: stage,
-    value: deals.filter((d) => d.stage === stage).length,
-    total: deals.filter((d) => d.stage === stage).reduce((a, d) => a + (Number(d.value) || Number(d.price) || 0), 0),
-    bg: pipelineStageStyle(i, theme).bg,
-    fg: pipelineStageStyle(i, theme).fg
-  }));
+    const configured = crmStages
+      .filter((s) => s && s.isActive !== false && s.status !== "Inactive" && s.name)
+      .slice()
+      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
+      .map((s) => String(s.name).trim())
+      .filter(Boolean);
+    const unique = [...new Set(configured)];
+    return unique.length > 0 ? unique : DEFAULT_LEAD_STAGES;
+  }, [crmStages]);
+  const pipeline = useMemo(() => {
+    const grouped = new Map(activePipelineStages.map((stage) => [stage, { count: 0, total: 0 }]));
+    const stageByLower = new Map(activePipelineStages.map((stage) => [stage.toLowerCase(), stage]));
+    const leadStageById = new Map();
+    leads.forEach((lead) => {
+      if (!lead || lead.id == null) return;
+      const matched = stageByLower.get(String(lead.stage || lead.status || "").trim().toLowerCase());
+      if (matched) leadStageById.set(String(lead.id), matched);
+    });
+    const fallbackStage =
+      activePipelineStages.find((stage) => !["won", "lost"].includes(stage.toLowerCase())) ||
+      activePipelineStages[0];
+
+    deals.forEach((d) => {
+      const raw = String(d?.stage || "").trim().toLowerCase();
+      const resolved =
+        stageByLower.get(raw) ||
+        (d?.leadId != null ? leadStageById.get(String(d.leadId)) : undefined) ||
+        fallbackStage;
+      const entry = grouped.get(resolved);
+      if (!entry) return;
+      entry.count += 1;
+      entry.total += Number(d?.value) || Number(d?.price) || 0;
+    });
+
+    return activePipelineStages.map((stage, i) => {
+      const entry = grouped.get(stage) || { count: 0, total: 0 };
+      return {
+        label: stage,
+        value: entry.count,
+        total: entry.total,
+        bg: pipelineStageStyle(i, theme).bg,
+        fg: pipelineStageStyle(i, theme).fg
+      };
+    });
+  }, [activePipelineStages, deals, leads, theme]);
   const sourceGroups = useMemo(() => {
     const m = new Map();
     leads.forEach((l) => {
@@ -315,7 +347,7 @@ export default function DashboardView() {
             </div>
             <Link to="/crm/deals" className="shrink-0 whitespace-nowrap" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Pipeline</Link>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-1.5 mt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(95px,1fr))] gap-1.5 mt-3">
             {pipeline.map((p, i) => (
               <div key={p.label} title={p.label + ": " + p.value + " deals " + formatShortINR(p.total)} style={{ position: "relative", background: p.bg, color: p.fg, borderRadius: 8, padding: "10px 6px", textAlign: "center", clipPath: i === 0 ? "polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%)" : i === pipeline.length - 1 ? "polygon(10px 0,100% 0,100% 100%,10px 100%,0 50%)" : "polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)" }}>
                 <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.label}</div>
