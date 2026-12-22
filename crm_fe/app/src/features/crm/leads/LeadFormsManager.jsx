@@ -268,8 +268,8 @@ export default function LeadFormsManager({
         </div>
       )}
 
-      <div className="mt-4 rounded-xl border border-border bg-card p-3 sm:p-4 shadow-xs">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+      <div className="mt-4 rounded-xl border border-border bg-card shadow-xs overflow-hidden">
+        <div className="flex flex-col gap-3 p-3 border-b border-border-subtle xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex items-center rounded-xl bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700">
               {filteredForms.length} {filteredForms.length === 1 ? "Form" : "Forms"}
@@ -327,16 +327,15 @@ export default function LeadFormsManager({
           </div>
         </div>
 
-        <div className="mt-3 rounded-lg border border-border-subtle bg-card-alt px-3 py-2 text-xs text-muted">
+        <div className="border-b border-border-subtle bg-card-alt px-3 py-2 text-xs text-muted">
           {formTab === "meta"
             ? "Create an online Meta Ads form using the top-right button, then open it in the builder to add custom fields and map Meta Ads fields."
             : "Create a form using the top-right button, then open it in the builder to add sections and fields."}
         </div>
 
         {viewMode === "grid" ? (
-          <div className="mt-3 overflow-hidden rounded-xl border border-border bg-card">
-            <div className="overflow-x-auto">
-              <table className="min-w-full">
+          <div className="overflow-x-auto">
+            <table className="min-w-full">
                 <thead className="bg-table-head border-b border-border">
                   <tr className="text-left text-[11px] font-semibold uppercase tracking-wider text-text-secondary">
                     <th className="px-4 py-2.5 whitespace-nowrap">#</th>
@@ -410,10 +409,9 @@ export default function LeadFormsManager({
                   )}
                 </tbody>
               </table>
-            </div>
           </div>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          <div className="p-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {pagedForms.map((form) => (
               <article
                 key={form.id}
