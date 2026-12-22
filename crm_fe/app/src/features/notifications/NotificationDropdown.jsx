@@ -1,19 +1,12 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Search,
   X,
-  SlidersHorizontal,
-  Bell,
-  User,
-  Package,
-  Layers,
-  ShoppingCart,
-  FolderKanban,
-  Target,
   ArrowRight,
-  CheckCheck,
   Settings2,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'motion/react';
@@ -26,8 +19,7 @@ export function NotificationDropdown({
   onViewAll,
 }) {
   const {
-    groupedSections,
-    counts,
+    filteredNotifications,
     searchQuery,
     setSearchQuery,
     typeFilter,
@@ -37,7 +29,60 @@ export function NotificationDropdown({
     markAsRead,
     markAllRead,
     openNotification,
+    allNotifications,
   } = notificationsState;
+
+  const [showMore, setShowMore] = useState(false);
+
+  const startOfToday = useMemo(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  }, []);
+
+  const isTodayItem = (item) => {
+    const itemTime = item.timestamp ? new Date(item.timestamp).getTime() : 0;
+    return item.dateDisplay === 'Today' || item.isLive || itemTime >= startOfToday;
+  };
+
+  // Topbar primary feed: only today's notifications and unread notifications.
+  const primaryPool = useMemo(
+    () => (allNotifications || []).filter((item) => isTodayItem(item) || item.unread),
+    [allNotifications, startOfToday]
+  );
+
+  const counts = useMemo(() => ({
+    all: primaryPool.length,
+    unread: primaryPool.filter((n) => n.unread).length,
+    alerts: primaryPool.filter((n) => n.isAlert || n.type === 'alert').length,
+    tasks: primaryPool.filter((n) => n.isTask || n.type === 'task').length,
+  }), [primaryPool]);
+
+  // Split currently filtered items into primary (today/unread) and "more" (older read).
+  const { primaryGroups, otherItems } = useMemo(() => {
+    const todayItems = [];
+    const earlierUnreadItems = [];
+    const moreItems = [];
+
+    (filteredNotifications || []).forEach((item) => {
+      if (isTodayItem(item)) {
+        todayItems.push({ ...item, section: 'TODAY' });
+      } else if (item.unread) {
+        earlierUnreadItems.push({ ...item, section: 'UNREAD EARLIER' });
+      } else {
+        moreItems.push({ ...item, section: 'MORE' });
+      }
+    });
+
+    const groups = [];
+    if (todayItems.length > 0) {
+      groups.push({ id: 'today', label: 'TODAY', items: todayItems });
+    }
+    if (earlierUnreadItems.length > 0) {
+      groups.push({ id: 'earlier-unread', label: 'UNREAD EARLIER', items: earlierUnreadItems });
+    }
+
+    return { primaryGroups: groups, otherItems: moreItems };
+  }, [filteredNotifications, startOfToday]);
 
   // Tabs for the primary filter bar
   const typeTabs = [
@@ -146,33 +191,69 @@ export function NotificationDropdown({
 
       {/* 4. Scrollable Notifications List */}
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 -mr-1 min-h-[160px] max-h-[380px] sm:max-h-[420px]">
-        {groupedSections.length > 0 ? (
-          groupedSections.map((group) => (
-            <div key={group.id} className="space-y-1.5">
-              {/* Section Header: e.g. TODAY 1 ──────── */}
-              <div className="flex items-center gap-2 py-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  {group.label}
-                </span>
-                <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-soft border border-slate-200/60 dark:border-border text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-center">
-                  {group.items.length}
-                </span>
-                <div className="h-px bg-slate-200/70 dark:bg-border/60 flex-1 ml-1" />
-              </div>
+        {primaryGroups.length > 0 || (showMore && otherItems.length > 0) ? (
+          <>
+            {primaryGroups.map((group) => (
+              <div key={group.id} className="space-y-1.5">
+                {/* Section Header: e.g. TODAY 1 ──────── */}
+                <div className="flex items-center gap-2 py-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    {group.label}
+                  </span>
+                  <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-soft border border-slate-200/60 dark:border-border text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center justify-center">
+                    {group.items.length}
+                  </span>
+                  <div className="h-px bg-slate-200/70 dark:bg-border/60 flex-1 ml-1" />
+                </div>
 
-              {/* Items in this section */}
-              <div className="space-y-2">
-                {group.items.map((item) => (
-                  <NotificationCard
-                    key={item.id}
-                    notification={item}
-                    onOpen={handleOpenItem}
-                    onMarkRead={markAsRead}
-                  />
-                ))}
+                {/* Items in this section */}
+                <div className="space-y-2">
+                  {group.items.map((item) => (
+                    <NotificationCard
+                      key={item.id}
+                      notification={item}
+                      onOpen={handleOpenItem}
+                      onMarkRead={markAsRead}
+                    />
+                  ))}
+                </div>
               </div>
-            </div>
-          ))
+            ))}
+
+            {otherItems.length > 0 && (
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowMore((prev) => !prev)}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl border border-slate-200/80 dark:border-border bg-slate-50/80 dark:bg-soft/60 hover:bg-slate-100/90 dark:hover:bg-soft text-xs font-semibold text-slate-600 dark:text-slate-300 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="uppercase tracking-wider text-[11px] font-bold">More</span>
+                    <span className="min-w-5 h-5 px-1.5 rounded-full bg-slate-200/80 dark:bg-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                      {otherItems.length}
+                    </span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    {showMore ? 'Hide' : 'Show earlier'}
+                    {showMore ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </span>
+                </button>
+
+                {showMore && (
+                  <div className="space-y-2">
+                    {otherItems.map((item) => (
+                      <NotificationCard
+                        key={item.id}
+                        notification={item}
+                        onOpen={handleOpenItem}
+                        onMarkRead={markAsRead}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         ) : (
           <div className="py-10 text-center flex flex-col items-center justify-center gap-2 text-slate-400">
             <CheckCircle2 size={28} className="text-slate-300 dark:text-slate-600" />
@@ -182,8 +263,18 @@ export function NotificationDropdown({
             <p className="text-[11px] text-slate-400">
               {searchQuery
                 ? `No results matching "${searchQuery}"`
-                : 'All caught up! No notifications in this category.'}
+                : 'All caught up! No notifications for today or unread.'}
             </p>
+            {otherItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowMore(true)}
+                className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+              >
+                <span>Show {otherItems.length} in More</span>
+                <ChevronDown size={13} />
+              </button>
+            )}
             {(searchQuery || typeFilter !== 'all' || moduleFilter !== 'all') && (
               <button
                 type="button"

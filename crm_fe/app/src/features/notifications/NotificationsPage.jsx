@@ -4,10 +4,6 @@ import {
   Search,
   X,
   SlidersHorizontal,
-  User,
-  Package,
-  ShoppingCart,
-  FolderKanban,
   Target,
   CheckCheck,
   CheckCircle2,
@@ -87,7 +83,7 @@ export default function NotificationsPage() {
             <span>Notifications & Alerts</span>
           </h1>
           <p className="text-xs text-muted mt-0.5">
-            System notices, approval requests, live stock alerts, and organizational updates.
+            Lead assignments, task updates, due reminders, and CRM alerts.
           </p>
         </div>
 
