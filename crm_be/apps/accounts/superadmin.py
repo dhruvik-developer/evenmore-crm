@@ -1126,7 +1126,6 @@ class SuperAdminUserListView(APIView):
                 qs = qs.filter(
                     Q(name__icontains=search)
                     | Q(email__icontains=search)
-                    | Q(client__name__icontains=search)
                 )
             client_id = (request.query_params.get("clientId") or "").strip()
             if client_id:
