@@ -1,13 +1,14 @@
 import Pagination from '../../../components/ui/Pagination';
 import CrmKpiCard from '../common/CrmKpiCard';
 import EmployeeLocationMap from './EmployeeLocationMap';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { activeDepartmentNames, useDepartmentStore } from '../../../stores/departmentStore';
 import { avatarColorFor } from '../../../services/crmSync';
 import { listUserLocations, postUserLocation } from '../../../services/userLocationService';
+import { canUse, isTenantAdmin } from '../../../utils/navAccess';
 import {
   Search,
   MapPin,
@@ -29,7 +30,6 @@ import {
   History,
   ChevronLeft,
   ChevronRight,
-  Radio,
   CalendarDays,
   CheckCircle2,
   Download,
@@ -207,19 +207,27 @@ function downloadCsv(filename, rows) {
 
 export default function UserLocationTracking() {
   const currentUser = useAppStore((s) => s.currentUser);
+  const permissions = useAppStore((s) => s.permissions);
   const roster = useCrmStore((s) => s.teamMembers);
   const departments = useDepartmentStore((s) => s.departments);
   const loadDepartments = useDepartmentStore((s) => s.load);
   const [date, setDate] = useState(todayISO);
   const [pings, setPings] = useState([]);
   const [sharingLocation, setSharingLocation] = useState(false);
+  const [isTrackingSelf, setIsTrackingSelf] = useState(false);
+  const watchIdRef = useRef(null);
+  const lastSentAtRef = useRef(0);
+
+  const canViewAllLocations = useMemo(
+    () => isTenantAdmin(currentUser) || canUse(['view_user_locations', 'manage_user_allocations'], permissions),
+    [currentUser, permissions]
+  );
 
   const [search, setSearch] = useState('');
   const [dept, setDept] = useState('All');
   const [status, setStatus] = useState('All');
   const [mapType, setMapType] = useState('map');
   const [focusRequest, setFocusRequest] = useState(null);
-  const [live, setLive] = useState(true);
   const [selectedId, setSelectedId] = useState('');
   const [tab, setTab] = useState('live');
   const [page, setPage] = useState(1);
@@ -229,7 +237,7 @@ export default function UserLocationTracking() {
 
   const [toastMessage, setToastMessage] = useState(null);
   const isToday = date === todayISO();
-  const isLiveActive = live && isToday;
+  const isLiveActive = isToday;
   const [activeMessageStaff, setActiveMessageStaff] = useState(null);
   const [messageText, setMessageText] = useState('');
   const [historyModalStaff, setHistoryModalStaff] = useState(null);
@@ -314,16 +322,27 @@ export default function UserLocationTracking() {
   }, [historyModalStaff, historyRows, historyDate]);
 
   const STAFF = useMemo(() => {
+    const myId = currentUser?.id != null ? String(currentUser.id) : '';
+    const myEmail = String(currentUser?.email || '').trim().toLowerCase();
+    const isSelfMember = (m) => {
+      if (!myId && !myEmail) return false;
+      if (myId && m?.id != null && String(m.id) === myId) return true;
+      const email = String(m?.email || '').trim().toLowerCase();
+      return Boolean(myEmail && email && email === myEmail);
+    };
+
     const byUser = new Map();
     for (const row of pings) {
       const uid = String(row.userId || '');
       if (!uid) continue;
+      if (!canViewAllLocations && myId && uid !== myId) continue;
       if (!byUser.has(uid)) byUser.set(uid, []);
       byUser.get(uid).push(row);
     }
     const seen = new Set();
     const list = (roster || [])
       .filter((m) => {
+        if (!canViewAllLocations && !isSelfMember(m)) return false;
         const key = String(m?.id ?? m?.email ?? m?.name ?? '');
         if (!key || seen.has(key)) return false;
         seen.add(key);
@@ -335,16 +354,21 @@ export default function UserLocationTracking() {
     // before/outside team_roster), still display them on the map and table.
     byUser.forEach((userPings, uid) => {
       if (seen.has(uid)) return;
+      if (!canViewAllLocations && myId && uid !== myId) return;
       seen.add(uid);
-      const isMe = currentUser?.id != null && String(currentUser.id) === uid;
+      const isMe = myId !== '' && myId === uid;
       const fallbackMember = isMe
         ? currentUser
         : { id: uid, name: userPings[0]?.userName || `User ${uid.slice(0, 6)}` };
       list.push(toStaff(fallbackMember, userPings, { isToday }));
     });
 
+    if (!canViewAllLocations && currentUser && myId && !seen.has(myId)) {
+      list.push(toStaff(currentUser, byUser.get(myId) || [], { isToday }));
+    }
+
     return list;
-  }, [roster, pings, currentUser, isToday]);
+  }, [roster, pings, currentUser, isToday, canViewAllLocations]);
   const DEPTS = useMemo(() => activeDepartmentNames(departments), [departments]);
 
   const showToast = (msg) => {
@@ -416,8 +440,36 @@ export default function UserLocationTracking() {
     setHistoryModalStaff(staff || selected);
   }
 
+  const stopSelfTracking = useCallback((notify = false) => {
+    if (watchIdRef.current != null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setIsTrackingSelf(false);
+    if (notify) {
+      showToast('Live location sharing stopped.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isToday) {
+      stopSelfTracking(false);
+    }
+  }, [isToday, stopSelfTracking]);
+
+  useEffect(() => () => {
+    if (watchIdRef.current != null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+  }, []);
+
   function handleShareMyLocation() {
     if (!isToday) return;
+    if (isTrackingSelf) {
+      stopSelfTracking(true);
+      return;
+    }
     if (!navigator.geolocation) {
       showToast('Geolocation is not supported by this browser.');
       return;
@@ -428,8 +480,9 @@ export default function UserLocationTracking() {
     }
     setSharingLocation(true);
 
-    const submitPosition = async (pos) => {
+    const submitPosition = async (pos, { silent = false } = {}) => {
       try {
+        lastSentAtRef.current = Date.now();
         await postUserLocation({
           userId: currentUser?.id,
           lat: pos.coords.latitude,
@@ -437,23 +490,56 @@ export default function UserLocationTracking() {
           accuracy: pos.coords.accuracy,
         });
         await loadLocations();
-        showToast('Your live GPS location has been recorded!');
+        if (!silent) {
+          showToast('Your live GPS location is now being shared!');
+        }
+        return true;
       } catch (err) {
-        const msg = err?.message || err?.data?.detail || 'Failed to save your location ping.';
-        showToast(msg);
-      } finally {
-        setSharingLocation(false);
+        if (!silent) {
+          const msg = err?.message || err?.data?.detail || 'Failed to save your location ping.';
+          showToast(msg);
+        }
+        return false;
+      }
+    };
+
+    const startWatch = (highAccuracy) => {
+      if (watchIdRef.current != null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+      setIsTrackingSelf(true);
+      watchIdRef.current = navigator.geolocation.watchPosition(
+        (pos) => {
+          if (Date.now() - lastSentAtRef.current < 15000) return;
+          submitPosition(pos, { silent: true });
+        },
+        () => {
+          // Keep existing pings; background watch errors shouldn't spam toasts.
+        },
+        {
+          enableHighAccuracy: highAccuracy,
+          timeout: highAccuracy ? 10000 : 15000,
+          maximumAge: highAccuracy ? 5000 : 30000,
+        }
+      );
+    };
+
+    const onInitialSuccess = async (pos, highAccuracy) => {
+      const ok = await submitPosition(pos, { silent: false });
+      setSharingLocation(false);
+      if (ok) {
+        startWatch(highAccuracy);
       }
     };
 
     navigator.geolocation.getCurrentPosition(
-      submitPosition,
+      (pos) => onInitialSuccess(pos, true),
       (err) => {
         // High-accuracy GPS often times out or is unavailable on desktops/indoors;
         // retry with standard network/Wi-Fi accuracy before failing.
         if (err && (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE)) {
           navigator.geolocation.getCurrentPosition(
-            submitPosition,
+            (pos) => onInitialSuccess(pos, false),
             (fallbackErr) => {
               setSharingLocation(false);
               showToast(fallbackErr?.message || 'Unable to access browser location.');
@@ -509,7 +595,11 @@ export default function UserLocationTracking() {
       <div className="flex flex-col xl:flex-row xl:items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">User Location Tracking</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Track your team's live location, activity and working hours in real time.</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {canViewAllLocations
+              ? "Track your team's live location, activity and working hours in real time."
+              : 'Share and view your own live location, activity and working hours.'}
+          </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-600">
@@ -521,18 +611,10 @@ export default function UserLocationTracking() {
             onClick={handleShareMyLocation}
             disabled={!isToday || sharingLocation}
             title={!isToday ? 'Location sharing is only available for today' : undefined}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition cursor-pointer"
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition cursor-pointer ${isTrackingSelf ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}
           >
-            <LocateFixed size={14} /> {sharingLocation ? 'Locating...' : 'Share My Location'}
-          </button>
-          <button
-            type="button"
-            onClick={() => { if (isToday) setLive((v) => !v); }}
-            disabled={!isToday}
-            title={!isToday ? 'Live tracking is only available for today' : undefined}
-            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-bold transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${isLiveActive ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
-          >
-            <Radio size={14} /> {isLiveActive ? 'Live Tracking' : 'Start Live'}
+            <LocateFixed size={14} className={isTrackingSelf ? 'animate-pulse' : ''} />
+            {sharingLocation ? 'Locating...' : isTrackingSelf ? 'Sharing Live (Stop)' : 'Share My Location'}
           </button>
           <button
             type="button"
