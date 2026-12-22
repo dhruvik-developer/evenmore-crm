@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { X, RefreshCw, Clock, CheckCircle2, AlertTriangle, Send, Sparkles } from 'lucide-react';
 import { getSubscriptionRenewalInfo, submitPlanRenewalRequest } from '../../services/authService';
 import { useAppStore } from '../../stores/appStore';
+import { formatDisplayDate } from '../../utils/dateUtils';
 
 export default function RenewPlanModal({ isOpen, onClose }) {
   const tenantSubscription = useAppStore((s) => s.tenantSubscription);
@@ -129,11 +130,7 @@ export default function RenewPlanModal({ isOpen, onClose }) {
               {sub.effectiveEnd && (
                 <p className="text-xs text-muted mt-0.5">
                   {sub.isExpired ? 'Expired on' : sub.isInExtraTime ? 'Extra time until' : 'Valid until'}{' '}
-                  {new Date(sub.effectiveEnd).toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
+                  {formatDisplayDate(sub.effectiveEnd)}
                 </p>
               )}
             </div>
@@ -180,7 +177,7 @@ export default function RenewPlanModal({ isOpen, onClose }) {
               </div>
               <p className="text-xs text-text-secondary leading-relaxed">
                 Your request for the <strong>{pending.planName}</strong> ({pending.billingCycle}) plan was sent to the SuperAdmin portal
-                {pending.createdAt ? ` on ${new Date(pending.createdAt).toLocaleDateString('en-IN')}` : ''}.
+                {pending.createdAt ? ` on ${formatDisplayDate(pending.createdAt)}` : ''}.
                 Your plan will be renewed as soon as the SuperAdmin confirms it.
               </p>
               {pending.tenantNotes && (

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useAppStore } from '../../stores/appStore';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import { UserGuideModal } from './UserGuideModal';
 import { api } from '../../services/api';
 import { SEARCH_SHORTCUT } from '../../utils/platform';
@@ -499,7 +500,7 @@ export function FloatingSupportModal() {
                       )}
                       <div className="flex items-center justify-between text-[11px] text-muted pt-0.5">
                         <span>
-                          {t.created_at ? new Date(t.created_at).toLocaleDateString() : 'Recent'}
+                          {t.created_at ? formatDisplayDate(t.created_at, 'Recent') : 'Recent'}
                         </span>
                         {t.status === 'Resolved' && (
                           <span className="text-emerald-600 font-semibold flex items-center gap-0.5">

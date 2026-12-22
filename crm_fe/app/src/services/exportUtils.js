@@ -2,6 +2,7 @@ import { jsPDF } from 'jspdf';
 import { appAlert } from '../components/ui/useAsyncConfirm';
 import html2canvas from 'html2canvas';
 import { toPng } from 'html-to-image';
+import { formatDisplayDateTime } from '../utils/dateUtils';
 
 // A cell a spreadsheet would read as a formula (CSV / formula injection).
 const FORMULA_START = /^[=+\-@\t\r]/;
@@ -52,7 +53,7 @@ function datedFilename(filename, ext) {
 /** Plain-text cell value for XLSX / PDF ("" for null / undefined). */
 function cellText(cell) {
     if (cell === null || cell === undefined) return '';
-    if (cell instanceof Date) return cell.toLocaleString();
+    if (cell instanceof Date) return formatDisplayDateTime(cell);
     return String(cell);
 }
 
@@ -145,7 +146,7 @@ export function exportToPDF(filename, title, headers, rows, subtitle = '') {
         pdf.setFont('helvetica', 'normal');
         pdf.setFontSize(9);
         pdf.setTextColor(88, 112, 154);
-        const meta = [subtitle, `Generated ${new Date().toLocaleString()}`, `${rows.length} row${rows.length === 1 ? '' : 's'}`].filter(Boolean).join('   |   ');
+        const meta = [subtitle, `Generated ${formatDisplayDateTime(new Date())}`, `${rows.length} row${rows.length === 1 ? '' : 's'}`].filter(Boolean).join('   |   ');
         pdf.text(pdfText(meta), margin, y + 8);
         y += 20;
     };

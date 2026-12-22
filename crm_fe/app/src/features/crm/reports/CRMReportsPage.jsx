@@ -1,5 +1,6 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { useEffect, useMemo, useState } from 'react';
+import { formatDisplayDateTime } from '../../../utils/dateUtils';
 import {
   Download,
   Printer,
@@ -594,7 +595,7 @@ export default function CRMReportsPage() {
       <div className="printable-document p-6 sm:p-10 text-slate-800 font-sans text-xs space-y-6 bg-white">
         <div className="text-center border-b border-slate-300 pb-3">
           <h1 className="text-lg font-black uppercase tracking-wide text-slate-900">CRM Reports</h1>
-          <p className="text-[11px] text-slate-500">{new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+          <p className="text-[11px] text-slate-500">{formatDisplayDateTime(new Date())}</p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">

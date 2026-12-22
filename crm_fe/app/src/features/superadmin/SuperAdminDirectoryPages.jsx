@@ -3,6 +3,7 @@ import { Building2, ChevronDown, ChevronRight, KeyRound, LayoutList, RefreshCw, 
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Pagination } from '../../components/ui/Pagination';
+import { formatDisplayDate } from '../../utils/dateUtils';
 
 export function SuperAdminAccessControlPage() {
   const [data, setData] = useState({ superusers: [], permissions: [], roleSummary: [] });
@@ -258,7 +259,7 @@ export function SuperAdminUsersPage() {
                       </span>
                     </td>
                     <td className="py-3 px-4 text-xs text-muted">
-                      {u.lastLogin ? new Date(u.lastLogin).toLocaleDateString('en-IN') : 'Never'}
+                      {u.lastLogin ? formatDisplayDate(u.lastLogin, 'Never') : 'Never'}
                     </td>
                   </tr>
                 ))

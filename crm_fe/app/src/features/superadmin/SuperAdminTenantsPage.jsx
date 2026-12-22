@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import {
   Plus,
   Search,
@@ -1087,7 +1088,7 @@ export default function SuperAdminTenantsPage() {
                           ) : (
                             <span className="text-xs text-muted">
                               {req.reviewedAt
-                                ? new Date(req.reviewedAt).toLocaleDateString('en-IN')
+                                ? formatDisplayDate(req.reviewedAt)
                                 : '—'}
                             </span>
                           )}
@@ -1247,9 +1248,9 @@ export default function SuperAdminTenantsPage() {
                       <td className="py-3.5 px-4 text-xs text-muted whitespace-nowrap min-w-[105px]">
                         <div>
                           {sub?.effectiveEnd
-                            ? new Date(sub.effectiveEnd).toLocaleDateString('en-IN')
+                            ? formatDisplayDate(sub.effectiveEnd)
                             : sub?.currentPeriodEnd
-                            ? new Date(sub.currentPeriodEnd).toLocaleDateString('en-IN')
+                            ? formatDisplayDate(sub.currentPeriodEnd)
                             : '—'}
                         </div>
                         {t.status === 'Suspended' || subStatus === 'suspended' ? (
@@ -2891,7 +2892,7 @@ export default function SuperAdminTenantsPage() {
                   <div className="p-3 rounded-xl bg-soft border border-border-subtle">
                     <div className="text-[11px] font-bold uppercase text-muted">Expires</div>
                     <div className="text-sm font-bold text-text mt-0.5">
-                      {expiryDate ? new Date(expiryDate).toLocaleDateString('en-IN') : '—'}
+                      {expiryDate ? formatDisplayDate(expiryDate) : '—'}
                     </div>
                     {sub?.isExpired ? (
                       <div className="text-[11px] font-bold text-danger-text">Expired (0d left)</div>
@@ -2961,7 +2962,7 @@ export default function SuperAdminTenantsPage() {
                       <div>
                         <div className="text-muted">Onboarded On</div>
                         <div className="font-semibold text-text">
-                          {onboardedDate ? new Date(onboardedDate).toLocaleDateString('en-IN') : '—'}
+                          {onboardedDate ? formatDisplayDate(onboardedDate) : '—'}
                         </div>
                       </div>
                     </div>

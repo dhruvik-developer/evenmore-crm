@@ -1,4 +1,5 @@
 import Pagination from "../../../components/ui/Pagination";
+import { formatDisplayDateTime } from "../../../utils/dateUtils";
 import PageHeader from "../../../components/ui/PageHeader";
 import { useMemo, useState, useEffect } from "react";
 import {
@@ -229,7 +230,7 @@ export default function LeadFormsManager({
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          Last synced: {item.last_synced_at ? new Date(item.last_synced_at).toLocaleString() : "—"}
+                          Last synced: {item.last_synced_at ? formatDisplayDateTime(item.last_synced_at) : "—"}
                         </div>
                         <div className="pt-1 border-t border-slate-100">
                           <div className="text-[11px] font-semibold text-slate-700 mb-1">

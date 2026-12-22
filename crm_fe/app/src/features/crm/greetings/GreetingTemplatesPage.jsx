@@ -33,6 +33,7 @@ import {
   updateGreetingTemplate,
 } from '../../../services/greetingService';
 import { useAppStore } from '../../../stores/appStore';
+import { formatDisplayDate, formatDisplayDateTime } from '../../../utils/dateUtils';
 import { Pagination } from '../../../components/ui/Pagination';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
@@ -799,7 +800,7 @@ export default function GreetingTemplatesPage() {
                         <p className="text-xs text-slate-500 mt-1">
                           {labelFor(TYPE_OPTIONS, tpl.greetingType)} &bull; {labelFor(CHANNEL_OPTIONS, tpl.channel)} &bull;{' '}
                           {labelFor(TRIGGER_OPTIONS, tpl.triggerMode)}
-                          {tpl.scheduledDate ? ` • Scheduled: ${tpl.scheduledDate}` : ''}
+                          {tpl.scheduledDate ? ` • Scheduled: ${formatDisplayDate(tpl.scheduledDate)}` : ''}
                         </p>
                       </div>
                       <button
@@ -928,7 +929,7 @@ export default function GreetingTemplatesPage() {
                       <div className="font-medium text-slate-900">{item.name}</div>
                       <div className="text-xs text-slate-500">
                         {item.recipientType === 'template'
-                          ? `Scheduled automatic greeting (${item.date}) • ${
+                          ? `Scheduled automatic greeting (${formatDisplayDate(item.date)}) • ${
                               item.recipientScope === 'selected'
                                 ? `${item.targetCount || 0} selected recipient(s)`
                                 : 'All recipients'
@@ -1024,7 +1025,7 @@ export default function GreetingTemplatesPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">
-                      {row.sentAt ? new Date(row.sentAt).toLocaleString() : '-'}
+                      {row.sentAt ? formatDisplayDateTime(row.sentAt, '-') : '-'}
                     </td>
                   </tr>
                 ))}

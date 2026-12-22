@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import {
   Users,
   CheckCircle2,
@@ -239,11 +240,7 @@ export default function SuperAdminDashboardPage() {
                       ? `Expires in ${item.daysDelta}d`
                       : item.status.replace('_', ' ');
                 const formattedDate = item.expiresAt
-                  ? new Date(item.expiresAt).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })
+                  ? formatDisplayDate(item.expiresAt)
                   : '—';
 
                 return (

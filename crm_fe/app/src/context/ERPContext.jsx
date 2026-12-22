@@ -4,7 +4,7 @@ import { appAlert, appConfirm } from '../components/ui/useAsyncConfirm';
 import { useAppStore } from '../stores/appStore';
 import { canOpenPath, canUse } from '../utils/navAccess';
 import { publishEstimates } from '../services/estimateStore';
-import { formatDateDDMMYYYY, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
+import { formatDateDDMMYYYY, formatDisplayDateTime, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
 import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, fetchLiveExchangeRates, setBaseCurrency, currencyDisplayLabel } from '../utils/currencyUtils';
 import { calculateWarrantyCoverageStatus } from '../utils/warrantyUtils';
 import { isQuotationConvertible } from '../utils/quotationDocument';
@@ -1331,7 +1331,7 @@ export const ERPProvider = ({ children, }) => {
             batchNumber: mov.batchNumber || null,
             serials: Array.isArray(mov.serials) ? mov.serials : (mov.selectedSerials || []),
             uom: mov.uom || '',
-            date: mov.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: mov.date || getCurrentDateFormatted(),
             notes: mov.notes || '',
         };
         setInventoryMovements((prev) => [newMovement, ...prev]);
@@ -8189,7 +8189,7 @@ export const ERPProvider = ({ children, }) => {
                     appName: 'Evenmore ERP',
                     version: '2.0.0',
                     exportedAt: new Date().toISOString(),
-                    exportedDateFormatted: new Date().toLocaleString(),
+                    exportedDateFormatted: formatDisplayDateTime(new Date()),
                 },
                 data: {
                     parties: all('parties', parties),

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatDisplayDateTime } from '../../../utils/dateUtils';
 import {
   Search,
   Key,
@@ -502,7 +503,7 @@ export default function TenantIntegrationsPage() {
                       {item.provider.replace(/_/g, ' ')}
                       {item.external_account_id ? ` • Account: ${item.external_account_id}` : ''}
                       {item.last_synced_at
-                        ? ` • Last synced: ${new Date(item.last_synced_at).toLocaleString()}`
+                        ? ` • Last synced: ${formatDisplayDateTime(item.last_synced_at)}`
                         : ''}
                     </div>
                   </div>
@@ -627,7 +628,7 @@ export default function TenantIntegrationsPage() {
                         {ev.error_message || 'Delivered'}
                       </td>
                       <td className="px-4 py-2.5 text-muted whitespace-nowrap">
-                        {ev.created_at ? new Date(ev.created_at).toLocaleString() : '-'}
+                        {ev.created_at ? formatDisplayDateTime(ev.created_at, '-') : '-'}
                       </td>
                     </tr>
                   ))}

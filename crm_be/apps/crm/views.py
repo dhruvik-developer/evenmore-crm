@@ -3362,7 +3362,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
             "years": request.data.get("years") or "3",
             "department": request.data.get("department") or "Sales",
             "sender_name": request.user.name or greetings.get_company_name(request.client_id),
-            "date": timezone.localdate().strftime("%d %b %Y"),
+            "date": timezone.localdate().strftime("%d-%m-%Y"),
         }
         rendered = greetings.render_template_content(template, sample_ctx)
         return Response(rendered)

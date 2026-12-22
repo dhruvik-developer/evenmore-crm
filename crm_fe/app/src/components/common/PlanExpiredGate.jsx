@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, RefreshCw, CheckCircle2, Clock } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import RenewPlanModal from './RenewPlanModal';
 
 export default function PlanExpiredGate() {
@@ -44,11 +45,7 @@ export default function PlanExpiredGate() {
             <p className="text-xs text-text-secondary mt-0.5 leading-relaxed">
               Your workspace plan (<strong>{sub.planName || 'Standard'}</strong>) expired
               {sub.effectiveEnd
-                ? ` on ${new Date(sub.effectiveEnd).toLocaleDateString('en-IN', {
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}`
+                ? ` on ${formatDisplayDate(sub.effectiveEnd)}`
                 : ''}
               . You can view your past data, but creating, editing, and deleting are disabled until renewed.
             </p>

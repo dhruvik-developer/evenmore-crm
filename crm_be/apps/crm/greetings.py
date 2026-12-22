@@ -242,7 +242,7 @@ def send_greeting_to_recipient(
     ctx.setdefault("name", recipient_name)
     ctx.setdefault("company_name", get_company_name(client_id))
     ctx.setdefault("sender_name", ctx["company_name"])
-    ctx.setdefault("date", timezone.localdate().strftime("%d %b %Y"))
+    ctx.setdefault("date", timezone.localdate().strftime("%d-%m-%Y"))
 
     rendered = render_template_content(template, ctx)
     channel = template.channel

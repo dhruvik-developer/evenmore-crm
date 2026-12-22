@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Target } from 'lucide-react';
 import { useAppStore } from '../../../stores/appStore';
 import { fetchLeadsForCustomer } from '../../../services/crmCallingService';
+import { formatDisplayDate } from '../../../utils/dateUtils';
 
 /**
  * On a customer: the CRM lead(s) it was won from (upgrade spec section 11).
@@ -32,7 +33,7 @@ export default function SourceLeadLink({ partyId }) {
       {leads.map((lead) => (
         <Link key={lead.id} to={`/crm/leads/${encodeURIComponent(lead.id)}`} className="font-semibold text-blue-600 hover:underline">
           {lead.leadNumber} · {lead.name}
-          {lead.conversionDate ? ` (won ${new Date(lead.conversionDate).toLocaleDateString('en-GB')})` : ''}
+          {lead.conversionDate ? ` (won ${formatDisplayDate(lead.conversionDate)})` : ''}
         </Link>
       ))}
     </div>
