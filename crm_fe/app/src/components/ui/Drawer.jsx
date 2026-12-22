@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { lockBodyScroll, unlockBodyScroll } from '../../utils/scrollLock';
+import { backdropVariants, drawerVariants } from './motionPresets';
 
 /**
  * Drawer — CRM-styled sliding slide-over panel.
@@ -33,40 +35,48 @@ export function Drawer({ isOpen, onClose, title, subtitle, children, footer, wid
     return () => document.removeEventListener('keydown', handleKey);
   }, [isOpen, onClose]);
 
-  if (!isOpen) return null;
-
   const drawerNode = (
-    <div
-      ref={backdropRef}
-      className="modal-backdrop drawer-backdrop"
-      onWheel={(e) => {
-        if (e.target === e.currentTarget) {
-          e.preventDefault();
-        }
-      }}
-      style={{ zIndex: 1100, display: 'flex', justifyContent: 'flex-end' }}
-      onClick={(e) => {
-        if (closeOnBackdrop && e.target === e.currentTarget) onClose?.();
-      }}
-    >
-      <div
-        className="drawer-panel"
-        style={{
-          width: typeof width === 'number' ? `${width}px` : width === 'lg' ? '680px' : width === 'xl' ? '820px' : '520px',
-          maxWidth: '100%',
-          height: '100dvh',
-          background: 'var(--card)',
-          color: 'var(--text)',
-          boxShadow: '-8px 0 32px rgba(15, 23, 42, 0.16)',
-          display: 'flex',
-          flexDirection: 'column',
-          zIndex: 1101,
-          animation: 'drawerSlideIn 0.2s cubic-bezier(0.16, 1, 0.3, 1)',
-        }}
-        role="dialog"
-        aria-modal="true"
-        aria-label={typeof title === 'string' ? title : undefined}
-      >
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="drawer-backdrop"
+          ref={backdropRef}
+          className="modal-backdrop drawer-backdrop"
+          variants={backdropVariants}
+          initial="hidden"
+          animate="visible"
+          exit="exit"
+          onWheel={(e) => {
+            if (e.target === e.currentTarget) {
+              e.preventDefault();
+            }
+          }}
+          style={{ zIndex: 1100, display: 'flex', justifyContent: 'flex-end' }}
+          onClick={(e) => {
+            if (closeOnBackdrop && e.target === e.currentTarget) onClose?.();
+          }}
+        >
+          <motion.div
+            className="drawer-panel"
+            variants={drawerVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            style={{
+              width: typeof width === 'number' ? `${width}px` : width === 'lg' ? '680px' : width === 'xl' ? '820px' : '520px',
+              maxWidth: '100%',
+              height: '100dvh',
+              background: 'var(--card)',
+              color: 'var(--text)',
+              boxShadow: '-8px 0 32px rgba(15, 23, 42, 0.16)',
+              display: 'flex',
+              flexDirection: 'column',
+              zIndex: 1101,
+            }}
+            role="dialog"
+            aria-modal="true"
+            aria-label={typeof title === 'string' ? title : undefined}
+          >
         <div
           style={{
             padding: '16px 20px',
@@ -124,8 +134,10 @@ export function Drawer({ isOpen, onClose, title, subtitle, children, footer, wid
             {footer}
           </div>
         )}
-      </div>
-    </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 
   return typeof document !== 'undefined' ? createPortal(drawerNode, document.body) : drawerNode;

@@ -1,5 +1,6 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { useEffect, useMemo, useState } from 'react';
+import { formatDisplayDateTime } from '../../../utils/dateUtils';
 import {
   Download,
   Printer,
@@ -14,23 +15,27 @@ import {
   AlertTriangle,
   IndianRupee,
   UserPlus,
+  UserCheck,
   TrendingUp,
 } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
+import { PageLoadingSkeleton } from '../../../components/common/PageLoadingSkeleton';
 import { Pagination } from '../../../components/ui/Pagination';
-import { exportToCSV } from '../../../services/exportUtils';
+import { exportTable } from '../../../services/exportUtils';
+import { appAlert } from '../../../components/ui/useAsyncConfirm';
 import { getLeadStageOrder, DEFAULT_STAGE_ORDER, loadLeadRows } from '../../../services/taskCompletionService';
 import { CRM_EVENT } from '../../../services/leadStageAutomation';
 import { useCrmStore } from '../../../stores/crmStore';
 import { fetchWonRevenueAttribution } from '../../../services/upgradeService';
-import { formatCurrency } from '../../../utils/currencyUtils';
-import { computeCrmKpis, isLeadWon, isLeadLost } from '../common/crmKpis';
+import { formatTenantAmount, tenantCurrencySymbol } from '../../../utils/currencyUtils';
+import { computeCrmKpis, isLeadWon, isLeadStageWon, isLeadLost, leadStage } from '../common/crmKpis';
 import { isTaskOpen, isTaskOverdue, taskDueISO } from '../common/crmTaskStatus';
 
 
-// One currency style across CRM: the ₹ symbol, Indian digit grouping (BUG-031).
+// One currency style across CRM: the tenant's symbol and digit grouping (BUG-031).
+// Amounts are already in the tenant currency, so they are never converted.
 function formatINR(value) {
-  return formatCurrency(Number(value) || 0, 'INR (₹)', { noDecimals: true });
+  return formatTenantAmount(Math.round(Number(value) || 0), { space: false, maxDecimals: 0 });
 }
 
 function formatPct(value) {
@@ -61,10 +66,38 @@ function groupRows(list, keyFn, valueFn) {
   return Array.from(map.values());
 }
 
+function isLeadConverted(lead) {
+  return (
+    Boolean(
+      lead?.convertedDealId ||
+      lead?.converted_deal ||
+      lead?.party ||
+      lead?.customerId ||
+      lead?.conversionDate
+    ) || /convert/i.test(leadStage(lead))
+  );
+}
+
 function isRightAlignedHeader(header) {
   if (!header) return false;
   const h = String(header).trim().toLowerCase();
-  return ['value', 'lead count', 'leads', 'pipeline value', 'share %', 'deals', 'price', 'amount', 'days overdue', 'metric value'].some((k) => h.includes(k));
+  return [
+    'value',
+    'lead count',
+    'leads',
+    'pipeline value',
+    'share %',
+    'deals',
+    'price',
+    'amount',
+    'days overdue',
+    'metric value',
+    'converted',
+    'won',
+    'lost',
+    'open',
+    '%',
+  ].some((k) => h.includes(k));
 }
 
 function isRightAlignedCell(cell, header) {
@@ -72,22 +105,61 @@ function isRightAlignedCell(cell, header) {
   if (typeof cell === 'number') return true;
   if (!cell) return false;
   const str = String(cell).trim();
-  if (/^-?₹\s?[\d,]+(\.\d+)?$/.test(str)) return true;
+  const symbol = tenantCurrencySymbol().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`^-?${symbol}\\s?[\\d,]+(\\.\\d+)?$`).test(str)) return true;
   if (/^\d+(\.\d+)?%$/.test(str)) return true;
   if (/^\d+$/.test(str)) return true;
   return false;
 }
 
-function DownloadButton({ onClick, label }) {
+const EXPORT_FORMATS = [
+  { key: 'csv', label: 'CSV' },
+  { key: 'xlsx', label: 'XLSX' },
+  { key: 'pdf', label: 'PDF' },
+];
+
+/**
+ * Compact CSV / XLSX / PDF button group for one report. `onExport(format)` may
+ * be async (XLSX loads its writer on demand); a failure is shown, not swallowed.
+ */
+function ExportButtons({ onExport }) {
+  const [busy, setBusy] = useState('');
+  const run = async (format) => {
+    if (busy) return;
+    setBusy(format);
+    try {
+      await onExport(format);
+    } catch (err) {
+      appAlert({ title: 'Export failed', message: err?.message || `Could not create the ${format.toUpperCase()} file.` });
+    } finally {
+      setBusy('');
+    }
+  };
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border bg-card hover:bg-soft text-text text-xs font-semibold transition cursor-pointer shadow-2xs whitespace-nowrap"
-    >
-      <Download size={13} className="text-primary" /> {label || 'Download CSV'}
-    </button>
+    <div className="inline-flex items-center rounded-lg border border-border bg-card shadow-2xs overflow-hidden whitespace-nowrap" role="group" aria-label="Download report">
+      <span className="inline-flex items-center h-8 pl-2.5 pr-1.5 text-muted" aria-hidden="true">
+        <Download size={13} className="text-primary" />
+      </span>
+      {EXPORT_FORMATS.map((f, i) => (
+        <button
+          key={f.key}
+          type="button"
+          onClick={() => run(f.key)}
+          disabled={Boolean(busy)}
+          title={`Download ${f.label}`}
+          className={`h-8 px-2.5 text-[11px] font-semibold text-text hover:bg-soft transition cursor-pointer disabled:opacity-60 disabled:cursor-wait ${i > 0 ? 'border-l border-border' : ''}`}
+        >
+          {busy === f.key ? '…' : f.label}
+        </button>
+      ))}
+    </div>
   );
+}
+
+/** Export one report table in the chosen format; the title is the file stem made readable. */
+function runExport(format, filename, headers, rows) {
+  const title = String(filename).replace(/^CRM_/, 'CRM ').replace(/_/g, ' ');
+  return exportTable(format, { filename, title, subtitle: 'CRM Reports', headers, rows });
 }
 
 function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize: initialPageSize = 10 }) {
@@ -104,8 +176,8 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
   }, [rows, page, pageSize]);
 
   return (
-    <div className="bg-card border border-border rounded-xl p-3 sm:p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border-subtle">
         <div>
           <h3 className="text-sm font-bold text-text">{title}</h3>
           {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
@@ -113,11 +185,11 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
         {actions && <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">{actions}</div>}
       </div>
       {rows.length === 0 ? (
-        <div className="text-xs text-muted bg-card-alt border border-border-subtle rounded-lg px-3 py-6 text-center">
+        <div className="text-xs text-muted bg-card-alt px-3 py-8 text-center">
           {empty || 'No data available.'}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border">
+        <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[480px]">
               <thead>
@@ -161,7 +233,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
             </table>
           </div>
           {rows.length > 0 && (
-            <div className="border-t border-border bg-card-alt px-3 py-1">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={rows.length}
                 page={page}
@@ -175,7 +247,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
               />
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
@@ -183,6 +255,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'userWise', label: 'User-wise Report', icon: UserCheck },
   { id: 'byEmployee', label: 'Leads by Employee', icon: Users },
   { id: 'bySource', label: 'Leads by Source', icon: Globe },
   { id: 'byStage', label: 'Leads by Stage', icon: Layers },
@@ -205,9 +278,9 @@ const reportsGuide = {
     { term: 'Follow-up Task', definition: 'A task auto-created as the next action after completing another task.' },
   ],
   tips: [
-    'Every report tab has its own "Download CSV" button for a full export.',
+    'Every report has its own CSV / XLSX / PDF download buttons for a full export.',
   ],
-  workflow: ['Leads Logged', 'Tasks Completed', 'Stages Advanced', 'Reports Computed', 'CSV Downloaded'],
+  workflow: ['Leads Logged', 'Tasks Completed', 'Stages Advanced', 'Reports Computed', 'CSV / XLSX / PDF Downloaded'],
 };
 
 export default function CRMReportsPage() {
@@ -231,6 +304,16 @@ export default function CRMReportsPage() {
       window.removeEventListener('focus', refresh);
     };
   }, []);
+
+  // Ensure CRM data is hydrated so reports don't stall on an empty loading
+  // skeleton when navigated to directly without visiting the dashboard first.
+  const hydrateCrm = useCrmStore((s) => s.hydrate);
+  const crmStatusForHydrate = useCrmStore((s) => s.status);
+  useEffect(() => {
+    if (!crmStatusForHydrate.loaded && !crmStatusForHydrate.loading) {
+      hydrateCrm?.().catch(() => {});
+    }
+  }, [hydrateCrm, crmStatusForHydrate]);
 
   useEffect(() => {
     if (activeTab !== 'attribution') return;
@@ -261,6 +344,7 @@ export default function CRMReportsPage() {
   }
 
   // Reports run over exactly what the CRM screens are showing.
+  const crmStatus = useCrmStore((s) => s.status);
   const leads = useCrmStore((s) => s.leads);
   const tasks = useCrmStore((s) => s.tasks);
   const deals = useCrmStore((s) => s.deals);
@@ -292,9 +376,72 @@ export default function CRMReportsPage() {
   const lostDeals = deals.filter((d) => /lost|decline/i.test(String(d.stage || '')));
   const dealWinRate = wonDeals.length + lostDeals.length > 0 ? (wonDeals.length / (wonDeals.length + lostDeals.length)) * 100 : 0;
 
+  const wonDealLeadIds = useMemo(
+    () =>
+      new Set(
+        deals
+          .filter((d) => /^won$/i.test(String(d.stage || '').trim()))
+          .map((d) => String(d?.leadId ?? d?.lead ?? ''))
+          .filter(Boolean)
+      ),
+    [deals]
+  );
+
+  const userWiseReport = useMemo(() => {
+    const map = new Map();
+    const ensureUser = (name) => {
+      const key = name || 'Unassigned';
+      if (!map.has(key)) {
+        map.set(key, {
+          name: key,
+          totalLeads: 0,
+          openLeads: 0,
+          convertedLeads: 0,
+          wonLeads: 0,
+          lostLeads: 0,
+          pipelineValue: 0,
+          totalDeals: 0,
+          wonDeals: 0,
+          wonDealValue: 0,
+        });
+      }
+      return map.get(key);
+    };
+
+    leads.forEach((l) => {
+      const row = ensureUser(l.owner);
+      row.totalLeads += 1;
+      row.pipelineValue += Number(l.amount) || 0;
+      const converted = isLeadConverted(l);
+      const won = isLeadStageWon(l) || wonDealLeadIds.has(String(l?.id ?? ''));
+      const lost = !won && isLeadLost(l);
+      if (converted) row.convertedLeads += 1;
+      if (won) row.wonLeads += 1;
+      if (lost) row.lostLeads += 1;
+      if (!won && !lost) row.openLeads += 1;
+    });
+
+    deals.forEach((d) => {
+      const row = ensureUser(d.assignedUser);
+      row.totalDeals += 1;
+      if (/^won$/i.test(String(d.stage || '').trim())) {
+        row.wonDeals += 1;
+        row.wonDealValue += Number(d.value) || Number(d.price) || 0;
+      }
+    });
+
+    return Array.from(map.values())
+      .map((u) => ({
+        ...u,
+        conversionPct: u.totalLeads > 0 ? (u.convertedLeads / u.totalLeads) * 100 : 0,
+        wonPct: u.totalLeads > 0 ? (u.wonLeads / u.totalLeads) * 100 : 0,
+      }))
+      .sort((a, b) => b.totalLeads - a.totalLeads || b.wonLeads - a.wonLeads);
+  }, [leads, deals, wonDealLeadIds]);
+
   const byEmployee = useMemo(
-    () => groupRows(leads, (l) => l.owner, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
-    [leads]
+    () => userWiseReport.filter((u) => u.totalLeads > 0),
+    [userWiseReport]
   );
   const bySource = useMemo(
     () => groupRows(leads, (l) => l.source, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
@@ -318,7 +465,29 @@ export default function CRMReportsPage() {
     [deals]
   );
 
-  const leadTableRows = byEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.count / (totalLeads || 1)) * 100)]);
+  const leadTableRows = byEmployee.map((e) => [
+    e.name,
+    e.totalLeads,
+    e.convertedLeads,
+    e.wonLeads,
+    formatPct(e.conversionPct),
+    formatPct(e.wonPct),
+    formatINR(e.pipelineValue),
+    formatPct((e.totalLeads / (totalLeads || 1)) * 100),
+  ]);
+  const userWiseTableRows = userWiseReport.map((u) => [
+    u.name,
+    u.totalLeads,
+    u.openLeads,
+    u.convertedLeads,
+    u.wonLeads,
+    u.lostLeads,
+    formatPct(u.conversionPct),
+    formatPct(u.wonPct),
+    formatINR(u.pipelineValue),
+    u.wonDeals,
+    formatINR(u.wonDealValue),
+  ]);
   const sourceTableRows = bySource.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
   const stageTableRows = byStage.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
   const wonLostTableRows = wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]);
@@ -341,31 +510,65 @@ export default function CRMReportsPage() {
   const dealStageRows = dealByStage.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.value / (dealValue || 1)) * 100)]);
   const dealEmployeeRows = dealByEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.value / (dealValue || 1)) * 100)]);
 
-  const exportByEmployee = () =>
-    exportToCSV('CRM_Leads_By_Employee', ['Employee', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
-  const exportBySource = () =>
-    exportToCSV('CRM_Leads_By_Source', ['Source', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], bySource.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
-  const exportByStage = () =>
-    exportToCSV('CRM_Leads_By_Stage', ['Stage', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
-  const exportWonLost = () =>
-    exportToCSV('CRM_Won_Lost', ['Lead', 'Company', 'Status', 'Owner', 'Created On'], wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]));
-  const exportConversion = () =>
-    exportToCSV('CRM_Conversion_Rate', ['Metric', 'Value'], conversionTableRows);
-  const exportPendingTasks = () =>
-    exportToCSV('CRM_Pending_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage'], pendingTaskRows);
-  const exportOverdueTasks = () =>
-    exportToCSV('CRM_Overdue_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue'], overdueTaskRows);
-  const exportFollowUps = () =>
-    exportToCSV('CRM_Follow_Up_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Status', 'Follow-up From'], followUpRows);
-  const exportDealValue = () =>
-    exportToCSV('CRM_Deal_Value', ['Deal', 'Client', 'Stage', 'Employee', 'Price (INR)'], dealDetailRows);
-  const exportDealStages = () =>
-    exportToCSV('CRM_Deal_Value_By_Stage', ['Stage', 'Deals', 'Value (INR)', 'Share %'], dealByStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
-  const exportDealEmployees = () =>
-    exportToCSV('CRM_Deal_Value_By_Employee', ['Employee', 'Deals', 'Value (INR)', 'Share %'], dealByEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
+  const exportByEmployee = (fmt) =>
+    runExport(
+      fmt,
+      'CRM_Leads_By_Employee',
+      ['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value (INR)', 'Share %'],
+      byEmployee.map((e) => [
+        e.name,
+        e.totalLeads,
+        e.convertedLeads,
+        e.wonLeads,
+        e.conversionPct.toFixed(1) + '%',
+        e.wonPct.toFixed(1) + '%',
+        (Number(e.pipelineValue) || 0).toFixed(2),
+        ((e.totalLeads / (totalLeads || 1)) * 100).toFixed(1) + '%',
+      ])
+    );
+  const exportUserWise = (fmt) =>
+    runExport(
+      fmt,
+      'CRM_User_Wise_Report',
+      ['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value (INR)', 'Won Deals', 'Won Value (INR)'],
+      userWiseReport.map((u) => [
+        u.name,
+        u.totalLeads,
+        u.openLeads,
+        u.convertedLeads,
+        u.wonLeads,
+        u.lostLeads,
+        u.conversionPct.toFixed(1) + '%',
+        u.wonPct.toFixed(1) + '%',
+        (Number(u.pipelineValue) || 0).toFixed(2),
+        u.wonDeals,
+        (Number(u.wonDealValue) || 0).toFixed(2),
+      ])
+    );
+  const exportBySource = (fmt) =>
+    runExport(fmt, 'CRM_Leads_By_Source', ['Source', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], bySource.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+  const exportByStage = (fmt) =>
+    runExport(fmt, 'CRM_Leads_By_Stage', ['Stage', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+  const exportWonLost = (fmt) =>
+    runExport(fmt, 'CRM_Won_Lost', ['Lead', 'Company', 'Status', 'Owner', 'Created On'], wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]));
+  const exportConversion = (fmt) =>
+    runExport(fmt, 'CRM_Conversion_Rate', ['Metric', 'Value'], conversionTableRows);
+  const exportPendingTasks = (fmt) =>
+    runExport(fmt, 'CRM_Pending_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage'], pendingTaskRows);
+  const exportOverdueTasks = (fmt) =>
+    runExport(fmt, 'CRM_Overdue_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue'], overdueTaskRows);
+  const exportFollowUps = (fmt) =>
+    runExport(fmt, 'CRM_Follow_Up_Tasks', ['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Status', 'Follow-up From'], followUpRows);
+  const exportDealValue = (fmt) =>
+    runExport(fmt, 'CRM_Deal_Value', ['Deal', 'Client', 'Stage', 'Employee', 'Price (INR)'], dealDetailRows);
+  const exportDealStages = (fmt) =>
+    runExport(fmt, 'CRM_Deal_Value_By_Stage', ['Stage', 'Deals', 'Value (INR)', 'Share %'], dealByStage.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
+  const exportDealEmployees = (fmt) =>
+    runExport(fmt, 'CRM_Deal_Value_By_Employee', ['Employee', 'Deals', 'Value (INR)', 'Share %'], dealByEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
 
   const printSections = [
-    { title: 'Leads by Employee', columns: ['Employee', 'Lead Count', 'Pipeline Value', 'Share %'], rows: leadTableRows },
+    { title: 'User-wise Lead & Conversion Report', columns: ['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value', 'Won Deals', 'Won Value'], rows: userWiseTableRows },
+    { title: 'Leads by Employee', columns: ['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %'], rows: leadTableRows },
     { title: 'Leads by Source', columns: ['Source', 'Lead Count', 'Pipeline Value', 'Share %'], rows: sourceTableRows },
     { title: 'Leads by Stage', columns: ['Stage', 'Lead Count', 'Pipeline Value', 'Share %'], rows: stageTableRows },
     { title: 'Won / Lost', columns: ['Lead', 'Company', 'Status', 'Owner', 'Created On'], rows: wonLostTableRows },
@@ -392,10 +595,10 @@ export default function CRMReportsPage() {
       <div className="printable-document p-6 sm:p-10 text-slate-800 font-sans text-xs space-y-6 bg-white">
         <div className="text-center border-b border-slate-300 pb-3">
           <h1 className="text-lg font-black uppercase tracking-wide text-slate-900">CRM Reports</h1>
-          <p className="text-[11px] text-slate-500">{new Date().toLocaleString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</p>
+          <p className="text-[11px] text-slate-500">{formatDisplayDateTime(new Date())}</p>
         </div>
 
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {printSummary.map(([label, value]) => (
             <div key={label} className="rounded border border-slate-300 bg-slate-50 px-2.5 py-2 text-center">
               <div className="text-[11px] uppercase tracking-wide text-slate-500 font-bold">{label}</div>
@@ -435,11 +638,20 @@ export default function CRMReportsPage() {
     );
   }
 
+  if (!crmStatus.loaded) {
+    return (
+      <div className="space-y-4">
+        <p className="text-xs font-medium text-muted" role="status">Loading CRM reports…</p>
+        <PageLoadingSkeleton />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-5">
       <PageHeader
         title="CRM Reports"
-        subtitle="Manager analytics — leads by employee, source and stage, Won/Lost, conversion %, task health, follow-ups and deal value. Download every report as CSV."
+        subtitle="Manager analytics — leads by employee, source and stage, Won/Lost, conversion %, task health, follow-ups and deal value. Download every report as CSV, XLSX or PDF."
         guide={reportsGuide}
         actions={
           <div className="flex flex-wrap lg:flex-nowrap items-center gap-2">
@@ -478,12 +690,12 @@ export default function CRMReportsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{formatINR(kpis.pipelineValue)}</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Expected Revenue" value={formatINR(kpis.revenueExpected)} icon={IndianRupee} tone="rose">
+        <CrmKpiCard label="Expected Revenue" value={formatINR(kpis.revenueExpected)} symbol={tenantCurrencySymbol()} tone="rose">
           <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
         </CrmKpiCard>
       </div>
 
-      <div role="tablist" aria-label="Report" className="flex gap-1.5 overflow-x-auto scrollbar-none md:flex-wrap border-b border-border pb-3 -mx-1 px-1">
+      <div role="tablist" aria-label="Report" className="flex flex-wrap gap-1.5 border-b border-border pb-3">
         {TABS.map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -509,19 +721,24 @@ export default function CRMReportsPage() {
         <div className="space-y-5">
           <ReportBlock
             title="Top Employees"
-            subtitle="Leads assigned per employee"
-            actions={<DownloadButton onClick={exportByEmployee} />}
-            columns={['Employee', 'Leads', 'Pipeline Value', 'Share %']}
+            subtitle="Leads assigned per employee with converted and won breakdown"
+            actions={<ExportButtons onExport={exportByEmployee} />}
+            columns={['Employee', 'Leads', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %']}
             rows={leadTableRows}
             empty="No leads available yet."
           />
+        </div>
+      )}
+
+      {activeTab === 'userWise' && (
+        <div className="space-y-4">
           <ReportBlock
-            title="Top Sources"
-            subtitle="Lead acquisition by source"
-            actions={<DownloadButton onClick={exportBySource} />}
-            columns={['Source', 'Leads', 'Pipeline Value', 'Share %']}
-            rows={sourceTableRows}
-            empty="No leads available yet."
+            title="User-wise Lead & Conversion Report"
+            subtitle="Per-user breakdown of total leads, open, converted, won, lost, conversion %, and won deal value"
+            actions={<ExportButtons onExport={exportUserWise} />}
+            columns={['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value', 'Won Deals', 'Won Value']}
+            rows={userWiseTableRows}
+            empty="No leads or deals available yet."
           />
         </div>
       )}
@@ -530,9 +747,9 @@ export default function CRMReportsPage() {
         <div className="space-y-4">
           <ReportBlock
             title="Leads by Employee"
-            subtitle="How many leads each sales person owns and their pipeline value"
-            actions={<DownloadButton onClick={exportByEmployee} />}
-            columns={['Employee', 'Lead Count', 'Pipeline Value', 'Share %']}
+            subtitle="How many leads each sales person owns, converted, won, and their pipeline value"
+            actions={<ExportButtons onExport={exportByEmployee} />}
+            columns={['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %']}
             rows={leadTableRows}
             empty="No leads available yet."
           />
@@ -544,7 +761,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Leads by Source"
             subtitle="Website, Cold Call, Referral and other acquisition channels"
-            actions={<DownloadButton onClick={exportBySource} />}
+            actions={<ExportButtons onExport={exportBySource} />}
             columns={['Source', 'Lead Count', 'Pipeline Value', 'Share %']}
             rows={sourceTableRows}
             empty="No leads available yet."
@@ -557,7 +774,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Leads by Stage"
             subtitle="Current pipeline distribution across lead stages"
-            actions={<DownloadButton onClick={exportByStage} />}
+            actions={<ExportButtons onExport={exportByStage} />}
             columns={['Stage', 'Lead Count', 'Pipeline Value', 'Share %']}
             rows={stageTableRows}
             empty="No leads available yet."
@@ -570,7 +787,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Won / Lost Breakdown"
             subtitle="Every won and lost lead record"
-            actions={<DownloadButton onClick={exportWonLost} />}
+            actions={<ExportButtons onExport={exportWonLost} />}
             columns={['Lead', 'Company', 'Status', 'Owner', 'Created On']}
             rows={wonLostTableRows}
             empty="No Won or Lost leads recorded yet."
@@ -580,32 +797,31 @@ export default function CRMReportsPage() {
 
       {activeTab === 'conversion' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="bg-card border border-border rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-800">Conversion Rate</h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">Share of total leads converted into Won</p>
+                <h3 className="text-sm font-bold text-text">Conversion Rate</h3>
+                <p className="text-[11px] text-muted mt-0.5">Share of total leads converted into Won</p>
               </div>
-              <DownloadButton onClick={exportConversion} />
+              <ExportButtons onExport={exportConversion} />
             </div>
             <div>
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-text-secondary mb-1.5">
                 <span>{wonLeads.length} of {totalLeads} leads won</span>
                 <span>{formatPct(conversionPct)}</span>
               </div>
-              <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-2.5 rounded-full bg-soft overflow-hidden">
                 <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.min(100, conversionPct)}%` }} />
               </div>
             </div>
-            <ReportBlock
-              title="Conversion Summary"
-              subtitle="Key conversion metrics"
-              actions={<DownloadButton onClick={exportConversion} />}
-              columns={['Metric', 'Value']}
-              rows={conversionTableRows}
-              empty="No leads available yet."
-            />
           </div>
+          <ReportBlock
+            title="Conversion Summary"
+            subtitle="Key conversion metrics"
+            columns={['Metric', 'Value']}
+            rows={conversionTableRows}
+            empty="No leads available yet."
+          />
         </div>
       )}
 
@@ -614,7 +830,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Pending Tasks"
             subtitle="All tasks that are not yet completed"
-            actions={<DownloadButton onClick={exportPendingTasks} />}
+            actions={<ExportButtons onExport={exportPendingTasks} />}
             columns={['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Stage']}
             rows={pendingTaskRows}
             empty="No pending tasks."
@@ -627,7 +843,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Overdue Tasks"
             subtitle="Open tasks that have crossed their due date and need attention"
-            actions={<DownloadButton onClick={exportOverdueTasks} />}
+            actions={<ExportButtons onExport={exportOverdueTasks} />}
             columns={['Task ID', 'Title', 'Lead', 'Assignee', 'Priority', 'Due Date', 'Days Overdue']}
             rows={overdueTaskRows}
             empty="No overdue tasks — all caught up."
@@ -641,7 +857,7 @@ export default function CRMReportsPage() {
             <ReportBlock
               title="Deal Value by Stage"
               subtitle="Money locked at each deal stage"
-              actions={<DownloadButton onClick={exportDealStages} />}
+              actions={<ExportButtons onExport={exportDealStages} />}
               columns={['Stage', 'Deals', 'Value', 'Share %']}
               rows={dealStageRows}
               empty="No deals available yet."
@@ -649,7 +865,7 @@ export default function CRMReportsPage() {
             <ReportBlock
               title="Deal Value by Employee"
               subtitle="Sales value owned per employee"
-              actions={<DownloadButton onClick={exportDealEmployees} />}
+              actions={<ExportButtons onExport={exportDealEmployees} />}
               columns={['Employee', 'Deals', 'Value', 'Share %']}
               rows={dealEmployeeRows}
               empty="No deals available yet."
@@ -658,7 +874,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Deal Register"
             subtitle="Every deal in the pipeline with its value"
-            actions={<DownloadButton onClick={exportDealValue} />}
+            actions={<ExportButtons onExport={exportDealValue} />}
             columns={['Deal', 'Client / Product', 'Stage', 'Employee', 'Price']}
             rows={dealDetailRows}
             empty="No deals available yet."
@@ -689,33 +905,46 @@ export default function CRMReportsPage() {
             <CrmKpiCard
               label="Total Won Deals"
               value={attribution?.total_won_count ?? '0'}
-              helper="Decided closed-won transactions"
-              tone="positive"
-            />
+              icon={Trophy}
+              tone="emerald"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">Decided closed-won transactions</div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Won Revenue"
               value={formatINR(attribution?.total_won_value ?? 0)}
-              helper="Total closed-won contract value"
-              tone="positive"
-            />
+              symbol={tenantCurrencySymbol()}
+              tone="teal"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">Total closed-won contract value</div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Top Performing Rep"
               value={attribution?.by_rep?.[0]?.rep || '—'}
-              helper={attribution?.by_rep?.[0] ? `${formatINR(attribution.by_rep[0].value)} won` : 'No data'}
-              tone="neutral"
-            />
+              icon={UserCheck}
+              tone="blue"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">
+                {attribution?.by_rep?.[0] ? `${formatINR(attribution.by_rep[0].value)} won` : 'No data'}
+              </div>
+            </CrmKpiCard>
             <CrmKpiCard
               label="Top Lead Source"
               value={attribution?.by_source?.[0]?.source || '—'}
-              helper={attribution?.by_source?.[0] ? `${formatINR(attribution.by_source[0].value)} won` : 'No data'}
-              tone="neutral"
-            />
+              icon={Globe}
+              tone="purple"
+            >
+              <div className="text-[11px] mt-0.5 text-muted">
+                {attribution?.by_source?.[0] ? `${formatINR(attribution.by_source[0].value)} won` : 'No data'}
+              </div>
+            </CrmKpiCard>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <ReportBlock
               title="Attribution by Sales Rep"
               subtitle="Closed-won volume per representative"
+              actions={<ExportButtons onExport={(fmt) => runExport(fmt, 'CRM_Attribution_By_Rep', ['Representative', 'Won Deals', 'Revenue Value (INR)'], (attribution?.by_rep || []).map((r) => [r.rep, r.count, Number(r.value) || 0]))} />}
               columns={['Representative', 'Won Deals', 'Revenue Value']}
               rows={(attribution?.by_rep || []).map((r) => [r.rep, r.count, formatINR(r.value)])}
               empty="No won deals attributed yet."
@@ -723,6 +952,7 @@ export default function CRMReportsPage() {
             <ReportBlock
               title="Attribution by Lead Source"
               subtitle="Marketing & inbound channel performance"
+              actions={<ExportButtons onExport={(fmt) => runExport(fmt, 'CRM_Attribution_By_Source', ['Lead Source', 'Won Deals', 'Revenue Value (INR)'], (attribution?.by_source || []).map((s) => [s.source, s.count, Number(s.value) || 0]))} />}
               columns={['Lead Source', 'Won Deals', 'Revenue Value']}
               rows={(attribution?.by_source || []).map((s) => [s.source, s.count, formatINR(s.value)])}
               empty="No won deals attributed yet."
@@ -732,6 +962,7 @@ export default function CRMReportsPage() {
           <ReportBlock
             title="Monthly Revenue Realization"
             subtitle="Closed-won revenue by month"
+            actions={<ExportButtons onExport={(fmt) => runExport(fmt, 'CRM_Monthly_Revenue', ['Month', 'Won Deals', 'Total Value (INR)'], (attribution?.by_month || []).map((m) => [m.month, m.count, Number(m.value) || 0]))} />}
             columns={['Month', 'Won Deals', 'Total Value']}
             rows={(attribution?.by_month || []).map((m) => [m.month, m.count, formatINR(m.value)])}
             empty="No monthly won deals yet."
@@ -741,9 +972,10 @@ export default function CRMReportsPage() {
             title="Closed-Won Deals Detail Register"
             subtitle="Drilldown list of all won deals"
             actions={
-              <DownloadButton
-                onClick={() =>
-                  exportToCSV(
+              <ExportButtons
+                onExport={(fmt) =>
+                  runExport(
+                    fmt,
                     'CRM_Won_Revenue_Attribution',
                     ['Deal No', 'Title', 'Customer', 'Representative', 'Source', 'Month', 'Value (INR)'],
                     (attribution?.deals || []).map((d) => [d.deal_number, d.title, d.customer_name, d.rep, d.source, d.month, d.value])

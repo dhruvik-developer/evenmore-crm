@@ -7,6 +7,8 @@
  * the app says so instead of pretending to be signed in.
  */
 import { api } from './api';
+import { clearNotificationFeed } from './crmEventNotifications';
+import { useAppStore } from '../stores/appStore';
 import {
   saveStoredAuth,
   clearStoredAuth,
@@ -95,12 +97,20 @@ export async function login({ email, password, tenant, remember = true }) {
   }
 
   const user = normalizeUser(response.user);
+  const permissions = response.permissions || [];
+  const resolvedTenant = response.tenant || null;
+  const appStore = useAppStore.getState();
+  appStore.setCurrentUser(user);
+  appStore.setPermissions(permissions);
+  appStore.setPlanFeatures(resolvedTenant?.features || null);
+  appStore.setTenantSubscription(resolvedTenant?.subscription || null);
+  appStore.setAllowedIntegrations(resolvedTenant?.allowedIntegrations ?? null);
   saveStoredAuth(token, { refreshToken: response.refresh, remember, user });
 
   return {
     user,
-    permissions: response.permissions || [],
-    tenant: response.tenant || null,
+    permissions,
+    tenant: resolvedTenant,
   };
 }
 
@@ -122,6 +132,16 @@ export async function fetchMe() {
     const storedUserId = getStoredUserId();
     if (storedUserId && user?.id != null && storedUserId !== String(user.id)) {
       clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
+  } catch {}
       return null;
     }
     if (!storedUserId) setStoredUser(user);
@@ -133,6 +153,16 @@ export async function fetchMe() {
   } catch (err) {
     if (err?.status === 401 || err?.status === 403) {
       clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
+  } catch {}
     }
     return null;
   }
@@ -153,6 +183,16 @@ export async function logout() {
     // storage unavailable -- nothing to revoke
   }
   clearStoredAuth();
+  clearNotificationFeed();
+  try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
+      .forEach((k) => localStorage.removeItem(k));
+  } catch {}
   if (!token) return;
   try {
     // The server revokes the session, so a copied access token stops working
@@ -199,4 +239,16 @@ export async function resetPassword({ email, otp, resetToken, token, newPassword
 export async function updateProfile(updates) {
   const row = await api.patch('/auth/me/', updates);
   return normalizeUser(row?.user || row);
+}
+
+export async function getSubscriptionRenewalInfo() {
+  return api.get('/auth/subscription/renew-request/');
+}
+
+export async function submitPlanRenewalRequest(payload = {}) {
+  const res = await api.post('/auth/subscription/renew-request/', payload);
+  if (res?.subscription) {
+    useAppStore.getState().setTenantSubscription(res.subscription);
+  }
+  return res;
 }

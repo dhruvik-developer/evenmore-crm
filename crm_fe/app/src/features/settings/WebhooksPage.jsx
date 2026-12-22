@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
 import {
   Webhook,
   Send,
@@ -18,6 +19,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
+import { hasPlanFeature } from '../../utils/navAccess';
 import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { Button } from '../../components/ui/Button';
 import { validateEmail, validatePhone } from '../../utils/validators';
@@ -42,6 +44,8 @@ const AVAILABLE_EVENTS = [
 
 export default function WebhooksPage() {
   const showToast = useAppStore((s) => s.showToast);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasOmnichannel = hasPlanFeature('omnichannel', planFeatures);
   const { confirm: ask, dialog: confirmDialog } = useAsyncConfirm();
   const [activeTab, setActiveTab] = useState('endpoints'); // 'endpoints' | 'omnichannel'
   const [webhooks, setWebhooks] = useState([]);
@@ -50,6 +54,15 @@ export default function WebhooksPage() {
   const [submitting, setSubmitting] = useState(false);
   const [pingingId, setPingingId] = useState(null);
   const [selectedWebhookLogs, setSelectedWebhookLogs] = useState(null);
+
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
 
   // New webhook form
   const [newHook, setNewHook] = useState({
@@ -204,6 +217,7 @@ export default function WebhooksPage() {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6 min-w-0">
+      <Breadcrumbs items={[{ label: 'Settings', path: '/administration/settings' }, { label: 'Webhooks' }]} />
       {/* Header */}
       <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 bg-card p-4 sm:p-6 rounded-xl border border-border shadow-sm">
         <div className="min-w-0">
@@ -227,16 +241,18 @@ export default function WebhooksPage() {
             >
               <span className="hidden sm:inline">Webhook </span>Endpoints ({webhooks.length})
             </button>
-            <button
-              onClick={() => setActiveTab('omnichannel')}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
-                activeTab === 'omnichannel'
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <span className="hidden sm:inline">Omnichannel </span>Dispatcher
-            </button>
+            {hasOmnichannel && (
+              <button
+                onClick={() => setActiveTab('omnichannel')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-all whitespace-nowrap shrink-0 ${
+                  activeTab === 'omnichannel'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <span className="hidden sm:inline">Omnichannel </span>Dispatcher
+              </button>
+            )}
           </div>
           {activeTab === 'endpoints' && (
             <Button icon={Plus} onClick={() => setIsModalOpen(true)}>
@@ -246,7 +262,7 @@ export default function WebhooksPage() {
         </div>
       </div>
 
-      {activeTab === 'endpoints' ? (
+      {activeTab === 'endpoints' || !hasOmnichannel ? (
         <div className="space-y-6">
           {/* Webhook Endpoints List */}
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -560,7 +576,7 @@ export default function WebhooksPage() {
                 <label className="block text-xs font-semibold text-slate-600 uppercase mb-2">
                   Subscribed Event Topics
                 </label>
-                <div className="grid grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-200 rounded-lg">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-44 overflow-y-auto p-2 border border-slate-200 rounded-lg">
                   {AVAILABLE_EVENTS.map((ev) => (
                     <label
                       key={ev.id}

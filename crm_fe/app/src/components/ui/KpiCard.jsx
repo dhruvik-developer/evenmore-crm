@@ -1,4 +1,6 @@
+import { motion } from 'motion/react';
 import { useCollectionsHydrating } from '../../context/ERPContext';
+import { cardVariants } from './motionPresets';
 
 const tones = {
   blue: { bg: 'rgba(31, 107, 255, 0.12)', fg: '#1f6bff' },
@@ -40,7 +42,13 @@ export default function KpiCard({ label, value, icon: Icon, symbol, tone = 'blue
   }
 
   return (
-    <article className="stat-card stat-card-cq">
+    <motion.article
+      className="stat-card stat-card-cq"
+      variants={cardVariants}
+      initial="hidden"
+      animate="visible"
+      whileHover={{ y: -2, transition: { duration: 0.16 } }}
+    >
       <div className="stat-card-inner">
       <span className="stat-badge" style={{ background: toneStyle.bg, color: toneStyle.fg }}>
         {Icon ? <Icon size={20} strokeWidth={2} aria-hidden="true" /> : <span className="font-bold text-base">{symbol}</span>}
@@ -57,6 +65,6 @@ export default function KpiCard({ label, value, icon: Icon, symbol, tone = 'blue
         {!isLoading && children}
       </div>
       </div>
-    </article>
+    </motion.article>
   );
 }

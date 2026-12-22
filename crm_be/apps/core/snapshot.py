@@ -20,9 +20,6 @@ from .audit import _jsonable, record_audit
 SNAPSHOT_MODELS = [
     "accounts.Role",
     "accounts.User",
-    "accounting.Account",
-    "accounting.BankAccount",
-    "accounting.ExpenseCategory",
     "masters.Unit",
     "masters.Location",
     "masters.ItemCategory",
@@ -33,49 +30,6 @@ SNAPSHOT_MODELS = [
     "masters.Party",
     "masters.PartyContact",
     "masters.ItemSerial",
-    "sales.Estimate",
-    "sales.EstimateLine",
-    "sales.Quotation",
-    "sales.QuotationLine",
-    "sales.SalesOrder",
-    "sales.SalesOrderLine",
-    "sales.ProformaInvoice",
-    "sales.ProformaInvoiceLine",
-    "sales.DeliveryChallan",
-    "sales.DeliveryChallanLine",
-    "sales.SalesInvoice",
-    "sales.SalesInvoiceLine",
-    "sales.PaymentIn",
-    "sales.PaymentAllocation",
-    "sales.SalesReturn",
-    "sales.SalesReturnLine",
-    "sales.WarrantyCard",
-    "sales.WarrantyCardItem",
-    "purchase.PurchaseOrder",
-    "purchase.PurchaseOrderLine",
-    "purchase.PurchaseBill",
-    "purchase.PurchaseBillLine",
-    "purchase.GoodsReceipt",
-    "purchase.GoodsReceiptLine",
-    "purchase.PaymentOut",
-    "purchase.PurchaseReturn",
-    "purchase.PurchaseReturnLine",
-    "purchase.Expense",
-    "inventory.StockMovement",
-    "inventory.StockBalance",
-    "inventory.StockTransfer",
-    "inventory.StockTransferLine",
-    "inventory.FaultyPart",
-    "inventory.ServiceUsage",
-    "inventory.ZoneRequest",
-    "inventory.ZoneRequestLine",
-    "inventory.StockAudit",
-    "inventory.StockAuditLine",
-    "inventory.QualityStandard",
-    "accounting.JournalEntry",
-    "accounting.JournalLine",
-    "accounting.Budget",
-    "accounting.BankTransfer",
     "crm.Stage",
     "crm.DealStage",
     "crm.Source",
@@ -89,32 +43,24 @@ SNAPSHOT_MODELS = [
     "crm.Contract",
     "crm.CrmProject",
     "crm.Form",
-    "pms.Department",
-    "pms.StageConfig",
-    "pms.Project",
-    "pms.ProjectStage",
-    "pms.Task",
-    "pms.Document",
-    "pms.Approval",
-    "pms.Delay",
-    "pms.Settings",
-    "hrms.Department",
-    "hrms.Designation",
-    "hrms.Location",
-    "hrms.SalaryStructure",
-    "hrms.Employee",
-    "hrms.Attendance",
+    "hrms.AttendanceRecord",
+    "hrms.AttendanceBreak",
     "hrms.LeaveType",
     "hrms.LeaveRequest",
     "hrms.LeaveBalance",
-    "hrms.PayrollRun",
-    "hrms.Payslip",
-    "hrms.Holiday",
-    "hrms.WorkingDay",
 ]
 
+ALLOWED_SNAPSHOT_MODELS = frozenset(SNAPSHOT_MODELS)
+
 #: Never exported. Credentials, tokens and replay caches are not backup data.
-EXCLUDED_FIELDS = {"password", "token_hash", "refresh_token_hash", "request_hash"}
+EXCLUDED_FIELDS = {
+    "password",
+    "token_hash",
+    "refresh_token_hash",
+    "request_hash",
+    "is_superuser",
+    "is_staff",
+}
 
 
 def export_snapshot(client_id):
@@ -160,11 +106,17 @@ def import_snapshot(client_id, snapshot, *, user=None):
     created = {}
     skipped = {}
     for label in order:
+        if label not in ALLOWED_SNAPSHOT_MODELS:
+            continue
         rows = tables.get(label)
         if not rows:
             continue
         model = apps.get_model(label)
-        field_names = {field.attname for field in model._meta.concrete_fields}
+        field_names = {
+            field.attname
+            for field in model._meta.concrete_fields
+            if field.name not in EXCLUDED_FIELDS
+        }
 
         existing_ids = set(
             str(value) for value in model.objects.values_list("pk", flat=True)

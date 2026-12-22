@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Printer, CheckCircle2, AlertCircle, ShieldAlert, ReceiptIndianRupee as Receipt, Download, Loader2 } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import { downloadElementAsPdf } from '../../services/exportUtils';
+import { formatCurrency as formatCurrencyUtil } from '../../utils/currencyUtils';
 import { formatDateDDMMYYYY } from '../../utils/dateUtils';
 
 export const PaymentReceiptModal = ({ receipt, onClose }) => {
     const erpContext = useERP();
-    const formatCurrency = erpContext?.formatCurrency || ((v) => "₹" + Number(v || 0).toLocaleString());
+    const activeCurrency = erpContext?.currency || (typeof localStorage !== 'undefined' && localStorage.getItem('evenmore_currency')) || 'INR (₹)';
+    const formatCurrency = erpContext?.formatCurrency || ((v) => formatCurrencyUtil(Number(v || 0), activeCurrency));
     const sheetRef = useRef(null);
     const [downloading, setDownloading] = useState(false);
 
@@ -35,7 +37,7 @@ export const PaymentReceiptModal = ({ receipt, onClose }) => {
         (!receipt.invoiceNumber && !receipt.invoiceId);
 
     const amountVal = Number(receipt.amount || 0);
-    const formattedAmount = formatCurrency ? formatCurrency(amountVal) : `₹${amountVal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const formattedAmount = formatCurrency(amountVal);
 
     return (
         <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150" onClick={onClose} role="dialog" aria-modal="true" aria-label={isWithoutBill ? "Without Bill / Cash Receipt" : "Official Payment Receipt"}>

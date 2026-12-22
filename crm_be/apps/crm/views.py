@@ -18,16 +18,19 @@ from apps.core.pagination import envelope
 from apps.core.permissions import HasModulePermission, has_permission
 from apps.core.viewsets import BulkDeleteMixin, ReadOnlyTenantViewSet, TenantModelViewSet
 
-from . import access, allocation, conversion, services
+from . import access, allocation, conversion, greetings, services
 from .models import (
     CallingPoolConfig,
     Contract,
+    ContractTemplate,
     CrmProject,
     Deal,
     DealActivity,
     DealStage,
     Form,
     FormSubmission,
+    GreetingLog,
+    GreetingTemplate,
     Industry,
     Lead,
     LeadCall,
@@ -41,6 +44,7 @@ from .models import (
     LeadUser,
     LostReason,
     MasterTask,
+    Meeting,
     Source,
     Stage,
     StageTask,
@@ -57,11 +61,14 @@ from .serializers import (
     LeadReassignSerializer,
     TaskReassignSerializer,
     ContractSerializer,
+    ContractTemplateSerializer,
     CrmProjectSerializer,
     DealActivitySerializer,
     DealSerializer,
     DealStageSerializer,
     FormSerializer,
+    GreetingLogSerializer,
+    GreetingTemplateSerializer,
     IndustrySerializer,
     LeadCallSerializer,
     LeadEmailSerializer,
@@ -76,6 +83,7 @@ from .serializers import (
     LeadUserSerializer,
     LostReasonSerializer,
     MasterTaskSerializer,
+    MeetingSerializer,
     SourceSerializer,
     StageSerializer,
     StageTaskSerializer,
@@ -98,6 +106,26 @@ CALLING_REPORT_PERMISSIONS = ("view_calling_report", "assign_task", "manage_task
 
 def money_sum(field, **kwargs):
     return Coalesce(Sum(field, **kwargs), Value(Decimal("0.00")), output_field=MONEY)
+
+
+def _require_plan_feature(request, feature_key):
+    """Enforce a SaaS plan feature inside a sub-action (mirrors HasModulePermission)."""
+    if getattr(request.user, "is_superuser", False):
+        return
+    if not getattr(request, "client_id", None):
+        return
+    features = getattr(request, "_plan_features", None)
+    if features is None:
+        from apps.accounts.plans import resolve_client_features_by_id
+
+        features = resolve_client_features_by_id(request.client_id)
+        request._plan_features = features
+    if not features.get(feature_key, False):
+        raise PermissionDenied(
+            "This module is not included in your current subscription plan.",
+            code="PLAN_FEATURE_DISABLED",
+            detail=f"Requires plan module: {feature_key}.",
+        )
 
 
 class ApprovalActionsMixin:
@@ -162,6 +190,8 @@ class ApprovalActionsMixin:
 # Leads (api.md §9.1, §9.2)
 # ---------------------------------------------------------------------------
 class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
+    required_feature = "leads_deals"
+    idempotent_create = True
     queryset = Lead.objects.select_related("stage", "source", "owner", "party")
     serializer_class = LeadSerializer
     audit_entity_type = "CrmLead"
@@ -194,8 +224,10 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         "export": ["view_lead", "export_excel"],
         "destroy": ["delete_lead"],
         "bulk_delete_action": ["delete_lead"],
-        "bulk_assign": ["edit_lead"],
-        "mark_lost": ["edit_lead"],
+        # Both hand leads to someone else, so both need the same right.
+        "bulk_assign": ["edit_lead", REASSIGN_PERMISSIONS],
+        # Losing a lead is a stage move, as winning one is.
+        "mark_lost": ["move_lead"],
         "mark_won": ["move_lead"],
         "reassign": [REASSIGN_PERMISSIONS],
         "request_approval": ["edit_lead"],
@@ -207,11 +239,26 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         "write": ["edit_lead"],
     }
 
+    #: Read-only lead sub-resources the deal page shows. A user who sees a
+    #: deal may read these on its source lead even when the lead itself is
+    #: not theirs (``access.deal_lead_ids``).
+    DEAL_READABLE_ACTIONS = frozenset({"products", "files", "quotations", "documents"})
+
+    def perform_destroy(self, instance):
+        super().perform_destroy(instance)
+        Task.objects.filter(
+            lead=instance, deleted_at__isnull=True
+        ).exclude(status="Completed").update(deleted_at=timezone.now())
+
     def get_queryset(self):
         queryset = super().get_queryset()
-        if access.sees_all(self.request.user):
+        user = self.request.user
+        if access.sees_all(user):
             return queryset
-        return queryset.filter(pk__in=access.lead_ids(self.request.user))
+        ids = access.lead_ids(user)
+        if self.request.method in SAFE_METHODS and self.action in self.DEAL_READABLE_ACTIONS:
+            ids = ids | access.deal_lead_ids(user)
+        return queryset.filter(pk__in=ids)
 
     def filter_queryset(self, queryset):
         queryset = super().filter_queryset(queryset)
@@ -257,9 +304,15 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     @transaction.atomic
     def perform_create(self, serializer):
         serializer.validated_data["lead_number"] = allocate_number(
-            self.request.user.client, "LEAD"
+            self.get_client_id(), "LEAD"
         )
-        if not serializer.validated_data.get("stage"):
+        explicit_stage = serializer.validated_data.get("stage")
+        if explicit_stage is not None and not explicit_stage.is_active:
+            raise ValidationFailed(
+                f"{explicit_stage.name} is not an active stage.",
+                field_errors={"stageId": ["That stage is not active."]},
+            )
+        if not explicit_stage:
             first = Stage.objects.filter(
                 client_id=self.get_client_id(), is_active=True, deleted_at__isnull=True
             ).order_by("sequence").first()
@@ -306,34 +359,47 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         services.annotate_lead_counters(lead.client_id, [lead])
         return lead
 
+    @transaction.atomic
     def update(self, request, *args, **kwargs):
         """api.md §9.3 -- returns ``{ lead, createdTasks: [] }`` so the UI can
         toast what the stage automation generated."""
+        from apps.core.permissions import require_permission
+
         partial = kwargs.pop("partial", False)
         lead = self.get_object()
+        # Lock the row inside @transaction.atomic so concurrent updates cannot
+        # read stale previous_owner/previous_stage or overwrite each other.
+        lead = Lead.objects.select_for_update().get(pk=lead.pk)
         previous_stage_id = lead.stage_id
         previous_stage = lead.stage
         previous_owner = lead.owner
 
         serializer = self.get_serializer(lead, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
-        target = serializer.validated_data.get("stage")
+        # Every check comes before the save: a 403 must not leave the change in.
+        target_stage = serializer.validated_data.get("stage")
+        services.check_lead_move(request.user, previous_stage, target_stage)
         if (
-            target is not None
-            and previous_stage is not None
-            and previous_stage.is_lost
-            and not target.is_lost
-            and not services.is_crm_admin(request.user)
+            target_stage is not None
+            and not services.previous_id_equals(previous_stage, target_stage)
+            and not target_stage.is_active
         ):
-            raise PermissionDenied("Only an admin can reopen a lost lead.")
+            raise ValidationFailed(
+                f"{target_stage.name} is not an active stage.",
+                field_errors={"stageId": ["That stage is not active."]},
+            )
+        if "owner" in serializer.validated_data:
+            new_owner = serializer.validated_data["owner"]
+            if (new_owner.pk if new_owner else None) != lead.owner_id:
+                require_permission(
+                    request.user, REASSIGN_PERMISSIONS,
+                    "You don't have permission to change the lead's owner.",
+                )
         self.perform_update(serializer)
 
         lead.refresh_from_db()
         created_tasks = []
         if str(lead.stage_id) != str(previous_stage_id):
-            from apps.core.permissions import require_permission
-
-            require_permission(request.user, "move_lead")
             created_tasks = services.run_stage_automation(
                 lead, lead.stage, user=request.user
             )
@@ -380,10 +446,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
     def mark_lost(self, request):
         """``POST /crm/leads/mark-lost/ {ids, lostReasonId?}`` -- what the Leads
         list offers instead of Delete. Each lead moves to the Lost stage and
-        its deal to the pipeline's Lost column, where an admin can reopen it."""
-        from apps.core.permissions import require_permission
-
-        require_permission(request.user, ("move_lead", "edit_lead", "delete_lead"))
+        its deal to the pipeline's Lost column, where an admin can reopen it.
+        Only leads the caller can see are touched."""
         ids = request.data.get("ids") or []
         if not isinstance(ids, list) or not ids:
             raise ValidationFailed("Pick at least one lead.", field_errors={"ids": ["Required."]})
@@ -393,11 +457,29 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             reason = LostReason.objects.filter(
                 client_id=request.client_id, pk=reason_id, deleted_at__isnull=True
             ).first()
-        leads = list(Lead.objects.filter(pk__in=ids, client_id=request.client_id, deleted_at__isnull=True))
+        leads = list(self.get_queryset().filter(pk__in=ids))
+        if not leads:
+            raise NotFound("No matching leads found.")
         for lead in leads:
             services.mark_lead_lost(lead, lost_reason=reason, user=request.user)
         services.annotate_lead_counters(request.client_id, leads)
         return Response(envelope(self.get_serializer(leads, many=True).data))
+
+    @action(detail=True, methods=["post"], url_path="reopen")
+    def reopen(self, request, pk=None):
+        """``POST /crm/leads/{id}/reopen/`` -- reopen a lost lead back to an
+        In Progress stage (admin only) and move its lost deal(s) back to
+        In Progress so it can be worked and converted to Won."""
+        lead = self.get_object()
+        lead, created_tasks = services.reopen_lead(lead, user=request.user)
+        lead.refresh_from_db()
+        services.annotate_lead_counters(request.client_id, [lead])
+        return Response(
+            {
+                "lead": self.get_serializer(lead).data,
+                "createdTasks": TaskSerializer(created_tasks, many=True).data,
+            }
+        )
 
     @action(detail=True, methods=["post"])
     def pin(self, request, pk=None):
@@ -487,33 +569,60 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             conversion.claim_for_lead_owner(party, lead, request.user)
 
         # Every lead already has its deal in the pipeline (a Draft from the day
-        # it came in); converting links that one to the customer rather than
-        # opening a second.
+        # it came in); converting moves that deal to Won and links the customer.
         deal = services.lead_deals(lead).exclude(stage__in=services.CLOSED_DEAL_STAGES).order_by("created_at").first()
         if deal is None:
-            # A lead whose deal is already Won converts into that deal: opening
-            # a fresh "Open" one put the won business back in the pipeline twice.
             deal = services.lead_deals(lead).filter(stage="Won").order_by("created_at").first()
         if deal is not None:
+            previous_stage = deal.stage
             deal.party = party
             if request.data.get("title"):
                 deal.title = request.data["title"]
-            deal.save(update_fields=["party", "title", "updated_at"])
+            update_fields = ["party", "title", "updated_at"]
+            if deal.stage != "Won":
+                deal.stage = "Won"
+                deal.closed_at = timezone.now()
+                deal.lost_reason = None
+                update_fields.extend(["stage", "closed_at", "lost_reason"])
+            deal.save(update_fields=update_fields)
+            if previous_stage != "Won":
+                DealActivity.objects.create(
+                    deal=deal,
+                    type="stage_change",
+                    actor=request.user,
+                    description=f"Stage moved from {previous_stage} to Won (lead converted)",
+                )
         else:
             deal = Deal.objects.create(
                 client_id=request.client_id,
-                deal_number=allocate_number(request.user.client, "DEAL"),
+                deal_number=allocate_number(request.client_id, "DEAL"),
                 title=request.data.get("title") or f"{lead.company or lead.name} opportunity",
                 lead=lead,
                 party=party,
                 owner=lead.owner or request.user,
-                stage="Open",
+                stage="Won",
+                closed_at=timezone.now(),
                 value=lead.amount or ZERO,
                 created_by=request.user,
             )
+            DealActivity.objects.create(
+                deal=deal,
+                type="created",
+                actor=request.user,
+                description=f"Created in Won from lead {lead.lead_number} (lead converted)",
+            )
         lead.converted_deal = deal
-        lead.save(update_fields=["party", "converted_deal", "updated_at"])
-        self.write_audit("convert", lead, description=f"Converted to deal {deal.deal_number}")
+        if lead.conversion_date is None:
+            lead.conversion_date = timezone.now()
+            lead.converted_by = lead.converted_by or request.user
+        # Also move the lead to Won stage if the tenant has one, keeping lead/deal in sync.
+        won_stage = services.closing_stage(lead.client_id, lost=False)
+        if won_stage is not None and lead.stage_id != won_stage.id:
+            if lead.stage is not None and not (lead.stage.is_lost or lead.stage.is_won):
+                lead.reopen_stage = lead.stage
+            lead.stage = won_stage
+        lead.save(update_fields=["party", "converted_deal", "conversion_date", "converted_by", "stage", "reopen_stage", "updated_at"])
+        self.write_audit("convert", lead, description=f"Converted to deal {deal.deal_number} (Won)")
 
         return Response(
             {
@@ -569,13 +678,16 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         rows = TaskAllocationAudit.objects.filter(client_id=request.client_id).filter(
             Q(lead=lead) | Q(task__lead=lead)
         )
-        if not access.sees_all(request.user):
-            # Lead-level rows stay; task rows only for tasks the caller can
-            # see in the task list (assigned to or created by them).
+        scope = access.task_scope(request.user)
+        if scope is None:
+            # Lead-level rows stay; task rows hidden when user has no task visibility.
+            rows = rows.filter(task__isnull=True)
+        elif scope == "own":
+            # Lead-level rows stay; task rows only for tasks assigned to the caller.
             rows = rows.filter(
                 Q(task__isnull=True)
                 | Q(task__in=Task.objects.filter(
-                    access.task_q(request.user), client_id=request.client_id
+                    access.own_task_q(request.user), client_id=request.client_id
                 ))
             )
         return Response(envelope(allocation.history_rows(rows)))
@@ -605,7 +717,10 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
             rows.append({"type": "email", "id": str(email.id),
                          "at": email.sent_at or email.created_at,
                          "title": email.subject, "body": email.body, "actor": None})
-        tasks = list(lead.tasks.filter(deleted_at__isnull=True).select_related("assignee"))
+        visible_tasks = access.filter_visible_tasks(
+            lead.tasks.filter(deleted_at__isnull=True), request.user
+        )
+        tasks = list(visible_tasks.select_related("assignee"))
         for task in tasks:
             rows.append({"type": "task", "id": str(task.id), "at": task.created_at,
                          "title": task.title, "body": task.description,
@@ -618,11 +733,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
                          "body": None, "actor": entry.actor_name,
                          "from": entry.from_value, "to": entry.to_value})
         # Task completions are audited on the task, not the lead -- and only
-        # for tasks the caller can see in the task list (access.task_q).
-        visible = lead.tasks.filter(deleted_at__isnull=True)
-        if not access.sees_all(request.user):
-            visible = visible.filter(access.task_q(request.user))
-        task_ids = list(visible.values_list("id", flat=True))
+        # for tasks the caller can see in the task list.
+        task_ids = list(visible_tasks.values_list("id", flat=True))
         if task_ids:
             for entry in AuditLog.objects.filter(
                 client_id=request.client_id, entity_type="CrmTask",
@@ -673,6 +785,8 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="products")
     def products(self, request, pk=None):
+        if request.method == "POST" and (request.data.get("itemId") or request.data.get("item")):
+            _require_plan_feature(request, "parties_products")
         return self._sub_resource(request, "products", LeadProductSerializer)
 
     @action(detail=True, methods=["get", "post"], url_path="sources")
@@ -688,7 +802,11 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         defaults = {"called_by": request.user}
         if not request.data.get("calledAt") and not request.data.get("called_at"):
             defaults["called_at"] = timezone.now()
-        return self._sub_resource(request, "calls", LeadCallSerializer, **defaults)
+        response = self._sub_resource(request, "calls", LeadCallSerializer, **defaults)
+        if request.method == "POST" and response.status_code == status.HTTP_201_CREATED:
+            lead = self.get_object()
+            services.advance_deal_to_in_progress(lead, user=request.user, reason=" (call logged)")
+        return response
 
     @action(detail=True, methods=["get", "post"], url_path="emails")
     def emails(self, request, pk=None):
@@ -730,6 +848,15 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 
     @action(detail=True, methods=["get", "post"], url_path="quotations")
     def quotations(self, request, pk=None):
+        if request.method == "POST":
+            source_type = request.data.get("sourceType") or request.data.get("source_type")
+            raw_items = request.data.get("items") or []
+            has_inventory_item = isinstance(raw_items, list) and any(
+                isinstance(it, dict) and (it.get("itemId") or it.get("item_id"))
+                for it in raw_items
+            )
+            if source_type == "generated" or has_inventory_item:
+                _require_plan_feature(request, "parties_products")
         lead = self.get_object()
         if request.method == "GET":
             rows = lead.quotations.filter(deleted_at__isnull=True).select_related("file", "uploaded_by")
@@ -862,7 +989,7 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         if not lead_ids:
             raise ValidationFailed("leadIds list cannot be empty.", field_errors={"leadIds": ["Please select at least one lead."]})
 
-        leads = list(Lead.objects.filter(pk__in=lead_ids, client_id=request.client_id, deleted_at__isnull=True))
+        leads = list(self.get_queryset().filter(pk__in=lead_ids))
         if not leads:
             raise NotFound("No matching active leads found for reassignment.")
 
@@ -1021,6 +1148,7 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
 # Stage and task configuration (api.md §9.3)
 # ---------------------------------------------------------------------------
 class StageViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = Stage.objects.all()
     serializer_class = StageSerializer
     audit_entity_type = "CrmStage"
@@ -1060,6 +1188,7 @@ class StageViewSet(TenantModelViewSet):
 
 
 class DealStageViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = DealStage.objects.all()
     serializer_class = DealStageSerializer
     audit_entity_type = "CrmDealStage"
@@ -1071,6 +1200,7 @@ class DealStageViewSet(TenantModelViewSet):
 
 
 class MasterTaskViewSet(TenantModelViewSet):
+    required_feature = "stage_tasks"
     queryset = MasterTask.objects.prefetch_related("stages").select_related("form")
     serializer_class = MasterTaskSerializer
     audit_entity_type = "CrmMasterTask"
@@ -1092,6 +1222,7 @@ class MasterTaskViewSet(TenantModelViewSet):
 
 
 class StageTaskViewSet(TenantModelViewSet):
+    required_feature = "stage_tasks"
     queryset = StageTask.objects.select_related("stage", "form")
     serializer_class = StageTaskSerializer
     audit_entity_type = "CrmStageTask"
@@ -1143,6 +1274,8 @@ class StageTaskViewSet(TenantModelViewSet):
 
 
 class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
+    required_feature = "tasks_reminders"
+    idempotent_create = True
     queryset = Task.objects.select_related("lead", "deal", "assignee", "created_by", "stage_task")
     serializer_class = TaskSerializer
     audit_entity_type = "CrmTask"
@@ -1219,14 +1352,24 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
             completed=Count("id", filter=Q(status="Completed")),
             overdue=Count(
                 "id",
-                filter=Q(due_date__lt=timezone.localdate()) & ~Q(status="Completed"),
+                filter=Q(due_date__lt=timezone.localdate())
+                & ~Q(status__in=["Completed", "Cancelled"]),
             ),
         )
 
     @transaction.atomic
     def perform_create(self, serializer):
+        lead = serializer.validated_data.get("lead")
+        if (
+            lead is not None
+            and not access.sees_all(self.request.user)
+            and not Lead.objects.filter(pk=lead.pk)
+            .filter(pk__in=access.lead_ids(self.request.user))
+            .exists()
+        ):
+            raise PermissionDenied("You don't have access to that lead.")
         serializer.validated_data["task_number"] = allocate_number(
-            self.request.user.client, "TSK"
+            self.get_client_id(), "TSK"
         )
         serializer.validated_data.setdefault("source", "Manual")
         # No assignee picked: a calling pool that takes this role allocates it.
@@ -1258,6 +1401,8 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
     @transaction.atomic
     def perform_update(self, serializer):
+        if serializer.instance.status == "Completed":
+            raise ValidationFailed("Completed tasks cannot be edited.")
         previous = serializer.instance.assignee
         task = super().perform_update(serializer)
         if task.assignee_id != (previous.pk if previous else None):
@@ -1398,6 +1543,7 @@ class TaskViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
 
 class TaskAllocationViewSet(TenantModelViewSet):
+    required_feature = "team_allocations"
     queryset = TaskAllocation.objects.select_related("assignee", "assigned_by").prefetch_related(
         "audit_entries"
     )
@@ -1440,9 +1586,7 @@ class TaskAllocationViewSet(TenantModelViewSet):
                 "You don't have permission to view CRM tasks.", code=access.VIEW_OWN_TASKS
             )
         if scope == "own":
-            queryset = queryset.filter(
-                Q(assignee=self.request.user) | Q(assigned_by=self.request.user)
-            )
+            queryset = queryset.filter(assignee=self.request.user)
         if self.request.method not in SAFE_METHODS and not access.is_admin(self.request.user):
             # Seeing every allocation never means changing every allocation.
             queryset = queryset.filter(
@@ -1480,6 +1624,7 @@ class TaskAllocationViewSet(TenantModelViewSet):
         )
         return allocation
 
+    @transaction.atomic
     def perform_update(self, serializer):
         if not self._can_manage():
             changed = set(self.request.data.keys()) - self.ASSIGNEE_WRITABLE
@@ -1489,9 +1634,10 @@ class TaskAllocationViewSet(TenantModelViewSet):
                     code=self.MANAGE_PERMISSIONS[0],
                 )
         note = (serializer.validated_data.pop("note", None) or "").strip()
-        previous_status = serializer.instance.status
-        previous_assignee = serializer.instance.assignee_id
-        previous_user = serializer.instance.assignee
+        locked = TaskAllocation.objects.select_for_update().get(pk=serializer.instance.pk)
+        previous_status = locked.status
+        previous_assignee = locked.assignee_id
+        previous_user = locked.assignee
         allocation = super().perform_update(serializer)
 
         if allocation.status != previous_status:
@@ -1527,8 +1673,12 @@ class TeamRosterView(APIView):
     """``GET /crm/team-roster/`` -- replaces the hardcoded ``CRM_TEAM_MEMBERS``."""
 
     permission_classes = [HasModulePermission]
-    # CRM assigns tasks from it; PMS assigns stages and hands them off.
-    required_permissions = ["view_task"]
+    # Staff/employee roster is needed for Lead Owner, Deals, and Tasks even on Starter.
+    required_feature = None
+    # Any CRM/PMS user who can view/create leads, deals, tasks, or projects may list assignees.
+    required_permissions = [
+        ("view_lead", "create_lead", "manage_deals", "view_task", "view_pms", "view_user_locations", "edit_user_locations", "manage_user_allocations", "view_staff")
+    ]
 
     def get(self, request):
         return Response({"roster": services.team_roster(request.client_id)})
@@ -1540,6 +1690,7 @@ class TeamRosterView(APIView):
 class CallingPoolViewSet(TenantModelViewSet):
     """``/crm/calling-pools/`` -- calling teams, their members and rotation."""
 
+    required_feature = "calling_pools"
     queryset = CallingPoolConfig.objects.select_related("manager", "last_member").prefetch_related(
         "members__user"
     )
@@ -1612,6 +1763,7 @@ class CallingReportView(APIView):
     """
 
     permission_classes = [HasModulePermission]
+    required_feature = "calling_pools"
     required_permissions = [CALLING_REPORT_PERMISSIONS]
 
     def get(self, request):
@@ -1693,7 +1845,10 @@ class CallingReportView(APIView):
 # Deals, contracts, projects (api.md §9.4 - §9.6)
 # ---------------------------------------------------------------------------
 class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
-    queryset = Deal.objects.select_related("party", "owner", "lead").prefetch_related("contracts")
+    required_feature = "leads_deals"
+    queryset = Deal.objects.select_related("party", "owner", "lead").prefetch_related(
+        "contracts", "lead__products__item", "lead__quotations"
+    )
     serializer_class = DealSerializer
     audit_entity_type = "CrmDeal"
     audit_label_field = "deal_number"
@@ -1728,8 +1883,10 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
     def perform_create(self, serializer):
         serializer.validated_data["deal_number"] = allocate_number(
-            self.request.user.client, "DEAL"
+            self.get_client_id(), "DEAL"
         )
+        if not self.request.data.get("stage"):
+            serializer.validated_data["stage"] = "Draft"
         deal = super().perform_create(serializer)
         DealActivity.objects.create(
             deal=deal, type="created", description="Deal created", actor=self.request.user
@@ -1741,9 +1898,24 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         target = serializer.validated_data.get("stage", previous)
         if previous == "Lost" and target != "Lost" and not services.is_crm_admin(self.request.user):
             raise PermissionDenied("Only an admin can reopen a lost deal.")
+        if previous == "Won" and target == "Lost":
+            raise ValidationFailed("A won deal cannot be moved to Lost.")
+        lead = serializer.validated_data.get("lead", serializer.instance.lead)
+        if target != previous and lead is not None:
+            # The lead follows its deal: a lost one is reopened by an admin only.
+            services.check_reopen_allowed(
+                self.request.user,
+                lead.stage,
+                services.lead_stage_after_deal_move(lead, target, previous),
+            )
         deal = super().perform_update(serializer)
         if deal.stage != previous:
-            if deal.stage in ("Won", "Lost") and deal.closed_at is None:
+            is_closed_stage = deal.stage in ("Won", "Lost", "Declined") or DealStage.objects.filter(
+                client_id=deal.client_id,
+                name__iexact=deal.stage,
+                deleted_at__isnull=True,
+            ).filter(Q(is_won=True) | Q(is_lost=True)).exists()
+            if is_closed_stage and deal.closed_at is None:
                 deal.closed_at = timezone.now()
                 deal.save(update_fields=["closed_at", "updated_at"])
             DealActivity.objects.create(
@@ -1772,7 +1944,14 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
     def tasks(self, request, pk=None):
         deal = self.get_object()
         if request.method == "GET":
-            rows = deal.tasks.filter(deleted_at__isnull=True)
+            scope = access.task_scope(request.user)
+            if scope is None:
+                raise PermissionDenied(
+                    "You don't have permission to view CRM tasks.", code=access.VIEW_OWN_TASKS
+                )
+            rows = access.filter_visible_tasks(
+                deal.tasks.filter(deleted_at__isnull=True), request.user
+            )
             return Response(envelope(TaskSerializer(rows, many=True).data))
 
         serializer = TaskSerializer(data=request.data, context=self.get_serializer_context())
@@ -1780,7 +1959,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         task = serializer.save(
             client_id=request.client_id,
             deal=deal,
-            task_number=allocate_number(request.user.client, "TSK"),
+            task_number=allocate_number(request.client_id, "TSK"),
             created_by=request.user,
         )
         return Response(TaskSerializer(task).data, status=status.HTTP_201_CREATED)
@@ -1811,7 +1990,7 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
         data = serializer.validated_data
         project = serializer.save(
             client_id=request.client_id,
-            code=allocate_number(request.user.client, "CPRJ"),
+            code=allocate_number(request.client_id, "CPRJ"),
             party=data.get("party") or deal.party,
             customer_name=data.get("customer_name") or deal.client_name,
             deal=deal,
@@ -1946,7 +2125,22 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
 
 
+class ContractTemplateViewSet(TenantModelViewSet):
+    """Tenant-customizable contract templates."""
+
+    required_feature = "contracts"
+    queryset = ContractTemplate.objects.all()
+    serializer_class = ContractTemplateSerializer
+    audit_entity_type = "ContractTemplate"
+    audit_label_field = "name"
+    status_field = None
+    search_fields = ["name", "contract_type", "description"]
+    ordering = ["name"]
+    permission_map = {"read": [], "write": ["manage_contracts"]}
+
+
 class ContractViewSet(TenantModelViewSet):
+    required_feature = "contracts"
     queryset = Contract.objects.select_related("party", "deal")
     serializer_class = ContractSerializer
     audit_entity_type = "CrmContract"
@@ -1957,7 +2151,7 @@ class ContractViewSet(TenantModelViewSet):
     ordering = ["-start_date"]
     filter_map = {"customerId": "party_id", "dealId": "deal_id"}
     # Read is scoped by ``get_queryset``: the contracts of deals the user sees.
-    permission_map = {"read": [], "write": ["manage_deals"]}
+    permission_map = {"read": [], "write": ["manage_contracts"]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -1970,6 +2164,38 @@ class ContractViewSet(TenantModelViewSet):
         deal = data.get("deal")
         party = data.get("party") or (deal.party if deal else None)
         if party is None:
+            from apps.masters.models import Party
+
+            candidate_name = (
+                data.get("customer_name")
+                or (deal.client_name if deal else "")
+                or ((deal.lead.company or deal.lead.name) if deal and deal.lead_id else "")
+                or ""
+            ).strip()
+            if candidate_name:
+                party = (
+                    Party.objects.filter(
+                        client_id=self.request.client_id,
+                        name__iexact=candidate_name,
+                        deleted_at__isnull=True,
+                    ).first()
+                )
+                if party is None:
+                    lead = deal.lead if deal and deal.lead_id else None
+                    party = Party.objects.create(
+                        client_id=self.request.client_id,
+                        code=allocate_number(self.get_client_id(), "CUST"),
+                        type="Customer",
+                        name=candidate_name,
+                        phone=lead.phone if lead else None,
+                        email=lead.email if lead else None,
+                        owner_id=deal.owner_id if deal else self.request.user.id,
+                        created_by=self.request.user,
+                    )
+                if deal is not None and deal.party_id is None:
+                    deal.party = party
+                    deal.save(update_fields=["party", "updated_at"])
+        if party is None:
             raise ValidationFailed(
                 "Link this deal to a customer before creating a contract.",
                 field_errors={"customerId": ["The deal has no customer record."]},
@@ -1980,7 +2206,7 @@ class ContractViewSet(TenantModelViewSet):
             kind = data.get("contract_type") or "Contract"
             data["title"] = f"{kind} - {data.get('customer_name') or party.name}"
         data["contract_number"] = allocate_number(
-            self.request.user.client, "CON", data.get("start_date")
+            self.get_client_id(), "CON", data.get("start_date")
         )
         contract = super().perform_create(serializer)
         if deal is not None:
@@ -1991,6 +2217,47 @@ class ContractViewSet(TenantModelViewSet):
                 actor=self.request.user,
             )
         return contract
+
+    @action(detail=True, methods=["post"], url_path="renew")
+    @transaction.atomic
+    def renew(self, request, pk=None):
+        """Atomically create a renewed contract, close the original, and log activity."""
+        original = self.get_object()
+        start_date = request.data.get("startDate") or request.data.get("start_date")
+        end_date = request.data.get("endDate") or request.data.get("end_date")
+        amount = request.data.get("amount", original.value)
+        if not start_date or not end_date:
+            raise ValidationFailed("New startDate and endDate are required.")
+
+        payload = {
+            "dealId": str(original.deal_id) if original.deal_id else None,
+            "customerId": str(original.party_id) if original.party_id else None,
+            "customer": original.customer_name,
+            "contractType": original.contract_type,
+            "amount": amount,
+            "startDate": start_date,
+            "endDate": end_date,
+            "description": original.description,
+            "terms": original.terms,
+            "template": original.template,
+            "status": "Active",
+        }
+        serializer = self.get_serializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        renewed = self.perform_create(serializer)
+
+        original.status = "Closed"
+        original.updated_by = request.user
+        original.save(update_fields=["status", "updated_at", "updated_by"])
+
+        if original.deal_id:
+            DealActivity.objects.create(
+                deal=original.deal,
+                type="contract",
+                description=f"Contract {original.contract_number} renewed as {renewed.contract_number}.",
+                actor=request.user,
+            )
+        return Response(self.get_serializer(renewed).data, status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=["get"])
     def templates(self, request):
@@ -2115,8 +2382,10 @@ class ContractViewSet(TenantModelViewSet):
             or ""
         )
 
-        if target_status not in ("Accepted", "Declined", "Pending", "Active", "Cancelled"):
-            raise ValidationFailed("Status must be Accepted, Declined, Pending, Active, or Cancelled.")
+        if target_status not in ("Accepted", "Declined", "Pending", "Active", "Closed", "Cancelled"):
+            raise ValidationFailed(
+                "Status must be Accepted, Declined, Pending, Active, Closed, or Cancelled."
+            )
 
         if target_status == "Declined" and not rejection_reason.strip():
             raise ValidationFailed("A rejection reason is required when declining a contract.")
@@ -2125,8 +2394,9 @@ class ContractViewSet(TenantModelViewSet):
         contract.status = target_status
         update_fields = ["status", "updated_at"]
 
-        if rejection_reason:
-            contract.rejection_reason = rejection_reason
+        # The reason belongs to a decline only; accepting never stores a stale one.
+        if target_status == "Declined":
+            contract.rejection_reason = rejection_reason.strip()
             update_fields.append("rejection_reason")
 
         if target_status == "Accepted":
@@ -2171,42 +2441,80 @@ class ContractViewSet(TenantModelViewSet):
         )
 
     @action(detail=True, methods=["post"], url_path="send-email")
-    @transaction.atomic
     def send_email(self, request, pk=None):
+        """Email the contract to the customer.
+
+        The dispatch is recorded only after the mail backend accepts the
+        message; a delivery failure surfaces as a 502 with the reason instead
+        of a false ``success``."""
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.core.validators import validate_email
+
+        from apps.core.emails import send_contract_email
+        from apps.core.exceptions import EvenmoreAPIError
+
         contract = self.get_object()
-        recipient_email = request.data.get("email") or contract.party.email
+        recipient_email = (
+            request.data.get("email")
+            or (contract.party.email if contract.party_id else None)
+            or ""
+        ).strip()
         if not recipient_email:
-            raise ValidationFailed("Customer email is required for dispatch.")
+            raise ValidationFailed(
+                "Customer email is required for dispatch.",
+                field_errors={"email": ["Enter the recipient's email address."]},
+            )
+        try:
+            validate_email(recipient_email)
+        except DjangoValidationError:
+            raise ValidationFailed(
+                "Enter a valid email address.",
+                field_errors={"email": ["Enter a valid email address."]},
+            )
 
-        contract.email_dispatched_at = timezone.now()
-        contract.save(update_fields=["email_dispatched_at", "updated_at"])
-
-        from apps.core.models import Notification
-        Notification.objects.create(
-            client=contract.client,
-            recipient=request.user,
-            type="contract_dispatched",
-            category="crm",
-            title=f"Contract {contract.contract_number} Dispatched",
-            body=f"Branded contract {contract.title} sent to {recipient_email}.",
-            channels=["in_app", "email"],
-        )
-
-        self.write_audit(
-            "email_dispatch",
+        result = send_contract_email(
             contract,
-            description=f"Contract {contract.contract_number} dispatched to {recipient_email}.",
+            recipient_email,
+            client=contract.client,
+            request=request,
+            message=request.data.get("message") or "",
         )
+        if not result.get("success"):
+            error = EvenmoreAPIError(
+                f"Contract email could not be sent: {result.get('error') or 'mail server error'}",
+                code="EMAIL_DELIVERY_FAILED",
+                detail="Check the outgoing mail (SMTP) settings and try again.",
+            )
+            error.status_code = status.HTTP_502_BAD_GATEWAY
+            raise error
+
+        with transaction.atomic():
+            contract.email_dispatched_at = timezone.now()
+            contract.save(update_fields=["email_dispatched_at", "updated_at"])
+            if contract.deal_id:
+                DealActivity.objects.create(
+                    deal_id=contract.deal_id,
+                    type="contract",
+                    description=f"Contract {contract.contract_number} emailed to {recipient_email}.",
+                    actor=request.user,
+                )
+            self.write_audit(
+                "email_dispatch",
+                contract,
+                description=f"Contract {contract.contract_number} emailed to {recipient_email}.",
+            )
         return Response(
             {
                 "success": True,
-                "message": f"Contract dispatched to {recipient_email}.",
+                "message": f"Contract emailed to {recipient_email}.",
                 "dispatched_at": contract.email_dispatched_at.isoformat(),
+                "data": self.get_serializer(contract).data,
             }
         )
 
 
 class CrmProjectViewSet(TenantModelViewSet):
+    required_feature = "projects"
     queryset = CrmProject.objects.select_related("party", "deal", "owner")
     serializer_class = CrmProjectSerializer
     audit_entity_type = "CrmProject"
@@ -2215,7 +2523,7 @@ class CrmProjectViewSet(TenantModelViewSet):
     search_fields = ["name", "code", "party__name", "customer_name"]
     ordering = ["-created_at"]
     # Read is scoped by ``get_queryset``: owners and the people on its deal.
-    permission_map = {"read": [], "write": ["manage_deals"]}
+    permission_map = {"read": [], "write": [("manage_crm_projects", "manage_deals")]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -2224,7 +2532,7 @@ class CrmProjectViewSet(TenantModelViewSet):
         return queryset.filter(pk__in=access.project_ids(self.request.user))
 
     def perform_create(self, serializer):
-        serializer.validated_data["code"] = allocate_number(self.request.user.client, "CPRJ")
+        serializer.validated_data["code"] = allocate_number(self.get_client_id(), "CPRJ")
         deal = serializer.validated_data.get("deal")
         if deal is not None and deal.crm_project_id:
             raise Conflict("This deal already has a project.", code=Codes.ALREADY_DONE)
@@ -2250,6 +2558,7 @@ class CrmProjectViewSet(TenantModelViewSet):
 # Configuration, allocation, tracking, forms (api.md §9.5 - §9.7)
 # ---------------------------------------------------------------------------
 class SourceViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = Source.objects.all()
     serializer_class = SourceSerializer
     audit_entity_type = "CrmSource"
@@ -2261,6 +2570,7 @@ class SourceViewSet(TenantModelViewSet):
 
 
 class IndustryViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = Industry.objects.all()
     serializer_class = IndustrySerializer
     audit_entity_type = "CrmIndustry"
@@ -2272,6 +2582,7 @@ class IndustryViewSet(TenantModelViewSet):
 
 
 class LostReasonViewSet(TenantModelViewSet):
+    feature_map = {"create": "crm_setup", "update": "crm_setup", "partial_update": "crm_setup", "destroy": "crm_setup"}
     queryset = LostReason.objects.all()
     serializer_class = LostReasonSerializer
     audit_entity_type = "CrmLostReason"
@@ -2283,50 +2594,221 @@ class LostReasonViewSet(TenantModelViewSet):
 
 
 class UserAllocationViewSet(TenantModelViewSet):
+    required_feature = "team_allocations"
     queryset = UserAllocation.objects.select_related("user", "industry")
     serializer_class = UserAllocationSerializer
     audit_entity_type = "CrmUserAllocation"
     status_field = None
     ordering = ["user__name"]
-    permission_map = {"read": ["view_task"], "write": ["manage_task_allocation"]}
+    permission_map = {"read": [("view_task", "manage_user_allocations")], "write": [("manage_user_allocations", "manage_task_allocation")]}
 
 
 class UserLocationViewSet(ReadOnlyTenantViewSet):
     """Field-user location tracking (api.md §9.6)."""
 
+    required_feature = "user_locations"
     queryset = UserLocation.objects.select_related("user")
     serializer_class = UserLocationSerializer
     filter_soft_deleted = False
     status_field = None
     filter_map = {"userId": "user_id"}
     ordering = ["-recorded_at"]
-    permission_map = {"read": ["view_staff"]}
+    permission_map = {"read": [("view_user_locations", "edit_user_locations", "manage_user_allocations", "view_staff", "menu_crm")]}
+
+    @staticmethod
+    def tracks_team(user):
+        """Who sees the whole team's locations and historical dates."""
+        return bool(
+            getattr(user, "is_superuser", False)
+            or access.is_admin(user)
+            or has_permission(
+                user,
+                ("view_user_locations", "edit_user_locations", "manage_user_allocations"),
+            )
+        )
+
+    @staticmethod
+    def can_edit_locations(user):
+        """Who can edit/delete location records and record for others."""
+        return bool(
+            getattr(user, "is_superuser", False)
+            or access.is_admin(user)
+            or has_permission(user, ("edit_user_locations", "manage_user_allocations"))
+        )
+
+    @classmethod
+    def is_view_only(cls, user):
+        """Has view-all permission without edit permission."""
+        return cls.tracks_team(user) and not cls.can_edit_locations(user)
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if not self.tracks_team(self.request.user):
+            queryset = queryset.filter(user=self.request.user)
+        return queryset
+
+    @staticmethod
+    def _filter_by_date(queryset, target_date, offset_mins):
+        from datetime import datetime, time, timedelta
+        from datetime import timezone as dt_timezone
+
+        if offset_mins is not None:
+            start_utc = datetime.combine(target_date, time.min, tzinfo=dt_timezone.utc) + timedelta(minutes=offset_mins)
+            end_utc = start_utc + timedelta(days=1)
+            return queryset.filter(recorded_at__gte=start_utc, recorded_at__lt=end_utc)
+        return queryset.filter(recorded_at__date=target_date)
 
     def filter_queryset(self, queryset):
+        from datetime import datetime, timedelta
+        from datetime import timezone as dt_timezone
+        from django.utils.dateparse import parse_date
+
         queryset = super().filter_queryset(queryset)
+        tz_offset = self.request.query_params.get("tzOffset")
+        offset_mins = None
+        if tz_offset is not None and tz_offset != "":
+            try:
+                offset_mins = int(tz_offset)
+            except (TypeError, ValueError):
+                raise ValidationFailed(
+                    "Invalid tzOffset.",
+                    field_errors={"tzOffset": ["Must be an integer number of minutes."]},
+                )
+
         on_date = self.request.query_params.get("date")
+        parsed_date = None
         if on_date:
-            queryset = queryset.filter(recorded_at__date=on_date)
+            parsed_date = parse_date(on_date)
+            if parsed_date is None:
+                raise ValidationFailed(
+                    "Invalid date format. Expected YYYY-MM-DD.",
+                    field_errors={"date": ["Use YYYY-MM-DD format."]},
+                )
+
+        if not self.tracks_team(self.request.user):
+            if offset_mins is not None:
+                user_today = (datetime.now(dt_timezone.utc) - timedelta(minutes=offset_mins)).date()
+            else:
+                user_today = timezone.localdate()
+            if parsed_date is not None and parsed_date != user_today:
+                raise PermissionDenied(
+                    "Employees can only view current day location data.",
+                    code="view_user_locations",
+                )
+            return self._filter_by_date(queryset, user_today, offset_mins)
+
+        if parsed_date is not None:
+            queryset = self._filter_by_date(queryset, parsed_date, offset_mins)
         return queryset
 
     def create(self, request):
         """Mobile ping ``{ userId, lat, lng, accuracy, recordedAt }``."""
+        from decimal import Decimal, InvalidOperation
+        from django.utils.dateparse import parse_datetime
+
+        raw_lat = request.data.get("lat")
+        if raw_lat is None:
+            raw_lat = request.data.get("latitude")
+        raw_lng = request.data.get("lng")
+        if raw_lng is None:
+            raw_lng = request.data.get("longitude")
+        if raw_lat is None or raw_lng is None or raw_lat == "" or raw_lng == "":
+            raise ValidationFailed(
+                "Latitude and longitude are required.",
+                field_errors={"lat": ["Provide both lat and lng."]},
+            )
+        try:
+            lat = Decimal(str(raw_lat)).quantize(Decimal("0.000001"))
+            lng = Decimal(str(raw_lng)).quantize(Decimal("0.000001"))
+        except (InvalidOperation, TypeError, ValueError):
+            raise ValidationFailed(
+                "Latitude and longitude must be valid numbers.",
+                field_errors={"lat": ["Provide numeric lat and lng."]},
+            )
+        if lat < Decimal("-90") or lat > Decimal("90") or lng < Decimal("-180") or lng > Decimal("180"):
+            raise ValidationFailed(
+                "Coordinates out of range.",
+                field_errors={"lat": ["lat must be in [-90, 90] and lng in [-180, 180]."]},
+            )
+
+        raw_acc = request.data.get("accuracy")
+        accuracy = None
+        if raw_acc is not None and raw_acc != "":
+            try:
+                accuracy = Decimal(str(raw_acc)).quantize(Decimal("0.01"))
+            except (InvalidOperation, TypeError, ValueError):
+                raise ValidationFailed(
+                    "Accuracy must be a valid number.",
+                    field_errors={"accuracy": ["Provide a numeric accuracy."]},
+                )
+            if accuracy < 0 or accuracy > Decimal("9999999.99"):
+                raise ValidationFailed(
+                    "Accuracy out of range.",
+                    field_errors={"accuracy": ["Accuracy must be between 0 and 9999999.99."]},
+                )
+
+        raw_recorded_at = request.data.get("recordedAt")
+        if raw_recorded_at:
+            recorded_at = parse_datetime(str(raw_recorded_at))
+            if recorded_at is None:
+                raise ValidationFailed(
+                    "Invalid recordedAt timestamp.",
+                    field_errors={"recordedAt": ["Use ISO-8601 datetime format."]},
+                )
+            if timezone.is_naive(recorded_at):
+                recorded_at = timezone.make_aware(recorded_at, timezone.get_current_timezone())
+        else:
+            recorded_at = timezone.now()
+
+        if self.is_view_only(request.user):
+            raise PermissionDenied(
+                "You have view-only permission for user locations.",
+                code="edit_user_locations",
+            )
+
+        user_id = request.data.get("userId") or request.user.id
+        if str(user_id) != str(request.user.id):
+            # Recording someone else's position is a manager's action, and the
+            # person must belong to this tenant.
+            if not self.can_edit_locations(request.user):
+                raise PermissionDenied(
+                    "You can only share your own location.", code="edit_user_locations"
+                )
+            from apps.accounts.models import User
+
+            if not User.objects.filter(
+                pk=user_id, client_id=request.client_id, deleted_at__isnull=True
+            ).exists():
+                raise ValidationFailed(
+                    "Unknown user.", field_errors={"userId": ["Not a user in this workspace."]}
+                )
         row = UserLocation.objects.create(
             client_id=request.client_id,
-            user_id=request.data.get("userId") or request.user.id,
-            latitude=request.data.get("lat") or request.data.get("latitude"),
-            longitude=request.data.get("lng") or request.data.get("longitude"),
-            accuracy=request.data.get("accuracy"),
-            recorded_at=request.data.get("recordedAt") or timezone.now(),
+            user_id=user_id,
+            latitude=lat,
+            longitude=lng,
+            accuracy=accuracy,
+            recorded_at=recorded_at,
         )
         return Response(
             UserLocationSerializer(row).data, status=status.HTTP_201_CREATED
         )
 
+    def destroy(self, request, *args, **kwargs):
+        if not self.can_edit_locations(request.user):
+            raise PermissionDenied(
+                "You do not have permission to delete location records.",
+                code="edit_user_locations",
+            )
+        instance = self.get_object()
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
 
 class FormViewSet(TenantModelViewSet):
     # Lead Task Forms were removed; their rows stay in the table but the API
     # no longer serves or creates them.
+    required_feature = "public_forms"
     queryset = Form.objects.exclude(kind="task")
     serializer_class = FormSerializer
     audit_entity_type = "CrmForm"
@@ -2336,7 +2818,7 @@ class FormViewSet(TenantModelViewSet):
     ordering = ["name"]
     filter_map = {"kind": "kind", "isPublished": "is_published", "isActive": "is_active"}
     # Lookup data a lead or deal page renders; any employee assigned one reads it.
-    permission_map = {"read": [], "write": ["manage_pipeline"]}
+    permission_map = {"read": [], "write": [("manage_lead_forms", "manage_pipeline")]}
 
     @action(detail=False, methods=["get"], url_path="field-library")
     def field_library(self, request):
@@ -2382,8 +2864,9 @@ class FormViewSet(TenantModelViewSet):
         form.save(update_fields=["slug", "is_published", "published_at", "updated_at"])
         return Response(
             {
+                "id": str(form.id),
                 "slug": form.slug,
-                "url": f"/public/forms/{form.slug}/",
+                "url": f"/public/forms/{form.id}/",
                 "publishedAt": form.published_at,
             }
         )
@@ -2393,6 +2876,7 @@ class CrmSetupView(APIView):
     """``GET/PUT /crm/setup/`` -- stages, sources, industries, lost reasons."""
 
     permission_classes = [HasModulePermission]
+    feature_map = {"write": "crm_setup"}
     permission_map = {"read": ["view_lead"], "write": ["manage_pipeline"]}
 
     def get(self, request):
@@ -2457,12 +2941,17 @@ class CrmDashboardView(APIView):
     """``GET /crm/dashboard/`` -- funnel, by-source, by-owner, recent."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "leads_deals"
     required_permissions = ["show_crm_dashboard"]
 
     def get(self, request):
         client_id = request.client_id
         leads = Lead.objects.filter(client_id=client_id, deleted_at__isnull=True)
         deals = Deal.objects.filter(client_id=client_id, deleted_at__isnull=True)
+        if not access.sees_all(request.user):
+            visible_leads = access.lead_ids(request.user)
+            leads = leads.filter(pk__in=visible_leads)
+            deals = deals.filter(pk__in=access.deal_ids(request.user, leads=visible_leads))
 
         funnel = (
             leads.values("stage__name", "stage__sequence")
@@ -2491,9 +2980,12 @@ class CrmDashboardView(APIView):
                             value=money_sum("value")
                         )["value"]
                     ),
-                    "openTasks": Task.objects.filter(
-                        client_id=client_id, deleted_at__isnull=True
-                    ).exclude(status="Completed").count(),
+                    "openTasks": access.filter_visible_tasks(
+                        Task.objects.filter(
+                            client_id=client_id, deleted_at__isnull=True
+                        ).exclude(status="Completed"),
+                        request.user,
+                    ).count(),
                 },
                 "funnel": [
                     {
@@ -2524,6 +3016,7 @@ class CrmReportView(APIView):
     """``GET /crm/reports/{reportKey}/``."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "reports_export"
     required_permissions = ["view_lead"]
 
     def get(self, request, report_key):
@@ -2580,6 +3073,7 @@ class ReminderView(APIView):
     """``GET /crm/reminders/`` -- the reminder centre feed."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "calendar_meetings"
     required_permissions = ["view_task"]
 
     def get(self, request):
@@ -2604,3 +3098,707 @@ class ReminderView(APIView):
                 },
             }
         )
+
+
+class MeetingViewSet(TenantModelViewSet):
+    required_feature = "calendar_meetings"
+    queryset = Meeting.objects.select_related("organizer", "lead", "deal").prefetch_related(
+        "attendees"
+    )
+    serializer_class = MeetingSerializer
+    audit_entity_type = "CrmMeeting"
+    audit_label_field = "title"
+    status_field = "status"
+    default_date_field = "start_at"
+    search_fields = ["title", "description", "location", "lead__name", "deal__title"]
+    ordering = ["start_at", "-created_at"]
+    filter_map = {
+        "leadId": "lead_id",
+        "dealId": "deal_id",
+        "organizerId": "organizer_id",
+        "meetingType": "meeting_type",
+    }
+    permission_map = {
+        "list": [("view_meetings", "view_task")],
+        "retrieve": [("view_meetings", "view_task")],
+        "create": [("manage_meetings", "create_task")],
+        "update": [("manage_meetings", "edit_task")],
+        "partial_update": [("manage_meetings", "edit_task")],
+        "destroy": [("manage_meetings", "delete_task")],
+    }
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        scope = access.task_scope(self.request.user)
+        if scope is None:
+            raise PermissionDenied(
+                "You don't have permission to view CRM meetings.",
+                code=access.VIEW_OWN_TASKS,
+            )
+        if scope == "own":
+            queryset = queryset.filter(
+                Q(organizer=self.request.user)
+                | Q(attendees=self.request.user)
+                | Q(created_by=self.request.user)
+            ).distinct()
+        return queryset
+
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        start = self.request.query_params.get("start")
+        end = self.request.query_params.get("end")
+        if start:
+            queryset = queryset.filter(end_at__date__gte=start)
+        if end:
+            queryset = queryset.filter(start_at__date__lte=end)
+        if self.request.query_params.get("mine") == "true":
+            queryset = queryset.filter(
+                Q(organizer=self.request.user) | Q(attendees=self.request.user)
+            ).distinct()
+        return queryset
+
+    def perform_create(self, serializer):
+        if serializer.validated_data.get("organizer") is None:
+            serializer.validated_data["organizer"] = self.request.user
+        return super().perform_create(serializer)
+
+
+class CalendarFeedView(APIView):
+    """``GET /crm/calendar/`` -- unified feed of Meetings, CRM Tasks and Task Allocations."""
+
+    permission_classes = [HasModulePermission]
+    required_feature = "calendar_meetings"
+    required_permissions = []
+
+    def get(self, request):
+        scope = access.task_scope(request.user)
+        if scope is None:
+            raise PermissionDenied(
+                "You don't have permission to view the CRM calendar.",
+                code=access.VIEW_OWN_TASKS,
+            )
+
+        start = request.query_params.get("start")
+        end = request.query_params.get("end")
+        types_raw = request.query_params.get("types", "meeting,task")
+        wanted_types = {t.strip().lower() for t in types_raw.split(",") if t.strip()}
+        assignee_id = request.query_params.get("assigneeId")
+        client_id = request.client_id
+
+        events = []
+
+        if "meeting" in wanted_types:
+            meetings_qs = (
+                Meeting.objects.filter(client_id=client_id, deleted_at__isnull=True)
+                .select_related("organizer", "lead", "deal")
+                .prefetch_related("attendees")
+            )
+            if scope == "own":
+                meetings_qs = meetings_qs.filter(
+                    Q(organizer=request.user)
+                    | Q(attendees=request.user)
+                    | Q(created_by=request.user)
+                ).distinct()
+            if start:
+                meetings_qs = meetings_qs.filter(end_at__date__gte=start)
+            if end:
+                meetings_qs = meetings_qs.filter(start_at__date__lte=end)
+            if assignee_id:
+                meetings_qs = meetings_qs.filter(
+                    Q(organizer_id=assignee_id) | Q(attendees__id=assignee_id)
+                ).distinct()
+
+            for m in meetings_qs.order_by("start_at"):
+                events.append(
+                    {
+                        "id": f"meeting-{m.id}",
+                        "recordId": str(m.id),
+                        "kind": "meeting",
+                        "title": m.title,
+                        "description": m.description or "",
+                        "start": m.start_at.isoformat(),
+                        "end": m.end_at.isoformat(),
+                        "allDay": False,
+                        "status": m.status,
+                        "meetingType": m.meeting_type,
+                        "location": m.location or "",
+                        "meetingLink": m.meeting_link or "",
+                        "assigneeId": str(m.organizer_id) if m.organizer_id else None,
+                        "assigneeName": m.organizer.name if m.organizer else None,
+                        "attendeeIds": [str(u.id) for u in m.attendees.all()],
+                        "attendeeNames": [u.name for u in m.attendees.all()],
+                        "leadId": str(m.lead_id) if m.lead_id else None,
+                        "leadName": m.lead.name if m.lead else None,
+                        "dealId": str(m.deal_id) if m.deal_id else None,
+                        "dealTitle": m.deal.title if m.deal else None,
+                    }
+                )
+
+        if "task" in wanted_types:
+            tasks_qs = Task.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                due_date__isnull=False,
+            ).select_related("assignee", "lead", "deal")
+            if scope == "own":
+                tasks_qs = tasks_qs.filter(access.own_task_q(request.user))
+            if start:
+                tasks_qs = tasks_qs.filter(due_date__gte=start)
+            if end:
+                tasks_qs = tasks_qs.filter(due_date__lte=end)
+            if assignee_id:
+                tasks_qs = tasks_qs.filter(assignee_id=assignee_id)
+
+            for t in tasks_qs.order_by("due_date", "created_at"):
+                due_time = (t.extra or {}).get("dueTime") if isinstance(t.extra, dict) else None
+                date_str = t.due_date.isoformat()
+                events.append(
+                    {
+                        "id": f"task-{t.id}",
+                        "recordId": str(t.id),
+                        "kind": "task",
+                        "title": t.title,
+                        "description": t.description or "",
+                        "start": f"{date_str}T{due_time}" if due_time else date_str,
+                        "end": f"{date_str}T{due_time}" if due_time else date_str,
+                        "dueDate": date_str,
+                        "dueTime": due_time,
+                        "allDay": not bool(due_time),
+                        "status": t.status,
+                        "priority": t.priority,
+                        "source": t.source,
+                        "taskNumber": t.task_number,
+                        "assigneeId": str(t.assignee_id) if t.assignee_id else None,
+                        "assigneeName": t.assignee.name if t.assignee else None,
+                        "leadId": str(t.lead_id) if t.lead_id else None,
+                        "leadName": t.lead.name if t.lead else None,
+                        "dealId": str(t.deal_id) if t.deal_id else None,
+                        "dealTitle": t.deal.title if t.deal else None,
+                    }
+                )
+
+        if "allocation" in wanted_types:
+            alloc_qs = TaskAllocation.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                deadline__isnull=False,
+            ).select_related("assignee", "assigned_by")
+            if scope == "own":
+                alloc_qs = alloc_qs.filter(assignee=request.user)
+            if start:
+                alloc_qs = alloc_qs.filter(deadline__date__gte=start)
+            if end:
+                alloc_qs = alloc_qs.filter(deadline__date__lte=end)
+            if assignee_id:
+                alloc_qs = alloc_qs.filter(assignee_id=assignee_id)
+
+            for a in alloc_qs.order_by("deadline"):
+                events.append(
+                    {
+                        "id": f"allocation-{a.id}",
+                        "recordId": str(a.id),
+                        "kind": "allocation",
+                        "title": a.title,
+                        "description": a.description or "",
+                        "start": a.deadline.isoformat(),
+                        "end": a.deadline.isoformat(),
+                        "allDay": False,
+                        "status": a.status,
+                        "priority": a.priority,
+                        "department": a.department or "",
+                        "assigneeId": str(a.assignee_id) if a.assignee_id else None,
+                        "assigneeName": a.assignee.name if a.assignee else None,
+                    }
+                )
+
+        events.sort(key=lambda e: e["start"])
+        return Response({"events": events})
+
+
+# ---------------------------------------------------------------------------
+# Greeting Templates & Logs
+# ---------------------------------------------------------------------------
+class GreetingTemplateViewSet(TenantModelViewSet):
+    """Dynamic greeting templates for customers and employees."""
+
+    required_feature = "greeting_templates"
+    queryset = GreetingTemplate.objects.all()
+    serializer_class = GreetingTemplateSerializer
+    audit_entity_type = "GreetingTemplate"
+    audit_label_field = "name"
+    status_field = None
+    permission_map = {
+        "read": [("view_greetings", "manage_greetings", "manage_pipeline")],
+        "write": [("manage_greetings", "manage_pipeline")],
+    }
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        audience = self.request.query_params.get("audience")
+        greeting_type = self.request.query_params.get("greetingType")
+        if audience and audience != "all":
+            qs = qs.filter(Q(audience=audience) | Q(audience="both"))
+        if greeting_type and greeting_type != "all":
+            qs = qs.filter(greeting_type=greeting_type)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        if (
+            request.client_id
+            and not GreetingTemplate.objects.filter(
+                client_id=request.client_id, deleted_at__isnull=True
+            ).exists()
+        ):
+            greetings.seed_default_templates(request.client_id, user=request.user)
+        return super().list(request, *args, **kwargs)
+
+    def _maybe_dispatch_if_today(self, instance):
+        today = timezone.localdate()
+        if (
+            instance.is_active
+            and instance.trigger_mode == "auto_daily"
+            and instance.greeting_type in ("festival", "custom")
+            and instance.scheduled_date == today
+        ):
+            import logging
+            import threading
+            from django.db import close_old_connections
+
+            client_id = instance.client_id
+            template_id = instance.id
+
+            def _run_bg():
+                close_old_connections()
+                try:
+                    greetings.run_daily_greetings(
+                        target_date=today,
+                        client_id=client_id,
+                        template_id=template_id,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Background greeting dispatch failed for template %s", template_id
+                    )
+                finally:
+                    close_old_connections()
+
+            transaction.on_commit(
+                lambda: threading.Thread(
+                    target=_run_bg,
+                    name=f"greeting-dispatch-{template_id}",
+                    daemon=True,
+                ).start()
+            )
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._maybe_dispatch_if_today(serializer.instance)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        self._maybe_dispatch_if_today(serializer.instance)
+
+    @action(detail=False, methods=["get"], url_path="recipients")
+    def recipients(self, request):
+        from apps.accounts.models import User
+        from apps.masters.models import Party, PartyContact
+
+        client_id = request.client_id
+        employees = [
+            {
+                "id": str(u.id),
+                "name": u.name,
+                "email": u.email,
+                "department": u.department or "",
+            }
+            for u in User.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                is_active=True,
+                status="Active",
+                party__isnull=True,
+            ).order_by("name")
+        ]
+        customers = [
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "email": p.email or "",
+            }
+            for p in Party.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                status="Active",
+                type__in=["Customer", "Both"],
+            ).order_by("name")
+        ]
+        members = [
+            {
+                "id": str(c.id),
+                "name": c.name or c.party.name,
+                "email": c.email or c.party.email or "",
+                "partyId": str(c.party_id),
+                "partyName": c.party.name,
+                "role": c.role or "",
+            }
+            for c in PartyContact.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                party__deleted_at__isnull=True,
+                party__status="Active",
+                party__type__in=["Customer", "Both"],
+            )
+            .select_related("party")
+            .order_by("name")
+        ]
+        return Response(
+            {
+                "employees": employees,
+                "customers": customers,
+                "members": members,
+            }
+        )
+
+    @action(detail=False, methods=["post"], url_path="seed-defaults")
+    def seed_defaults(self, request):
+        created = greetings.seed_default_templates(request.client_id, user=request.user)
+        return Response(
+            {
+                "createdCount": len(created),
+                "templates": GreetingTemplateSerializer(created, many=True).data,
+            }
+        )
+
+    @action(detail=False, methods=["get"], url_path="variables")
+    def variables(self, request):
+        return Response({"variables": greetings.AVAILABLE_VARIABLES})
+
+    @action(detail=True, methods=["post"])
+    def preview(self, request, pk=None):
+        template = self.get_object()
+        sample_ctx = {
+            "name": request.data.get("name") or "Aarav Sharma",
+            "company_name": greetings.get_company_name(request.client_id),
+            "years": request.data.get("years") or "3",
+            "department": request.data.get("department") or "Sales",
+            "sender_name": request.user.name or greetings.get_company_name(request.client_id),
+            "date": timezone.localdate().strftime("%d-%m-%Y"),
+        }
+        rendered = greetings.render_template_content(template, sample_ctx)
+        return Response(rendered)
+
+    @action(detail=True, methods=["post"], url_path="send-test")
+    def send_test(self, request, pk=None):
+        template = self.get_object()
+        target_email = (request.data.get("email") or request.user.email or "").strip()
+        log = greetings.send_greeting_to_recipient(
+            template=template,
+            client_id=request.client_id,
+            recipient_type="user",
+            recipient_id=request.user.id,
+            recipient_name=request.user.name,
+            recipient_email=target_email,
+            user_obj=request.user,
+            context={
+                "name": request.user.name,
+                "years": "3",
+                "department": request.user.department or "Team",
+                "sender_name": request.user.name,
+            },
+            actor=request.user,
+        )
+        return Response(GreetingLogSerializer(log).data)
+
+    @action(detail=True, methods=["post"], url_path="send-now")
+    def send_now(self, request, pk=None):
+        from apps.accounts.models import User
+        from apps.masters.models import Party, PartyContact
+
+        template = self.get_object()
+        client_id = request.client_id
+        user_ids = request.data.get("userIds") or []
+        contact_ids = request.data.get("partyContactIds") or []
+        party_ids = request.data.get("partyIds") or []
+        send_all_audience = bool(request.data.get("sendAllAudience"))
+
+        logs = []
+        if send_all_audience:
+            if (
+                template.recipient_scope == "selected"
+                and not user_ids
+                and not contact_ids
+                and not party_ids
+            ):
+                if template.audience in ("employee", "both"):
+                    user_ids = [uid for uid in (template.target_user_ids or []) if uid]
+                if template.audience in ("customer", "both"):
+                    contact_ids = [cid_val for cid_val in (template.target_contact_ids or []) if cid_val]
+                    party_ids = [pid for pid in (template.target_party_ids or []) if pid]
+            else:
+                if template.audience in ("employee", "both"):
+                    users_qs = User.objects.filter(
+                        client_id=client_id,
+                        deleted_at__isnull=True,
+                        is_active=True,
+                        status="Active",
+                        greeting_opt_out=False,
+                        party__isnull=True,
+                    )
+                    user_ids = list(users_qs.values_list("id", flat=True))
+                if template.audience in ("customer", "both"):
+                    contacts_qs = PartyContact.objects.filter(
+                        client_id=client_id,
+                        deleted_at__isnull=True,
+                        greeting_opt_out=False,
+                        party__deleted_at__isnull=True,
+                        party__status="Active",
+                        party__type__in=["Customer", "Both"],
+                    )
+                    contact_ids = list(contacts_qs.values_list("id", flat=True))
+
+        if user_ids:
+            for u in User.objects.filter(
+                client_id=client_id, id__in=user_ids, deleted_at__isnull=True
+            ):
+                logs.append(
+                    greetings.send_greeting_to_recipient(
+                        template=template,
+                        client_id=client_id,
+                        recipient_type="user",
+                        recipient_id=u.id,
+                        recipient_name=u.name,
+                        recipient_email=u.email,
+                        user_obj=u,
+                        context={
+                            "name": u.name,
+                            "department": u.department or "the team",
+                            "sender_name": request.user.name,
+                        },
+                        occasion_year=timezone.localdate().year,
+                        actor=request.user,
+                    )
+                )
+
+        if contact_ids:
+            for c in PartyContact.objects.filter(
+                client_id=client_id, id__in=contact_ids, deleted_at__isnull=True
+            ).select_related("party"):
+                logs.append(
+                    greetings.send_greeting_to_recipient(
+                        template=template,
+                        client_id=client_id,
+                        recipient_type="party_contact",
+                        recipient_id=c.id,
+                        recipient_name=c.name or c.party.name,
+                        recipient_email=c.email or c.party.email or "",
+                        context={
+                            "name": c.name or c.party.name,
+                            "sender_name": request.user.name,
+                        },
+                        occasion_year=timezone.localdate().year,
+                        actor=request.user,
+                    )
+                )
+
+        if party_ids:
+            for p in Party.objects.filter(
+                client_id=client_id, id__in=party_ids, deleted_at__isnull=True
+            ):
+                logs.append(
+                    greetings.send_greeting_to_recipient(
+                        template=template,
+                        client_id=client_id,
+                        recipient_type="party",
+                        recipient_id=p.id,
+                        recipient_name=p.name,
+                        recipient_email=p.email or "",
+                        context={"name": p.name, "sender_name": request.user.name},
+                        occasion_year=timezone.localdate().year,
+                        actor=request.user,
+                    )
+                )
+
+        sent_count = sum(1 for l in logs if l.status == "sent")
+        failed_count = sum(1 for l in logs if l.status == "failed")
+        return Response(
+            {
+                "total": len(logs),
+                "sent": sent_count,
+                "failed": failed_count,
+                "logs": GreetingLogSerializer(logs[:50], many=True).data,
+            }
+        )
+
+
+class GreetingLogViewSet(ReadOnlyTenantViewSet):
+    """Read-only delivery history for greetings."""
+
+    required_feature = "greeting_templates"
+    queryset = GreetingLog.objects.select_related("template").all()
+    serializer_class = GreetingLogSerializer
+    permission_map = {
+        "read": [("view_greetings", "manage_greetings", "manage_pipeline")],
+        "write": [("manage_greetings", "manage_pipeline")],
+    }
+
+
+class UpcomingCelebrationsView(APIView):
+    """``GET /crm/greetings/upcoming/`` -- upcoming employee & customer birthdays/anniversaries."""
+
+    required_feature = "greeting_templates"
+    permission_classes = [HasModulePermission]
+    required_permissions = [("view_greetings", "manage_greetings", "manage_pipeline")]
+
+    def get(self, request):
+        from datetime import timedelta
+        from apps.accounts.models import User
+        from apps.masters.models import PartyContact
+
+        client_id = request.client_id
+        days = min(max(int(request.query_params.get("days", 14)), 1), 60)
+        today = timezone.localdate()
+        end_date = today + timedelta(days=days)
+        window = {(today + timedelta(days=offset)).strftime("%m-%d"): offset for offset in range(days + 1)}
+
+        relevant_years = {today.year, end_date.year}
+        sent_person_keys = set()
+        sent_template_keys = set()
+        for log in GreetingLog.objects.filter(
+            client_id=client_id,
+            status="sent",
+            occasion_year__in=relevant_years,
+        ).select_related("template"):
+            if log.template_id and log.occasion_year is not None:
+                sent_template_keys.add((str(log.template_id), log.occasion_year))
+                if log.recipient_id:
+                    sent_person_keys.add(
+                        (log.recipient_type, str(log.recipient_id), log.template.greeting_type, log.occasion_year)
+                    )
+
+        def _is_person_sent(recipient_type, obj_id, occasion, days_until):
+            occ_year = (today + timedelta(days=days_until)).year
+            return (recipient_type, str(obj_id), occasion, occ_year) in sent_person_keys
+
+        items = []
+        for u in User.objects.filter(
+            client_id=client_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            status="Active",
+            party__isnull=True,
+        ):
+            if u.date_of_birth:
+                md = u.date_of_birth.strftime("%m-%d")
+                if md in window:
+                    items.append(
+                        {
+                            "id": str(u.id),
+                            "recipientType": "user",
+                            "audience": "employee",
+                            "occasion": "birthday",
+                            "name": u.name,
+                            "email": u.email,
+                            "department": u.department or "",
+                            "date": u.date_of_birth.isoformat(),
+                            "daysUntil": window[md],
+                            "years": None,
+                            "alreadySent": _is_person_sent("user", u.id, "birthday", window[md]),
+                        }
+                    )
+            if u.joined_date and u.joined_date < today:
+                md = u.joined_date.strftime("%m-%d")
+                if md in window:
+                    items.append(
+                        {
+                            "id": str(u.id),
+                            "recipientType": "user",
+                            "audience": "employee",
+                            "occasion": "work_anniversary",
+                            "name": u.name,
+                            "email": u.email,
+                            "department": u.department or "",
+                            "date": u.joined_date.isoformat(),
+                            "daysUntil": window[md],
+                            "years": today.year - u.joined_date.year,
+                            "alreadySent": _is_person_sent("user", u.id, "work_anniversary", window[md]),
+                        }
+                    )
+
+        for c in PartyContact.objects.filter(
+            client_id=client_id,
+            deleted_at__isnull=True,
+            party__deleted_at__isnull=True,
+            party__status="Active",
+            party__type__in=["Customer", "Both"],
+        ).select_related("party"):
+            email = c.email or c.party.email or ""
+            if c.date_of_birth:
+                md = c.date_of_birth.strftime("%m-%d")
+                if md in window:
+                    items.append(
+                        {
+                            "id": str(c.id),
+                            "recipientType": "party_contact",
+                            "audience": "customer",
+                            "occasion": "birthday",
+                            "name": c.name or c.party.name,
+                            "partyName": c.party.name,
+                            "email": email,
+                            "date": c.date_of_birth.isoformat(),
+                            "daysUntil": window[md],
+                            "years": None,
+                            "alreadySent": _is_person_sent("party_contact", c.id, "birthday", window[md]),
+                        }
+                    )
+            if c.anniversary_date:
+                md = c.anniversary_date.strftime("%m-%d")
+                if md in window:
+                    items.append(
+                        {
+                            "id": str(c.id),
+                            "recipientType": "party_contact",
+                            "audience": "customer",
+                            "occasion": "wedding_anniversary",
+                            "name": c.name or c.party.name,
+                            "partyName": c.party.name,
+                            "email": email,
+                            "date": c.anniversary_date.isoformat(),
+                            "daysUntil": window[md],
+                            "years": today.year - c.anniversary_date.year,
+                            "alreadySent": _is_person_sent("party_contact", c.id, "wedding_anniversary", window[md]),
+                        }
+                    )
+
+        for tpl in GreetingTemplate.objects.filter(
+            client_id=client_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            trigger_mode="auto_daily",
+            greeting_type__in=["festival", "custom"],
+            scheduled_date__gte=today,
+            scheduled_date__lte=end_date,
+        ):
+            target_count = (
+                len(tpl.target_user_ids or [])
+                + len(tpl.target_party_ids or [])
+                + len(tpl.target_contact_ids or [])
+            )
+            items.append(
+                {
+                    "id": str(tpl.id),
+                    "recipientType": "template",
+                    "audience": tpl.audience,
+                    "occasion": tpl.greeting_type,
+                    "name": tpl.name,
+                    "email": "",
+                    "date": tpl.scheduled_date.isoformat(),
+                    "daysUntil": (tpl.scheduled_date - today).days,
+                    "years": None,
+                    "recipientScope": tpl.recipient_scope,
+                    "targetCount": target_count,
+                    "alreadySent": (str(tpl.id), tpl.scheduled_date.year) in sent_template_keys,
+                }
+            )
+
+        items.sort(key=lambda row: (row["daysUntil"], row["name"]))
+        return Response({"results": items})

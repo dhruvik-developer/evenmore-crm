@@ -13,7 +13,9 @@
   "dependencies": {
     "clsx": "^2.1.1",
     "html-to-image": "^1.11.13",
+    "html2canvas": "^1.4.1",
     "jspdf": "^4.2.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.43.0",
     "motion": "^12.23.24",
     "qrcode": "^1.5.4",
@@ -22,12 +24,14 @@
     "react-hook-form": "^7.87.0",
     "react-router-dom": "^7.18.3",
     "socket.io-client": "^4.8.3",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.5.4",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@tailwindcss/vite": "^4.3.3",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
     "@vitejs/plugin-react": "^4.3.1",
     "eslint": "^10.10.0",
     "eslint-plugin-react-hooks": "^7.1.1",
@@ -36,5 +40,8 @@
     "puppeteer-core": "^25.18.1",
     "tailwindcss": "^4.3.3",
     "vite": "^6.2.3"
+  },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@4.71.1"
   }
 }

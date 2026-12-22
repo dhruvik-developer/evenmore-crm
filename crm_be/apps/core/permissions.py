@@ -9,9 +9,20 @@ api-integration.md §6 is explicit that client-side checks are UX only:
 api.md §1.5 also requires the permission id in the error ``code``, so the UI
 can disable the action for the rest of the session without string-matching.
 """
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import SAFE_METHODS, BasePermission
 
 from .exceptions import NotAuthenticated, PermissionDenied
+
+
+def _allows_expired_subscription(view, request):
+    """Whether ``view`` opts out of subscription-expiry blocking for this request."""
+    allowed = getattr(view, "allow_expired_subscription", False)
+    if allowed is True:
+        return True
+    if not allowed:
+        return False
+    action = getattr(view, "action", None)
+    return (action or request.method.lower()) in allowed
 
 
 def is_portal_customer(user):
@@ -74,6 +85,25 @@ class IsAuthenticatedInTenant(BasePermission):
             raise PermissionDenied(
                 "This account is not active.", code="ACCOUNT_INACTIVE"
             )
+        # Enforce tenant workspace status (Suspended / Cancelled) unless the
+        # view opts out (e.g., auth endpoints, billing endpoints).
+        if not getattr(user, "is_superuser", False) and not getattr(
+            view, "allow_expired_subscription", False
+        ):
+            client_id = getattr(request, "client_id", None)
+            if client_id:
+                from apps.accounts.models import Client
+
+                client = (
+                    Client.objects.filter(pk=client_id, deleted_at__isnull=True)
+                    .only("id", "status")
+                    .first()
+                )
+                if client is None or client.status != "Active":
+                    raise PermissionDenied(
+                        "This workspace is not active. Please contact your SuperAdmin.",
+                        code="TENANT_INACTIVE",
+                    )
         # Owner decision 6: a customer-portal login reaches only the views
         # that opt in with ``customer_portal`` -- never a staff endpoint, even
         # one whose permission map is empty.
@@ -81,6 +111,47 @@ class IsAuthenticatedInTenant(BasePermission):
             raise PermissionDenied(
                 "Customer portal logins can only open the customer portal.",
                 code="CUSTOMER_PORTAL_ONLY",
+            )
+
+        # Enforce subscription expiry for tenant users: read-only (SAFE_METHODS)
+        # is allowed so users can view past data, while all mutations are blocked
+        # unless the view explicitly opts in (e.g., /auth/logout/, renewal request).
+        if (
+            not getattr(user, "is_superuser", False)
+            and request.method not in SAFE_METHODS
+            and not _allows_expired_subscription(view, request)
+        ):
+            sub_state = getattr(request, "_subscription_state", None)
+            if sub_state is None:
+                from apps.accounts.plans import get_subscription_state
+
+                sub_state = get_subscription_state(
+                    request.client_id, include_requests=False
+                )
+                request._subscription_state = sub_state
+            if sub_state.get("isExpired"):
+                raise PermissionDenied(
+                    "Your subscription plan has expired. Workspace is in read-only mode — please request a plan renewal from your SuperAdmin to create, edit, or delete data.",
+                    code="SUBSCRIPTION_EXPIRED",
+                )
+        return True
+
+
+class IsAuthenticatedUser(BasePermission):
+    """Authenticated and active (either a tenant user or a platform superuser)."""
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            raise NotAuthenticated()
+        if getattr(request, "client_id", None) is None and not getattr(
+            user, "is_superuser", False
+        ):
+            raise NotAuthenticated("Your account is not attached to a tenant.")
+        status = getattr(user, "status", "Active")
+        if str(status).capitalize() not in ("Active",):
+            raise PermissionDenied(
+                "This account is not active.", code="ACCOUNT_INACTIVE"
             )
         return True
 
@@ -125,6 +196,27 @@ class HasModulePermission(IsAuthenticatedInTenant):
         user = request.user
         if getattr(user, "is_superuser", False):
             return True
+
+        required_feature = getattr(view, "required_feature", None)
+        feature_map = getattr(view, "feature_map", None) or {}
+        action = getattr(view, "action", None)
+        if action and action in feature_map:
+            required_feature = feature_map[action]
+        elif request.method not in ("GET", "HEAD", "OPTIONS") and "write" in feature_map:
+            required_feature = feature_map["write"]
+        if required_feature and getattr(request, "client_id", None):
+            features = getattr(request, "_plan_features", None)
+            if features is None:
+                from apps.accounts.plans import resolve_client_features_by_id
+
+                features = resolve_client_features_by_id(request.client_id)
+                request._plan_features = features
+            if not features.get(required_feature, False):
+                raise PermissionDenied(
+                    "This module is not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Requires plan module: {required_feature}.",
+                )
 
         granted = granted_permissions(user)
         if not user.role_id and not granted:

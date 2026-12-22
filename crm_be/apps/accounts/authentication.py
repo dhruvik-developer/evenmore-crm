@@ -18,7 +18,7 @@ from rest_framework_simplejwt.exceptions import (
 from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 
 from apps.core.exceptions import NotAuthenticated
-from apps.core.tenancy import set_current_client_id
+from apps.core.tenancy import bypass_rls_context, set_current_client_id
 
 CLIENT_CLAIM = "client_id"
 PERMISSIONS_CLAIM = "perms"
@@ -79,7 +79,8 @@ class TenantJWTAuthentication(JWTAuthentication):
 
     def get_user(self, validated_token):
         try:
-            user = super().get_user(validated_token)
+            with bypass_rls_context():
+                user = super().get_user(validated_token)
         except (InvalidToken, JWTAuthenticationFailed) as exc:
             raise NotAuthenticated(
                 "Your session has expired. Please sign in again.", code="TOKEN_INVALID"
@@ -87,6 +88,12 @@ class TenantJWTAuthentication(JWTAuthentication):
 
         if user.deleted_at is not None or user.status == "Deleted":
             raise NotAuthenticated("This account no longer exists.", code="TOKEN_INVALID")
+
+        # A suspended or cancelled workspace stops at once, not when its access
+        # tokens expire. Platform superusers are exempt, so suspending their
+        # home tenant cannot lock them out of reactivating it.
+        if not user.is_superuser and not _tenant_is_active(user.client_id):
+            raise NotAuthenticated("This workspace is not active.", code="TENANT_INACTIVE")
 
         # A signed-out session must stop working now, not when its access
         # token expires: logout, "sign out other devices", a password change
@@ -130,15 +137,28 @@ def _session_is_live(session_id, user):
     from .models import UserSession
 
     try:
-        return UserSession.objects.filter(
-            pk=session_id,
-            user=user,
-            revoked_at__isnull=True,
-            expires_at__gt=timezone.now(),
-        ).exists()
+        from apps.core.tenancy import bypass_rls_context
+        with bypass_rls_context():
+            return UserSession.objects.filter(
+                pk=session_id,
+                user=user,
+                revoked_at__isnull=True,
+                expires_at__gt=timezone.now(),
+            ).exists()
     except (ValueError, ValidationError):
         # Not a UUID -- not a session this server issued.
         return False
+
+
+def _tenant_is_active(client_id):
+    from apps.core.tenancy import bypass_rls_context
+
+    from .models import Client
+
+    with bypass_rls_context():
+        return Client.objects.filter(
+            pk=client_id, status="Active", deleted_at__isnull=True
+        ).exists()
 
 
 def _resolve_superuser_tenant_id(raw_client_id):

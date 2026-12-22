@@ -108,6 +108,8 @@ export default function TaskAllocationDetailPage() {
 
   const task = record ? (isLeadTask ? leadTaskView(record) : record) : null;
   const statuses = isLeadTask ? LEAD_TASK_STATUSES : STATUSES;
+  // Completed is final on this page: no status change, no reassignment.
+  const isTaskCompleted = task?.status === 'Completed';
 
   const loadHistory = useCallback(async () => {
     if (!isLeadTask) return;
@@ -209,6 +211,8 @@ export default function TaskAllocationDetailPage() {
   }
 
   async function handleSaveStatus() {
+    // A completed task is final: it cannot be reopened from here.
+    if (isTaskCompleted) return;
     if (!statusDraft || statusDraft === task.status) return;
     if (await save('status', { status: statusDraft, note: statusNote.trim() }, 'Status not saved')) {
       setStatusNote('');
@@ -217,6 +221,7 @@ export default function TaskAllocationDetailPage() {
   }
 
   async function handleReassign() {
+    if (isTaskCompleted) return;
     if (!reassignTo || reassignTo === task.assigneeId) return;
     if (isLeadTask) {
       // Lead tasks: a manual reassignment or forward with a required remark;
@@ -324,20 +329,25 @@ export default function TaskAllocationDetailPage() {
 
           <div className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-6">
             <h3 className="text-[13px] font-bold text-slate-900 mb-3">Update Status</h3>
+            {isTaskCompleted && (
+              <p role="status" className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700">
+                This task is completed. Its status can no longer be changed and it cannot be reassigned.
+              </p>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <select value={statusDraft} onChange={(e) => setStatusDraft(e.target.value)} disabled={Boolean(busy)} className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-700 focus:outline-none focus:border-blue-400">
+              <select value={statusDraft} onChange={(e) => setStatusDraft(e.target.value)} disabled={Boolean(busy) || isTaskCompleted} className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-700 focus:outline-none focus:border-blue-400">
                 {statuses.map((s) => (
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
-              <input value={statusNote} onChange={(e) => setStatusNote(e.target.value)} disabled={Boolean(busy)} placeholder="Note (optional)" className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] focus:outline-none focus:border-blue-400" />
-              <button type="button" onClick={handleSaveStatus} disabled={Boolean(busy) || statusDraft === task.status} className="px-5 py-2.5 bg-[#1d4a79] hover:bg-[#163a61] text-white text-[13px] font-semibold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
+              <input value={statusNote} onChange={(e) => setStatusNote(e.target.value)} disabled={Boolean(busy) || isTaskCompleted} placeholder="Note (optional)" className="px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] focus:outline-none focus:border-blue-400" />
+              <button type="button" onClick={handleSaveStatus} disabled={Boolean(busy) || isTaskCompleted || statusDraft === task.status} className="px-5 py-2.5 bg-[#1d4a79] hover:bg-[#163a61] text-white text-[13px] font-semibold rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
                 {busy === 'status' ? 'Saving…' : 'Save'}
               </button>
             </div>
           </div>
 
-          {(isLeadTask ? canReassign : canManage) && (
+          {!isTaskCompleted && (isLeadTask ? canReassign : canManage) && (
           <div className="bg-white rounded-xl border border-slate-200/70 shadow-sm p-6">
             <h3 className="text-[13px] font-bold text-slate-900 mb-3">Reassign</h3>
             {isLeadTask && (

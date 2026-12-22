@@ -1,4 +1,4 @@
-import { createContext, createElement, useContext, useState, useMemo, useCallback } from 'react';
+import { createContext, createElement, useContext, useState, useMemo, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useERP } from '../../context/ERPContext';
 import { useAppStore } from '../../stores/appStore';
@@ -11,7 +11,34 @@ import {
   markAllNotificationsRead,
 } from '../../services/crmEventNotifications';
 
-const READ_NOTIFS_KEY = 'sweven_read_notif_ids';
+const READ_NOTIFS_KEY_PREFIX = 'sweven_read_notif_ids';
+
+function activeJwtClientId() {
+  try {
+    const token =
+      localStorage.getItem('evenmore_auth_token') ||
+      sessionStorage.getItem('evenmore_auth_token') ||
+      '';
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    return json?.client_id || null;
+  } catch {
+    return null;
+  }
+}
+
+function getReadNotifsKey() {
+  try {
+    const state = useAppStore.getState();
+    const user = state?.currentUser;
+    if (!user?.id) return null;
+    const tenant = state?.tenant?.id || activeJwtClientId() || user.clientId || user.clientSlug || 'default';
+    return `${READ_NOTIFS_KEY_PREFIX}:${tenant}:${user.id}`;
+  } catch {
+    return null;
+  }
+}
 
 const FAKE_NOTIF_IDS = new Set([
   'notif-live-low-stock',
@@ -25,7 +52,9 @@ const FAKE_NOTIF_IDS = new Set([
 export function loadReadNotifIds() {
   try {
     if (typeof window === 'undefined') return new Set();
-    const raw = localStorage.getItem(READ_NOTIFS_KEY);
+    const key = getReadNotifsKey();
+    if (!key) return new Set();
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     const cleaned = (parsed || []).filter((id) => !FAKE_NOTIF_IDS.has(String(id)));
     return new Set(cleaned);
@@ -37,8 +66,10 @@ export function loadReadNotifIds() {
 export function saveReadNotifIds(set) {
   try {
     if (typeof window !== 'undefined') {
+      const key = getReadNotifsKey();
+      if (!key) return;
       const arr = Array.from(set).filter((id) => !FAKE_NOTIF_IDS.has(String(id)));
-      localStorage.setItem(READ_NOTIFS_KEY, JSON.stringify(arr.slice(-500)));
+      localStorage.setItem(key, JSON.stringify(arr.slice(-500)));
     }
   } catch {}
 }
@@ -94,6 +125,7 @@ function useNotificationFeedState() {
   const alertsReady = useIdleReady();
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
+  const activeTenantId = useAppStore((s) => s.tenant?.id);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -101,6 +133,10 @@ function useNotificationFeedState() {
   );
 
   const [readIds, setReadIds] = useState(loadReadNotifIds);
+
+  useEffect(() => {
+    setReadIds(loadReadNotifIds());
+  }, [currentUser?.id, currentUser?.clientId, activeTenantId]);
 
   // Aggregate ONLY real, live CRM & system operational notifications
   const allNotifications = useMemo(() => {
@@ -281,11 +317,12 @@ export function useNotificationFeed() {
 /** The shared feed plus this caller's own search / type / module filters. */
 export function useNotifications() {
   const {
-    allNotifications,
+    allNotifications: rawNotifications,
     markAsRead,
     markAllRead,
     openNotification,
   } = useNotificationFeed();
+  const allNotifications = Array.isArray(rawNotifications) ? rawNotifications : [];
   const [searchQuery, setSearchQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('all'); // 'all' | 'unread' | 'alerts' | 'tasks'
   const [moduleFilter, setModuleFilter] = useState('all'); // 'all' | 'system' | 'hr' | 'inventory' | ...

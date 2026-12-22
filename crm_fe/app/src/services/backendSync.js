@@ -14,7 +14,7 @@
  * With no auth token the module is inert: every push resolves to `null` and the
  * app keeps behaving exactly as it did before it had a backend.
  */
-import { api, ApiError } from './api';
+import { api, ApiError, resolveFileUrl } from './api';
 import { mapWithLimit, getAllPages } from './resourceSync';
 import { getStoredToken } from '../utils/authUtils';
 import { formatDateDDMMYYYY, toISODate } from '../utils/dateUtils';
@@ -1443,8 +1443,8 @@ export async function pullCompanyProfile() {
       currency: row.currency || 'INR',
       // The printed letterpad: logo, authorised signature and website.
       website: row.website || '',
-      logo: row.logo || '',
-      signature: row.signature || '',
+      logo: resolveFileUrl(row.logo || ''),
+      signature: resolveFileUrl(row.signature || ''),
       // What tax documents still need (state, GSTIN, PAN) -- drives the
       // "complete your company profile" warning.
       isComplete: row.isComplete !== false,
@@ -1480,6 +1480,7 @@ export async function pushCompanyProfile(profile) {
     // The state decides CGST+SGST vs IGST on every document.
     if (profile.state !== undefined) payload.state = profile.state;
     if (profile.phone !== undefined) payload.phone = profile.phone;
+    if (profile.email !== undefined) payload.email = profile.email;
     if (profile.currency) {
       const match = String(profile.currency).match(/^[A-Z]{3}/);
       payload.currency = match ? match[0] : String(profile.currency).slice(0, 3);

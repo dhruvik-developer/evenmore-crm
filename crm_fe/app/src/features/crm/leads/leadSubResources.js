@@ -62,7 +62,7 @@ export async function attachLeadSubResources(leadId, { products = [], leadUsers 
 
       const price = (typeof prod === 'object' && prod?.price !== undefined)
         ? Number(prod.price)
-        : (Number(matchedItem?.selling_price ?? matchedItem?.rate) || 0);
+        : (Number(matchedItem?.sellingPrice ?? matchedItem?.selling_price ?? matchedItem?.rate) || 0);
 
       const qty = (typeof prod === 'object' && prod?.qty) ? Number(prod.qty) : 1;
 

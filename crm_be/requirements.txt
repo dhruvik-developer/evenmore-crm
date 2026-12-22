@@ -30,6 +30,7 @@ psycopg2==2.9.13
 pycparser==3.12
 PyJWT==2.15.1
 pyOpenSSL==26.5.1
+redis>=5.0.0
 python-dotenv==1.2.4
 python-engineio==4.15.2
 python-socketio==5.19.0

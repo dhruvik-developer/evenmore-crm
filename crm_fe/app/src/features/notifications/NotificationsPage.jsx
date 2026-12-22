@@ -4,10 +4,6 @@ import {
   Search,
   X,
   SlidersHorizontal,
-  User,
-  Package,
-  ShoppingCart,
-  FolderKanban,
   Target,
   CheckCheck,
   CheckCircle2,
@@ -70,7 +66,7 @@ export default function NotificationsPage() {
   });
 
   return (
-    <div className="p-4 sm:p-6 max-w-4xl mx-auto space-y-6">
+    <div className="max-w-4xl mx-auto space-y-4">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-2 border-b border-border">
         <div>
@@ -87,7 +83,7 @@ export default function NotificationsPage() {
             <span>Notifications & Alerts</span>
           </h1>
           <p className="text-xs text-muted mt-0.5">
-            System notices, approval requests, live stock alerts, and organizational updates.
+            Lead assignments, task updates, due reminders, and CRM alerts.
           </p>
         </div>
 
@@ -136,7 +132,7 @@ export default function NotificationsPage() {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search title, text, person or module"
+            placeholder="Search notifications..."
             className="w-full pl-9 pr-9 py-2.5 rounded-xl bg-page border border-border text-xs sm:text-sm text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition"
           />
           {searchQuery && (
@@ -151,7 +147,7 @@ export default function NotificationsPage() {
         </div>
 
         {/* Row 1: Segmented Type Filter Tabs */}
-        <div className="p-1 rounded-xl bg-soft flex items-center justify-between text-xs gap-1 sm:max-w-md overflow-x-auto scrollbar-none" role="tablist" aria-label="Notification type">
+        <div className="p-1 rounded-xl bg-soft flex flex-wrap items-center text-xs gap-1 sm:max-w-md" role="tablist" aria-label="Notification type">
           {typeTabs.map((tab) => {
             const isActive = typeFilter === tab.id;
             return (

@@ -4,7 +4,6 @@ import {
   Home,
   Target,
   Users,
-  Briefcase,
   ShoppingCart,
   Truck,
   Package,
@@ -30,6 +29,7 @@ import {
   Boxes,
   MapPin,
   ArrowLeftRight,
+  Link2,
   Wrench,
   AlertTriangle,
   PieChart,
@@ -60,6 +60,10 @@ import {
   Percent,
   Cpu,
   Tag,
+  Gift,
+  RefreshCw,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { useERP } from '../../context/ERPContext';
@@ -67,8 +71,9 @@ import { CompanyAvatar, useCompanyBrand } from '../common/CompanyBrand';
 import { useModuleWhenIdle } from '../../hooks/useIdleReady';
 import { UserGuideModal } from '../common/UserGuideModal';
 import ChangePasswordModal from '../../features/auth/ChangePasswordModal';
+import RenewPlanModal from '../common/RenewPlanModal';
 import { logout } from '../../services/authService';
-import { filterNavByPermission, canOpenPath, canUseDashboard } from '../../utils/navAccess';
+import { filterNavByPermission, canOpenPath, canUseDashboard, isTenantAdmin } from '../../utils/navAccess';
 
 const EMPTY_LIST = [];
 
@@ -96,10 +101,13 @@ const NAV = [
       { label: 'Calling Report', to: '/crm/tasks/calling-report' },
     ],
   },
+  { label: 'Calendar', icon: Calendar, to: '/crm/calendar' },
+  { label: 'Live Chat', icon: MessagesSquare, to: '/crm/chat' },
   { label: 'User Tracking', icon: Users, to: '/crm/user-allocation' },
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
-  { label: 'CRM System Setup', icon: Settings, to: '/crm/system-setup' },
+  { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
+  { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 
   {
     label: 'Parties',
@@ -120,8 +128,18 @@ const NAV = [
     children: [
       { label: 'Users', to: '/administration/users' },
       { label: 'Roles', to: '/administration/roles' },
-      { label: 'System Settings', to: '/administration/settings' },
+      { label: 'Departments', to: '/administration/departments' },
       { label: 'Support Tickets', to: '/administration/support-tickets' },
+    ],
+  },
+  {
+    label: 'HR',
+    icon: UserCheck,
+    children: [
+      { label: 'Staff', to: '/staff' },
+      { label: 'Daily Attendance', to: '/hrms/attendance/daily' },
+      { label: 'Attendance Report', to: '/hrms/attendance/report' },
+      { label: 'Leave', to: '/hrms/leave' },
     ],
   },
 ];
@@ -369,10 +387,12 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
   const currentUser = useAppStore((s) => s.currentUser);
+  const theme = useAppStore((s) => s.theme) || 'light';
   const setTheme = useAppStore((s) => s.setTheme);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isChangePasswordOpen, setIsChangePasswordOpen] = useState(false);
+  const [isRenewOpen, setIsRenewOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const profileRef = useRef(null);
   const navScrollRef = useRef(null);
@@ -380,6 +400,9 @@ export default function Sidebar() {
 
   // Hide what the server would refuse (UX only -- the API is the real gate).
   const permissions = useAppStore((s) => s.permissions);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const allowedIntegrations = useAppStore((s) => s.allowedIntegrations);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -387,7 +410,7 @@ export default function Sidebar() {
   );
 
   const permittedNav = useMemo(() => {
-    let list = filterNavByPermission(NAV, permissions || [], currentUser);
+    let list = filterNavByPermission(NAV, permissions || [], currentUser, planFeatures, allowedIntegrations);
     const userCanUseDashboard = canUseDashboard(currentUser, permissions || []);
     if (!userCanUseDashboard) {
       list = list.filter((item) => item.to !== '/dashboard');
@@ -401,7 +424,7 @@ export default function Sidebar() {
       list = list.filter((item) => item.to !== '/customer/projects' && item.to !== '/customer/estimates');
     }
     return list;
-  }, [permissions, isCustomer, currentUser]);
+  }, [permissions, isCustomer, currentUser, planFeatures, allowedIntegrations]);
   const filteredNav = useMemo(
     () => filterNavTree(permittedNav, searchQuery),
     [permittedNav, searchQuery],
@@ -524,20 +547,20 @@ export default function Sidebar() {
 
         {/* Search Bar Above Navigation */}
         <div className="px-1 pb-2.5 pt-0.5">
-          <div className="relative flex items-center bg-white/5 border border-white/10 rounded-xl focus-within:border-blue-400/60 focus-within:bg-white/10 transition-all">
-            <Search size={14} className="ml-2.5 text-slate-400 shrink-0 pointer-events-none" />
+          <div className="relative flex items-center bg-white/[0.12] border border-white/20 rounded-xl focus-within:border-blue-400/90 focus-within:bg-white/[0.22] focus-within:ring-1 focus-within:ring-blue-500/35 transition-all">
+            <Search size={14} className="ml-2.5 text-slate-300 shrink-0 pointer-events-none" />
             <input
               type="text"
               placeholder="Search tabs & menus..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-transparent text-xs text-white placeholder:text-slate-400 py-2 pl-2 pr-7 focus:outline-none"
+              className="w-full bg-transparent text-xs text-white placeholder:text-slate-500 py-2 pl-2 pr-7 focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2 text-slate-400 hover:text-white p-0.5 rounded transition cursor-pointer"
+                className="absolute right-2 text-slate-300 hover:text-white p-0.5 rounded transition cursor-pointer"
                 title="Clear search"
               >
                 <X size={13} />
@@ -547,7 +570,7 @@ export default function Sidebar() {
         </div>
 
         {/* Navigation */}
-        <nav className="side-nav" aria-label="Primary navigation">
+        <nav className="side-nav pb-4" aria-label="Primary navigation">
           {filteredNav.length > 0 ? (
             filteredNav.map((item) => (
               <ExpandableRow key={item.label} item={item} depth={0} badges={badges} />
@@ -572,6 +595,58 @@ export default function Sidebar() {
           )}
         </nav>
       </div>
+
+      {/* Tenant Plan Remaining Days & Renew Option (admins only) */}
+      {!isCustomer && isTenantAdmin(currentUser) && tenantSubscription && (
+        <div className="mx-1 mb-2 px-2.5 py-2 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+              {tenantSubscription.planName || 'Plan'}
+            </p>
+            {tenantSubscription.isExpired ? (
+              <p className="text-[11px] font-bold text-rose-400 truncate">
+                Expired (0 days left)
+              </p>
+            ) : tenantSubscription.isInExtraTime ? (
+              <p className="text-[11px] font-bold text-amber-300 truncate">
+                Extra Time: {tenantSubscription.remainingDays}d left
+              </p>
+            ) : tenantSubscription.remainingDays != null ? (
+              <p
+                className={`text-[11px] font-bold truncate ${
+                  tenantSubscription.remainingDays <= 7
+                    ? 'text-amber-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                {tenantSubscription.remainingDays}{' '}
+                {tenantSubscription.remainingDays === 1 ? 'day' : 'days'} left
+              </p>
+            ) : (
+              <p className="text-[11px] font-bold text-emerald-300 truncate">
+                Active Plan
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsRenewOpen(true)}
+            className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer transition ${
+              tenantSubscription.pendingRenewalRequest
+                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30 hover:bg-amber-500/30'
+                : 'bg-blue-500/25 text-blue-200 border border-blue-400/30 hover:bg-blue-500/40'
+            }`}
+            title={
+              tenantSubscription.pendingRenewalRequest
+                ? 'Renewal request pending SuperAdmin confirmation'
+                : 'Send plan renewal request to SuperAdmin'
+            }
+          >
+            <RefreshCw size={11} />
+            {tenantSubscription.pendingRenewalRequest ? 'Pending' : 'Renew'}
+          </button>
+        </div>
+      )}
 
       {/* Sticky Bottom User Profile Widget */}
       <div className="pt-2 px-1 pb-1 mt-auto border-t border-white/10 relative" ref={profileRef}>
@@ -625,11 +700,44 @@ export default function Sidebar() {
             </div>
 
 
+            {/* Theme Mode Switcher (Light / Dark) */}
+            <div className="flex items-center justify-between gap-2 px-2.5 py-2 mb-2 rounded-xl bg-white/5 border border-white/10">
+              <span className="text-[11px] font-medium text-slate-300">Appearance</span>
+              <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-black/30 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setTheme('light')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    theme === 'light'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                  aria-pressed={theme === 'light'}
+                >
+                  <Sun size={11} />
+                  <span>Light</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTheme('dark')}
+                  className={`flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                    theme !== 'light'
+                      ? 'bg-blue-500 text-white shadow-xs'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                  aria-pressed={theme !== 'light'}
+                >
+                  <Moon size={11} />
+                  <span>Dark</span>
+                </button>
+              </div>
+            </div>
+
             {/* Quick Navigation Links */}
             <div className="space-y-0.5 text-xs">
               {!isCustomer && (
                 <>
-                  {canOpenPath('/administration/users', permissions) && (
+                  {canOpenPath('/administration/users', permissions, currentUser, planFeatures) ? (
                     <Link
                       to="/administration/users"
                       onClick={() => setIsProfileOpen(false)}
@@ -638,7 +746,16 @@ export default function Sidebar() {
                       <ShieldCheck size={13} className="text-emerald-400 group-hover:scale-110 transition-transform" />
                       <span className="text-[11px] font-medium">Administration & Roles</span>
                     </Link>
-                  )}
+                  ) : canOpenPath('/staff', permissions, currentUser, planFeatures) ? (
+                    <Link
+                      to="/staff"
+                      onClick={() => setIsProfileOpen(false)}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl hover:bg-white/10 text-slate-200 hover:text-white transition group"
+                    >
+                      <Users size={13} className="text-emerald-400 group-hover:scale-110 transition-transform" />
+                      <span className="text-[11px] font-medium">Staff Details</span>
+                    </Link>
+                  ) : null}
                 </>
               )}
               {!isCustomer && (
@@ -652,6 +769,26 @@ export default function Sidebar() {
                 >
                   <BookOpen size={13} className="text-amber-400 group-hover:scale-110 transition-transform" />
                   <span className="text-[11px] font-medium">Interactive User Guides</span>
+                </button>
+              )}
+
+              {/* Return to SuperAdmin Portal (superusers only) */}
+              {currentUser?.isSuperuser && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    navigate('/superadmin/dashboard');
+                  }}
+                  className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-slate-200 hover:text-white hover:bg-white/10 transition-all text-left cursor-pointer group"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <Shield size={13} className="text-blue-400 group-hover:scale-110 transition-transform" />
+                    <span className="text-[11px] font-medium">SuperAdmin Portal</span>
+                  </div>
+                  <span className="text-[11px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 font-medium">
+                    Admin
+                  </span>
                 </button>
               )}
 
@@ -687,7 +824,7 @@ export default function Sidebar() {
               >
                 <div className="flex items-center gap-2.5">
                   <LogOut size={13} className="text-rose-400 group-hover:scale-110 transition-transform" />
-                  <span className="text-[11px] font-medium">Log Out / Switch Account</span>
+                  <span className="text-[11px] font-medium">Sign Out</span>
                 </div>
                 <span className="text-[11px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 font-medium">
                   Login
@@ -732,6 +869,14 @@ export default function Sidebar() {
         isOpen={isChangePasswordOpen}
         onClose={() => setIsChangePasswordOpen(false)}
         userEmail={currentUser?.email}
+      />
+    )}
+
+    {/* Tenant Plan Renewal Modal */}
+    {!isCustomer && isTenantAdmin(currentUser) && (
+      <RenewPlanModal
+        isOpen={isRenewOpen}
+        onClose={() => setIsRenewOpen(false)}
       />
     )}
     </>

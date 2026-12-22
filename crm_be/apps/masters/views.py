@@ -33,10 +33,7 @@ from .models import (
 from . import addresses as party_addresses
 from . import party_owner
 
-try:
-    from apps.inventory import services as stock
-except ImportError:
-    stock = None
+stock = None
 from .serializers import (
     BomRevisionSerializer,
     CategoryPartSerializer,
@@ -67,6 +64,8 @@ def money_sum(field, filter=None):
 # Parties (api.md §4.1)
 # ---------------------------------------------------------------------------
 class PartyViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
+    idempotent_create = True
     queryset = Party.objects.select_related("owner").prefetch_related("contacts", "users")
     serializer_class = PartySerializer
     audit_entity_type = "Party"
@@ -142,46 +141,9 @@ class PartyViewSet(TenantModelViewSet):
         return super().get_serializer(*args, **kwargs)
 
     def _credit_candidates(self, parties):
-        try:
-            from apps.purchase.models import PaymentOut, VendorAdvance
-            from apps.sales.models import PaymentIn, SalesReturn
-            from apps.accounting.services import _party_opening_balance
-        except ImportError:
-            # Sales/purchase/accounting removed in the CRM-only build:
-            # no credit sources exist, so no party is a candidate.
-            return {"customer": set(), "vendor": set()}
-
-        client_id = self.request.client_id
-        ids = [p.id for p in parties]
-        customer_ids = set(
-            PaymentIn.objects.filter(
-                client_id=client_id, party_id__in=ids, payment_type="WITH_BILL",
-                status="Active", deleted_at__isnull=True,
-            ).values_list("party_id", flat=True)
-        ) | set(
-            SalesReturn.objects.filter(
-                client_id=client_id, party_id__in=ids, status="Posted",
-                deleted_at__isnull=True, is_split_adjustment=False,
-            ).values_list("party_id", flat=True)
-        )
-        vendor_ids = set(
-            PaymentOut.objects.filter(
-                client_id=client_id, party_id__in=ids, status="Active", deleted_at__isnull=True,
-            ).values_list("party_id", flat=True)
-        ) | set(
-            VendorAdvance.objects.filter(
-                client_id=client_id, party_id__in=ids, deleted_at__isnull=True,
-            ).exclude(status__in=["Cancelled", "Reconciled"]).values_list("party_id", flat=True)
-        )
-        from apps.accounting.services import _party_opening_balance
-
-        for p in parties:
-            signed = _party_opening_balance(p)
-            if signed < 0:
-                customer_ids.add(p.id)
-            if signed > 0:
-                vendor_ids.add(p.id)
-        return {"customer": customer_ids, "vendor": vendor_ids}
+        # Sales/purchase/accounting removed in the CRM-only build:
+        # no credit sources exist, so no party is a candidate.
+        return {"customer": set(), "vendor": set()}
 
     def _prime_party_rows(self, parties):
         """Resolve every row's portal user in one query (see PartySerializer._get_portal_user)."""
@@ -222,25 +184,7 @@ class PartyViewSet(TenantModelViewSet):
                 f"Cannot delete party '{instance.name}' with a non-zero balance ({instance.balance}).",
                 code="PARTY_HAS_BALANCE",
             )
-        try:
-            from apps.sales.models import SalesInvoice, SalesOrder, PaymentIn
-            from apps.purchase.models import PurchaseBill, PurchaseOrder, PaymentOut
-        except ImportError:
-            return  # sales/purchase removed in CRM-only build: no linked transactions
-        client_id = instance.client_id
-        if (
-            SalesInvoice.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PurchaseBill.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PaymentIn.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PaymentOut.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or SalesOrder.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PurchaseOrder.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-        ):
-            from apps.core.exceptions import Conflict
-            raise Conflict(
-                f"Cannot delete party '{instance.name}' because linked transactions exist.",
-                code="PARTY_HAS_TRANSACTIONS",
-            )
+        return
 
     def perform_create(self, serializer):
         # The server owns the party code (api.md §1.7): the client must never
@@ -249,15 +193,10 @@ class PartyViewSet(TenantModelViewSet):
         if not code or str(code).startswith("PARTY-"):
             series = "VEND" if serializer.validated_data.get("type") == "Vendor" else "CUST"
             serializer.validated_data["code"] = allocate_number(
-                self.request.user.client, series
+                self.get_client_id(), series
             )
         party_owner.apply_owner_rules(serializer, self.request.user)
         party = serializer.save(**self.create_defaults())
-        try:
-            from apps.accounting.services import recalculate_party_balance
-            recalculate_party_balance(self.request.client_id, party)
-        except ImportError:
-            pass  # accounting removed in CRM-only build: balance stays as stored
         party.refresh_from_db()
         # Mirror the master address into the address book (never the reverse).
         party_addresses.sync_party_mirror_addresses(party, user=self.request.user)
@@ -266,11 +205,6 @@ class PartyViewSet(TenantModelViewSet):
     def perform_update(self, serializer):
         party_owner.apply_owner_rules(serializer, self.request.user, instance=serializer.instance)
         party = serializer.save(**self.create_defaults())
-        try:
-            from apps.accounting.services import recalculate_party_balance
-            recalculate_party_balance(self.request.client_id, party)
-        except ImportError:
-            pass  # accounting removed in CRM-only build: balance stays as stored
         party.refresh_from_db()
         # Mirror the master address into the address book (never the reverse).
         party_addresses.sync_party_mirror_addresses(party, user=self.request.user)
@@ -330,531 +264,6 @@ class PartyViewSet(TenantModelViewSet):
             "userId": str(user.id),
             "email": user.email,
         })
-
-    @action(detail=True, methods=["get"])
-    def ledger(self, request, pk=None):
-        """``GET /parties/{id}/ledger/`` -- replaces getCustomerLedger / getVendorLedger."""
-        from apps.accounting.services import party_ledger
-
-        self.get_object()
-        return Response(
-            party_ledger(
-                request.client_id,
-                pk,
-                date_from=request.query_params.get("date_from"),
-                date_to=request.query_params.get("date_to"),
-            )
-        )
-
-    @action(detail=True, methods=["get"])
-    def summary(self, request, pk=None):
-        """``GET /parties/{id}/summary/`` -- the Customer / Vendor 360 drawer."""
-        party = self.get_object()
-
-        if party.type == "Vendor":
-            from apps.purchase.models import PaymentOut, PurchaseBill, PurchaseOrder
-            from apps.purchase import services as purchase_services
-
-            orders = PurchaseOrder.objects.filter(
-                client_id=request.client_id, party=party, deleted_at__isnull=True
-            ).exclude(status="Cancelled")
-            bills = PurchaseBill.objects.filter(
-                client_id=request.client_id, party=party, deleted_at__isnull=True
-            ).exclude(status__in=["Cancelled", "Draft"])
-
-            bill_rows = bills.aggregate(
-                lifetime=money_sum("total"), paid=money_sum("amount_paid"), count=Count("id")
-            )
-            payments_out = PaymentOut.objects.filter(
-                client_id=request.client_id, party=party, status="Active", deleted_at__isnull=True
-            )
-            total_disbursed = payments_out.aggregate(s=money_sum("amount"))["s"] or Decimal("0")
-            bill_list = list(bills)
-            total_outstanding = round2(sum((b.balance_due for b in bill_list), ZERO))
-            open_bills_count = sum(1 for b in bill_list if b.balance_due > Decimal("0.01"))
-            adv_info = purchase_services.vendor_advance_balance(request.client_id, party.id)
-
-            last_order = orders.order_by("-doc_date").values_list("doc_date", flat=True).first()
-            last_bill = bills.order_by("-doc_date").values_list("doc_date", flat=True).first()
-
-            return Response(
-                {
-                    "partyId": str(party.id),
-                    "name": party.name,
-                    "balance": round2(party.balance),
-                    "availableCredit": adv_info["advanceBalance"],
-                    "creditLimit": round2(party.credit_limit) if party.credit_limit else None,
-                    "outstanding": total_outstanding,
-                    "lifetimeValue": round2(bill_rows["lifetime"]),
-                    "formalAmountReceived": total_disbursed,
-                    "cashAmountReceived": Decimal("0"),
-                    "totalReceived": total_disbursed,
-                    "openOrders": orders.exclude(status__in=["Completed", "Cancelled"]).count(),
-                    "openInvoices": open_bills_count,
-                    "totalInvoices": bill_rows["count"],
-                    "lastOrderDate": last_order,
-                    "lastInvoiceDate": last_bill,
-                    "unallocatedAdvance": adv_info["advanceBalance"],
-                    "pmsAdvancePaymentPercentage": float(party.pms_advance_payment_percentage or 0),
-                }
-            )
-
-        from apps.sales.models import PaymentIn, SalesInvoice, SalesOrder
-
-        orders = SalesOrder.objects.filter(
-            client_id=request.client_id, party=party, deleted_at__isnull=True
-        ).exclude(stage="Cancelled")
-        invoices = SalesInvoice.objects.filter(
-            client_id=request.client_id, party=party, deleted_at__isnull=True
-        ).exclude(status__in=["Cancelled", "Draft"])
-
-        invoice_rows = invoices.aggregate(
-            lifetime=money_sum("total"), paid=money_sum("amount_paid"), count=Count("id")
-        )
-        from apps.sales.models import CashPaymentReceipt
-
-        formal_received = PaymentIn.objects.filter(
-            client_id=request.client_id, party=party, status="Active", deleted_at__isnull=True
-        ).exclude(payment_type="WITHOUT_BILL").aggregate(s=money_sum("amount"))["s"] or Decimal("0")
-
-        cash_received = CashPaymentReceipt.objects.filter(
-            client_id=request.client_id, party=party, deleted_at__isnull=True
-        ).exclude(status__in=["CANCELLED", "VOIDED"]).aggregate(s=money_sum("amount"))["s"] or Decimal("0")
-
-        total_received = round2(formal_received + cash_received)
-
-        invoice_list = list(invoices)
-        total_outstanding = round2(sum((inv.balance_due for inv in invoice_list), ZERO))
-        open_invoices_count = sum(1 for inv in invoice_list if inv.balance_due > Decimal("0.01"))
-
-        advance = PaymentIn.objects.filter(
-            client_id=request.client_id, party=party, status="Active", deleted_at__isnull=True
-        ).aggregate(
-            amount=money_sum("amount"), allocated=money_sum("allocated_amount")
-        )
-
-        last_order = orders.order_by("-doc_date").values_list("doc_date", flat=True).first()
-        last_invoice = (
-            invoices.order_by("-doc_date").values_list("doc_date", flat=True).first()
-        )
-
-        from apps.sales.services import get_party_available_credit
-        available_credit = get_party_available_credit(request.client_id, party.id)
-
-        return Response(
-            {
-                "partyId": str(party.id),
-                "name": party.name,
-                "balance": round2(party.balance),
-                "availableCredit": available_credit,
-                "creditLimit": round2(party.credit_limit) if party.credit_limit else None,
-                "outstanding": total_outstanding,
-                "lifetimeValue": round2(invoice_rows["lifetime"]),
-                "formalAmountReceived": round2(formal_received),
-                "cashAmountReceived": round2(cash_received),
-                "totalReceived": total_received,
-                "openOrders": orders.exclude(stage__in=["Invoiced", "Delivered"]).count(),
-                "openInvoices": open_invoices_count,
-                "totalInvoices": invoice_rows["count"],
-                "lastOrderDate": last_order,
-                "lastInvoiceDate": last_invoice,
-                "unallocatedAdvance": round2(
-                    max(advance["amount"] - advance["allocated"], ZERO)
-                ),
-                "pmsAdvancePaymentPercentage": float(party.pms_advance_payment_percentage or 0),
-            }
-        )
-
-    @action(detail=True, methods=["get"], url_path="available-credit")
-    def available_credit(self, request, pk=None):
-        """``GET /parties/{id}/available-credit/`` -- detailed available credit sources."""
-        from apps.sales.services import get_party_available_credit, get_party_available_credit_sources
-        party = self.get_object()
-        sources = get_party_available_credit_sources(request.client_id, party.id)
-        total = get_party_available_credit(request.client_id, party.id)
-        clean_sources = [
-            {
-                "type": s["type"],
-                "sourceId": str(s["id"]),
-                "reference": s["reference"],
-                "docDate": s["date"],
-                "originalCredit": s["original_credit"],
-                "allocatedCredit": s["allocated_credit"],
-                "unusedCredit": s["unused_credit"],
-            }
-            for s in sources
-        ]
-        return Response({
-            "partyId": str(party.id),
-            "partyName": party.name,
-            "availableCredit": total,
-            "sources": clean_sources,
-        })
-
-    @action(detail=True, methods=["post"], url_path="record-funds")
-    @transaction.atomic
-    def record_funds(self, request, pk=None):
-        """Record dual-stream funds (Formal With-Bill and/or Cash Without-Bill)."""
-        from apps.sales.models import CashPaymentReceipt, PaymentIn, SalesInvoice
-        from apps.sales import services as sales_services
-        from apps.core.numbering import allocate_number
-        from apps.accounting.models import BankAccount
-        from apps.accounting import services as acct_services
-        from django.utils import timezone
-
-        party = self.get_object()
-
-        is_vendor = (
-            party.type == "Vendor"
-            or request.data.get("fundType") == "vendor"
-            or request.data.get("direction") == "out"
-        )
-
-        raw_formal = request.data.get("formalAmount")
-        raw_cash = request.data.get("cashAmount")
-
-        try:
-            formal_amount = Decimal(str(raw_formal or "0.00"))
-        except (ValueError, TypeError, Exception):
-            raise ValidationFailed("Invalid formal amount.", field_errors={"formalAmount": ["Must be a valid decimal number."]})
-
-        try:
-            cash_amount = Decimal(str(raw_cash or "0.00"))
-        except (ValueError, TypeError, Exception):
-            raise ValidationFailed("Invalid cash amount.", field_errors={"cashAmount": ["Must be a valid decimal number."]})
-
-        if formal_amount < Decimal("0.00"):
-            raise ValidationFailed("Formal amount cannot be negative.", field_errors={"formalAmount": ["Cannot be negative."]})
-
-        if cash_amount < Decimal("0.00"):
-            raise ValidationFailed("Cash amount cannot be negative.", field_errors={"cashAmount": ["Cannot be negative."]})
-
-        if formal_amount == Decimal("0.00") and cash_amount == Decimal("0.00"):
-            raise ValidationFailed(
-                "At least one amount (formal or cash) must be greater than zero.",
-                field_errors={"formalAmount": ["Either formal amount or cash amount is required."]}
-            )
-
-        from datetime import date as dt_date, datetime as dt_datetime
-        raw_date = request.data.get("paymentDate")
-        if raw_date:
-            if isinstance(raw_date, str):
-                try:
-                    payment_date = dt_datetime.strptime(raw_date, "%Y-%m-%d").date()
-                except ValueError:
-                    try:
-                        payment_date = dt_datetime.strptime(raw_date, "%d-%m-%Y").date()
-                    except ValueError:
-                        payment_date = timezone.localdate()
-            elif isinstance(raw_date, dt_date):
-                payment_date = raw_date
-            else:
-                payment_date = timezone.localdate()
-        else:
-            payment_date = timezone.localdate()
-        formal_mode = request.data.get("formalMode") or "Bank Transfer"
-        cash_mode = request.data.get("cashMode") or "Cash"
-        formal_ref = request.data.get("formalReference")
-        cash_ref = request.data.get("cashReference")
-        invoice_id = request.data.get("invoiceId") or request.data.get("billId")
-        description = request.data.get("description") or ("Vendor advance payment" if is_vendor else "Party funds deposit")
-        notes = request.data.get("notes") or ""
-
-        auto_allocate = request.data.get("autoAllocate", True)
-        if isinstance(auto_allocate, str):
-            auto_allocate = auto_allocate.lower() in ("true", "1", "yes")
-
-        formal_payment = None
-        cash_receipt = None
-
-        if is_vendor:
-            from apps.purchase.models import PaymentOut, PurchaseBill
-            from apps.purchase import services as purchase_services
-
-            bill = None
-            if invoice_id:
-                bill = PurchaseBill.objects.filter(
-                    pk=invoice_id, client_id=request.client_id, deleted_at__isnull=True
-                ).first()
-                if not bill:
-                    raise NotFound("That purchase bill no longer exists.")
-                if bill.party_id != party.id:
-                    raise ValidationFailed("Purchase bill does not belong to this vendor.")
-
-            formal_allocations = None
-            if formal_amount > Decimal("0.00"):
-                bank_account = (
-                    BankAccount.objects.filter(
-                        client_id=request.client_id, is_default=True, is_active=True, deleted_at__isnull=True
-                    ).first()
-                    or BankAccount.objects.filter(
-                        client_id=request.client_id, is_active=True, deleted_at__isnull=True
-                    ).first()
-                    or BankAccount.objects.filter(
-                        client_id=request.client_id, deleted_at__isnull=True
-                    ).first()
-                )
-
-                if bill:
-                    already = round2(purchase_services.allocated_to(request.client_id, "PurchaseBill", bill.id))
-                    bill_due = max(ZERO, round2(Decimal(bill.total) - already))
-                    target_alloc = min(formal_amount, bill_due)
-                    if target_alloc > Decimal("0.00"):
-                        formal_allocations = [{"billId": bill.id, "amount": target_alloc}]
-                    else:
-                        formal_allocations = []
-                elif auto_allocate:
-                    open_bills = PurchaseBill.objects.filter(
-                        client_id=request.client_id, party=party, deleted_at__isnull=True
-                    ).exclude(status__in=["Cancelled", "Draft", "Paid"]).order_by("doc_date", "created_at")
-                    formal_allocations = []
-                    rem = formal_amount
-                    for b in open_bills:
-                        if rem <= Decimal("0.00"):
-                            break
-                        already = round2(purchase_services.allocated_to(request.client_id, "PurchaseBill", b.id))
-                        due = max(ZERO, round2(Decimal(b.total) - already))
-                        if due > Decimal("0.01"):
-                            alloc_amt = min(rem, due)
-                            formal_allocations.append({"billId": b.id, "amount": alloc_amt})
-                            rem -= alloc_amt
-
-                formal_payment = purchase_services.record_payment_out(
-                    client=request.user.client,
-                    party=party,
-                    amount=formal_amount,
-                    payment_date=payment_date,
-                    mode=formal_mode,
-                    bank_account=bank_account,
-                    reference_number=formal_ref,
-                    bill=bill if (bill and not formal_allocations) else None,
-                    allocations=formal_allocations,
-                    notes=notes or description,
-                    user=request.user,
-                )
-
-            if cash_amount > Decimal("0.00"):
-                cash_receipt = purchase_services.record_payment_out(
-                    client=request.user.client,
-                    party=party,
-                    amount=cash_amount,
-                    payment_date=payment_date,
-                    mode="Cash",
-                    bank_account=None,
-                    reference_number=cash_ref,
-                    bill=bill if (bill and not formal_allocations) else None,
-                    notes=notes or description,
-                    user=request.user,
-                )
-
-            party.refresh_from_db()
-            acct_services.recalculate_party_balance(request.client_id, party)
-            party.refresh_from_db()
-
-            adv_info = purchase_services.vendor_advance_balance(request.client_id, party.id)
-            available_credit = adv_info["advanceBalance"]
-
-            open_docs_due = round2(sum(
-                (b.balance_due for b in PurchaseBill.objects.filter(
-                    client_id=request.client_id, party=party, deleted_at__isnull=True
-                ).exclude(status__in=["Cancelled", "Draft"])),
-                ZERO,
-            ))
-        else:
-            invoice = None
-            if invoice_id:
-                invoice = SalesInvoice.objects.filter(
-                    pk=invoice_id, client_id=request.client_id, deleted_at__isnull=True
-                ).first()
-                if not invoice:
-                    raise NotFound("That invoice no longer exists.")
-                if invoice.party_id != party.id:
-                    raise ValidationFailed("Invoice does not belong to this party.")
-
-            formal_allocations = None
-            if formal_amount > Decimal("0.00"):
-                bank_account = BankAccount.objects.filter(
-                    client_id=request.client_id, is_default=True, deleted_at__isnull=True
-                ).first()
-
-                if invoice:
-                    target_alloc = min(formal_amount, invoice.balance_due)
-                    if target_alloc > Decimal("0.00"):
-                        formal_allocations = [{"invoiceId": invoice.id, "amount": target_alloc}]
-                    else:
-                        formal_allocations = []
-                elif auto_allocate:
-                    open_invs = SalesInvoice.objects.filter(
-                        client_id=request.client_id, party=party, deleted_at__isnull=True
-                    ).exclude(status__in=["Cancelled", "Draft"]).order_by("doc_date", "created_at")
-                    formal_allocations = []
-                    rem = formal_amount
-                    for inv in open_invs:
-                        if rem <= Decimal("0.00"):
-                            break
-                        due = inv.balance_due
-                        if due > Decimal("0.01"):
-                            alloc_amt = min(rem, due)
-                            formal_allocations.append({"invoiceId": inv.id, "amount": alloc_amt})
-                            rem -= alloc_amt
-
-                formal_payment = sales_services.record_payment_in(
-                    client=request.user.client,
-                    party=party,
-                    amount=formal_amount,
-                    payment_date=payment_date,
-                    mode=formal_mode,
-                    payment_type="WITH_BILL",
-                    bank_account=bank_account,
-                    reference_number=formal_ref,
-                    description=description,
-                    notes=notes,
-                    invoice=invoice if (invoice and not formal_allocations) else None,
-                    allocations=formal_allocations,
-                    user=request.user,
-                )
-
-            if cash_amount > Decimal("0.00"):
-                cash_payment = sales_services.record_payment_in(
-                    client=request.user.client,
-                    party=party,
-                    amount=cash_amount,
-                    payment_date=payment_date,
-                    mode=cash_mode,
-                    payment_type="WITHOUT_BILL",
-                    reference_number=cash_ref,
-                    description=description or "Without-Bill Cash Payment",
-                    notes=notes,
-                    invoice=invoice,
-                    user=request.user,
-                )
-                cash_receipt = (
-                    getattr(cash_payment, "cash_receipt", None)
-                    or CashPaymentReceipt.objects.filter(payment=cash_payment).first()
-                )
-
-            party.refresh_from_db()
-            acct_services.recalculate_party_balance(request.client_id, party)
-            party.refresh_from_db()
-
-            from apps.sales.services import get_party_available_credit
-            available_credit = get_party_available_credit(request.client_id, party.id)
-
-            open_docs_due = round2(sum(
-                (inv.balance_due for inv in SalesInvoice.objects.filter(
-                    client_id=request.client_id, party=party, deleted_at__isnull=True
-                ).exclude(status__in=["Cancelled", "Draft"])),
-                ZERO,
-            ))
-
-        formal_data = None
-        if formal_payment:
-            formal_data = {
-                "id": str(formal_payment.id),
-                "paymentNumber": formal_payment.payment_number,
-                "amount": float(formal_payment.amount),
-                "mode": formal_payment.mode,
-                "referenceNumber": formal_payment.reference_number,
-                "paymentDate": str(formal_payment.payment_date),
-                "vendorId": str(party.id) if is_vendor else None,
-                "partyId": str(party.id),
-                "customerId": str(party.id) if not is_vendor else None,
-                "vendor": party.name if is_vendor else None,
-                "customer": party.name if not is_vendor else None,
-                "partyName": party.name,
-                "paymentType": "Advance" if (is_vendor and not formal_allocations) else ("WITH_BILL" if not is_vendor else "Final"),
-                "advanceApplied": False,
-                "unallocatedAmount": float(formal_payment.amount) if (is_vendor and not formal_allocations) else 0.0,
-                "allocatedAmount": float(getattr(formal_payment, "allocated_amount", 0) or 0),
-            }
-
-        cash_data = None
-        if cash_receipt:
-            cash_data = {
-                "id": str(cash_receipt.id),
-                "receiptNumber": getattr(cash_receipt, "receipt_number", getattr(cash_receipt, "payment_number", None)),
-                "paymentNumber": getattr(cash_receipt, "payment_number", None),
-                "amount": float(cash_receipt.amount),
-                "mode": cash_receipt.mode,
-                "referenceNumber": cash_receipt.reference_number,
-                "paymentDate": str(cash_receipt.payment_date),
-                "vendorId": str(party.id) if is_vendor else None,
-                "partyId": str(party.id),
-                "customerId": str(party.id) if not is_vendor else None,
-                "vendor": party.name if is_vendor else None,
-                "customer": party.name if not is_vendor else None,
-                "partyName": party.name,
-                "paymentType": "Advance" if (is_vendor and not formal_allocations) else "WITHOUT_BILL",
-                "advanceApplied": False,
-                "unallocatedAmount": float(cash_receipt.amount) if (is_vendor and not formal_allocations) else 0.0,
-            }
-
-        total_recorded = round2(formal_amount + cash_amount)
-
-        return Response(
-            {
-                "partyId": str(party.id),
-                "partyName": party.name,
-                "partyType": party.type,
-                "currentBalance": float(party.balance),
-                "balance": float(party.balance),
-                "remainingDue": float(open_docs_due),
-                "availableCredit": float(available_credit),
-                "formalPayment": formal_data,
-                "cashPayment": cash_data,
-                "totalRecorded": float(total_recorded),
-            },
-            status=status.HTTP_201_CREATED,
-        )
-
-    @action(detail=True, methods=["get"])
-    def documents(self, request, pk=None):
-        """``GET /parties/{id}/documents/`` -- every document referencing the
-        party, newest first. Replaces ``RelatedDocumentsCard``'s scan of the
-        whole context (api-integration.md §9.1.3)."""
-        from apps.purchase.models import PaymentOut, PurchaseBill, PurchaseOrder, VendorAdvance
-        from apps.sales.models import (
-            CashPaymentReceipt,
-            DeliveryChallan,
-            PaymentIn,
-            Quotation,
-            SalesInvoice,
-            SalesOrder,
-        )
-
-        self.get_object()
-        rows = []
-        sources = [
-            ("Quotation", Quotation, "quotation_number", "status", "doc_date"),
-            ("SalesOrder", SalesOrder, "order_number", "stage", "doc_date"),
-            ("DeliveryChallan", DeliveryChallan, "challan_number", "status", "doc_date"),
-            ("SalesInvoice", SalesInvoice, "invoice_number", "status", "doc_date"),
-            ("PurchaseOrder", PurchaseOrder, "po_number", "status", "doc_date"),
-            ("PurchaseBill", PurchaseBill, "bill_number", "status", "doc_date"),
-            ("PaymentIn", PaymentIn, "payment_number", "status", "payment_date"),
-            ("PaymentOut", PaymentOut, "payment_number", "status", "payment_date"),
-            ("VendorAdvance", VendorAdvance, "advance_number", "status", "advance_date"),
-            ("CashPaymentReceipt", CashPaymentReceipt, "receipt_number", "status", "payment_date"),
-        ]
-        for label, model, number_field, status_field, date_field in sources:
-            for row in model.objects.filter(
-                client_id=request.client_id, party_id=pk, deleted_at__isnull=True
-            ).order_by(f"-{date_field}")[:50]:
-                amount_val = getattr(row, "total", None)
-                if amount_val is None:
-                    amount_val = getattr(row, "amount", Decimal("0"))
-                rows.append(
-                    {
-                        "documentType": label,
-                        "id": str(row.id),
-                        "number": getattr(row, number_field),
-                        "date": getattr(row, date_field),
-                        "status": getattr(row, status_field),
-                        "total": round2(amount_val),
-                    }
-                )
-        rows.sort(key=lambda row: (row["date"] is None, row["date"]), reverse=True)
-        return Response(envelope(rows))
 
     @action(detail=True, methods=["get", "post"], url_path="contacts")
     def contacts(self, request, pk=None):
@@ -1009,6 +418,7 @@ class PartyViewSet(TenantModelViewSet):
 # Items (api.md §4.2)
 # ---------------------------------------------------------------------------
 class ItemViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Item.objects.select_related("category", "vendor", "default_location", "image_file")
     serializer_class = ItemSerializer
     audit_entity_type = "Item"
@@ -1087,29 +497,10 @@ class ItemViewSet(TenantModelViewSet):
     def get_aggregates(self, queryset):
         """KPI tiles computed in the database, never by fetching rows (db.md §15)."""
         rows = queryset.aggregate(total=Count("id"))
-        try:
-            from apps.inventory.models import StockBalance
-        except ImportError:
-            return {
-                "totalItems": rows["total"],
-                "totalOnHand": Decimal("0.0000"),
-                "inventoryValue": Decimal("0.00"),
-            }
-        balances = StockBalance.objects.filter(
-            client_id=self.get_client_id(),
-            item__in=queryset.values("id"),
-            deleted_at__isnull=True,
-        ).aggregate(
-            onHand=Coalesce(
-                Sum("on_hand"), Value(Decimal("0.0000")),
-                output_field=DecimalField(max_digits=18, decimal_places=4),
-            ),
-            value=money_sum("inward_value"),
-        )
         return {
             "totalItems": rows["total"],
-            "totalOnHand": balances["onHand"],
-            "inventoryValue": balances["value"],
+            "totalOnHand": Decimal("0.0000"),
+            "inventoryValue": Decimal("0.00"),
         }
 
     def perform_create(self, serializer):
@@ -1241,41 +632,8 @@ class ItemViewSet(TenantModelViewSet):
             )
 
     def check_delete_allowed(self, item):
-        """api.md §4.2 -- archiving is blocked if an open document references it."""
-        try:
-            from apps.purchase.models import PurchaseOrderLine
-            from apps.sales.models import SalesOrderLine
-
-            open_sales = SalesOrderLine.objects.filter(
-                item=item, deleted_at__isnull=True
-            ).exclude(sales_order__stage__in=["Invoiced", "Cancelled", "Delivered"]).count()
-            open_purchase = PurchaseOrderLine.objects.filter(
-                item=item, deleted_at__isnull=True
-            ).exclude(purchase_order__status__in=["Received", "Cancelled"]).count()
-
-            if open_sales or open_purchase:
-                raise Conflict(
-                    f"{item.name} is on {open_sales + open_purchase} open document(s).",
-                    code="ITEM_IN_USE",
-                    payload={"openSalesLines": open_sales, "openPurchaseLines": open_purchase},
-                )
-        except ImportError:
-            pass
-
-        try:
-            from apps.inventory.models import StockBalance
-            on_hand_balances = StockBalance.objects.filter(
-                item=item, client_id=item.client_id, deleted_at__isnull=True, on_hand__gt=0
-            )
-            if on_hand_balances.exists():
-                total_on_hand = sum((b.on_hand for b in on_hand_balances), Decimal("0"))
-                raise Conflict(
-                    f"Cannot archive item '{item.name}' because it has {total_on_hand} on-hand stock across {on_hand_balances.count()} location(s). Issue or transfer stock first.",
-                    code="ITEM_HAS_STOCK",
-                    payload={"onHand": str(total_on_hand)},
-                )
-        except ImportError:
-            pass
+        """api.md §4.2 -- sales/purchase/inventory apps removed in CRM-only build."""
+        return
 
     def perform_destroy(self, instance):
         """Masters are archived through ``lifecycle_status``, never removed
@@ -1287,35 +645,15 @@ class ItemViewSet(TenantModelViewSet):
 
     @action(detail=True, methods=["get"])
     def stock(self, request, pk=None):
-        """``GET /inventory/items/{id}/stock/`` -- replaces ``calculateItemStock``."""
-        item = self.get_object()
-        if not stock:
-            return Response({"available": ZERO, "reserved": ZERO, "onHand": ZERO, "byLocation": []})
-        payload = stock.calculate_item_stock(request.client_id, item)
-        payload["byLocation"] = stock.stock_by_location(request.client_id, item.id)
-        # V2 Phase 2 -- derived stock buckets (additive key).
-        from apps.inventory.manufacturing import stock_buckets
-
-        payload["buckets"] = stock_buckets(request.client_id, [item.id]).get(item.id)
-        return Response(payload)
+        """``GET /inventory/items/{id}/stock/`` -- stubbed in CRM-only build."""
+        self.get_object()
+        return Response({"available": ZERO, "reserved": ZERO, "onHand": ZERO, "byLocation": []})
 
     @action(detail=True, methods=["get"])
     def movements(self, request, pk=None):
-        """``GET /inventory/items/{id}/movements/`` -- paged ledger."""
+        """``GET /inventory/items/{id}/movements/`` -- stubbed in CRM-only build."""
         self.get_object()
-        try:
-            from apps.inventory.models import StockMovement
-            from apps.inventory.serializers import StockMovementSerializer
-        except ImportError:
-            return Response(envelope([]))
-
-        queryset = StockMovement.objects.filter(
-            client_id=request.client_id, item_id=pk, deleted_at__isnull=True
-        ).select_related("item", "location").order_by("-movement_date", "-created_at")
-        page = self.paginate_queryset(queryset)
-        return self.get_paginated_response(
-            StockMovementSerializer(page, many=True).data
-        )
+        return Response(envelope([]))
 
     @action(detail=True, methods=["get"], url_path="qc-block")
     def qc_block(self, request, pk=None):
@@ -1961,6 +1299,7 @@ def _import_rows(
 # Item Types and Categories (api.md §4.3, Phase 2)
 # ---------------------------------------------------------------------------
 class ItemTypeViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = ItemType.objects.all()
     serializer_class = ItemTypeSerializer
     audit_entity_type = "ItemType"
@@ -1997,6 +1336,7 @@ class ItemTypeViewSet(TenantModelViewSet):
 
 
 class MaterialGradeViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = MaterialGrade.objects.select_related("material_category")
     serializer_class = MaterialGradeSerializer
     audit_entity_type = "MaterialGrade"
@@ -2037,6 +1377,7 @@ class MaterialGradeViewSet(TenantModelViewSet):
 
 
 class ItemCategoryViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = ItemCategory.objects.prefetch_related("custom_fields").select_related("item_type", "default_unit")
     serializer_class = ItemCategorySerializer
     audit_entity_type = "ItemCategory"
@@ -2110,6 +1451,7 @@ class ItemCategoryViewSet(TenantModelViewSet):
 
 
 class UnitViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Unit.objects.all()
     serializer_class = UnitSerializer
     audit_entity_type = "Unit"
@@ -2122,6 +1464,7 @@ class UnitViewSet(TenantModelViewSet):
 
 
 class LocationViewSet(TenantModelViewSet):
+    required_feature = "parties_products"
     queryset = Location.objects.select_related("parent")
     serializer_class = LocationSerializer
     audit_entity_type = "Location"
@@ -2134,20 +1477,7 @@ class LocationViewSet(TenantModelViewSet):
     filter_map = {"type": "type", "isActive": "is_active"}
 
     def check_delete_allowed(self, location):
-        try:
-            from apps.inventory.models import StockBalance
-        except ImportError:
-            return
-        on_hand_balances = StockBalance.objects.filter(
-            location=location, client_id=location.client_id, deleted_at__isnull=True, on_hand__gt=0
-        )
-        if on_hand_balances.exists():
-            total_on_hand = sum((b.on_hand for b in on_hand_balances), Decimal("0"))
-            raise Conflict(
-                f"Cannot delete/archive location '{location.name}' because it holds {total_on_hand} on-hand stock across {on_hand_balances.count()} item(s). Transfer stock to another location first.",
-                code="LOCATION_HAS_STOCK",
-                payload={"onHand": str(total_on_hand)},
-            )
+        return
 
     def perform_destroy(self, instance):
         self.check_delete_allowed(instance)

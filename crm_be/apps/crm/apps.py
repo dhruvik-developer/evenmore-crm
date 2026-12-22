@@ -9,3 +9,6 @@ class CrmConfig(AppConfig):
 
     def ready(self):
         from . import signals  # noqa: F401 -- connects the Deals pipeline hooks
+        from .integrations.scheduler import start_lead_sync_scheduler
+
+        start_lead_sync_scheduler()

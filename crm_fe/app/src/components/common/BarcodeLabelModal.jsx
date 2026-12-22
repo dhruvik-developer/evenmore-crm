@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import { toPng } from 'html-to-image';
 import { useERP } from '../../context/ERPContext';
 import { downloadElementAsPdf } from '../../services/exportUtils';
+import { formatTenantAmount } from '../../utils/currencyUtils';
 
 /**
  * High-definition Code 39 SVG Barcode Generator.
@@ -389,7 +390,7 @@ export const BarcodeLabelModal = ({
                 </div>
                 <div className="flex items-center gap-1">
                   <span className="text-slate-500 font-semibold text-[10px] uppercase">MRP:</span>
-                  <span className="text-emerald-800">₹{price.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="text-emerald-800">{formatTenantAmount(price, { minDecimals: 2, maxDecimals: 2, space: false })}</span>
                 </div>
               </div>
             )}

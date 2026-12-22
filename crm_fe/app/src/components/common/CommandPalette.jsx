@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { backdropVariants, modalVariants } from '../ui/motionPresets';
 import { useERP } from '../../context/ERPContext';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath, canUseDashboard } from '../../utils/navAccess';
 import { Search, ShoppingCart, Truck, ReceiptIndianRupee as Receipt, Package, Users, Building2, FileSpreadsheet, ArrowRight, BarChart3, X, Layers, Sparkles, UserPlus, CheckSquare, Loader2, } from 'lucide-react';
 import { globalSearch } from '../../services/platformService';
+import { formatTenantAmount } from '../../utils/currencyUtils';
 /** What the palette searches while it is closed: nothing. */
 const NO_RECORDS = { items: [] };
 /**
@@ -18,19 +21,39 @@ const SERVER_RESULT_STYLE = {
     lead: { icon: UserPlus, category: 'Leads' },
     task: { icon: CheckSquare, category: 'Tasks' },
 };
-export const CommandPalette = ({ isOpen, onClose }) => {
+export const CommandPalette = ({ isOpen, onClose }) => (
+    <AnimatePresence>
+      {isOpen && <CommandPaletteInner isOpen={isOpen} onClose={onClose} />}
+    </AnimatePresence>
+);
+
+const CommandPaletteInner = ({ isOpen, onClose }) => {
     const navigate = useNavigate();
     const currentUser = useAppStore((s) => s.currentUser);
     const grantedPermissions = useAppStore((s) => s.permissions);
+    const planFeatures = useAppStore((s) => s.planFeatures);
     // The palette is mounted on every screen but searches only once it is open,
     // and reading a collection is what loads it — so the collections it
     // searches locally are pulled on the first Ctrl+K, not on every page.
     // Parties, purchase documents, leads and tasks come from `/search/`.
     const erp = useERP();
     const { items } = isOpen ? erp : NO_RECORDS;
-    const [query, setQuery] = useState('');
+    const globalSearchText = useAppStore((s) => s.globalSearch);
+    const setGlobalSearchText = useAppStore((s) => s.setGlobalSearch);
+    const [query, setQuery] = useState(() => globalSearchText || '');
     const [serverResults, setServerResults] = useState([]);
     const [serverLoading, setServerLoading] = useState(false);
+
+    useEffect(() => {
+        if (isOpen && globalSearchText) {
+            setQuery(globalSearchText);
+        }
+    }, [isOpen, globalSearchText]);
+
+    const handleClose = () => {
+        setGlobalSearchText?.('');
+        onClose?.();
+    };
     // Server search, debounced; a newer query aborts the one in flight.
     useEffect(() => {
         const q = query.trim();
@@ -64,25 +87,16 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             setSelectedIndex(0);
         }
     }, [isOpen]);
-    // Global keydown for Ctrl+K
+    // Global keydown for Escape
     useEffect(() => {
         const handleKeyDown = (e) => {
-            if ((e.ctrlKey || e.metaKey) && String(e.key ?? '').toLowerCase() === 'k') {
-                e.preventDefault();
-                if (isOpen)
-                    onClose();
-                else
-                    onClose(); // parent handles toggle if bound
-            }
-            if (e.key === 'Escape' && isOpen) {
+            if (e.key === 'Escape') {
                 onClose();
             }
         };
         window.addEventListener('keydown', handleKeyDown);
         return () => window.removeEventListener('keydown', handleKeyDown);
-    }, [isOpen, onClose]);
-    if (!isOpen)
-        return null;
+    }, [onClose]);
     const cleanQuery = query.trim().toLowerCase();
     // Search results grouping
     const navigationItems = [
@@ -93,14 +107,14 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         { label: 'Deals', path: '/crm/deals', icon: Layers, category: 'Navigation' },
         { label: 'Contracts', path: '/crm/contracts', icon: FileSpreadsheet, category: 'Navigation' },
         { label: 'User Tracking', path: '/crm/user-allocation', icon: Users, category: 'Navigation' },
-        { label: 'CRM System Setup', path: '/crm/system-setup', icon: Layers, category: 'Navigation' },
+        { label: 'Lead Stage Tasks & Setup', path: '/crm/leads/stage-tasks', icon: Layers, category: 'Navigation' },
         { label: 'Parties Directory', path: '/parties', icon: Building2, category: 'Navigation' },
         { label: 'Product Inventory', path: '/products', icon: Package, category: 'Navigation' },
         { label: 'Administration Users', path: '/administration/users', icon: Users, category: 'Navigation' },
         { label: 'Administration Roles', path: '/administration/roles', icon: Users, category: 'Navigation' },
         { label: 'System Settings', path: '/administration/settings', icon: Layers, category: 'Navigation' },
     ].filter((n) => {
-        return canOpenPath(n.path, grantedPermissions, currentUser);
+        return canOpenPath(n.path, grantedPermissions, currentUser, planFeatures);
     }).filter((n) => !cleanQuery || String(n.label ?? '').toLowerCase().includes(cleanQuery));
     const matchedItems = items
         .filter((i) => String(i.name ?? '').toLowerCase().includes(cleanQuery) ||
@@ -109,7 +123,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         .slice(0, 4)
         .map((i) => ({
         label: `[${i.sku}] ${i.name}`,
-        sub: `Stock: ${i.stock || 0} ${i.unit || 'pcs'} • Selling: ₹${i.sellingPrice}`,
+        sub: `Stock: ${i.stock || 0} ${i.unit || 'pcs'} • Selling: ${formatTenantAmount(i.sellingPrice)}`,
         path: '/products',
         icon: Package,
         category: 'Product Inventory',
@@ -118,7 +132,7 @@ export const CommandPalette = ({ isOpen, onClose }) => {
         ...(cleanQuery ? matchedItems : []),
         ...(cleanQuery ? serverResults : []),
         ...navigationItems,
-    ].filter((r) => !r.path || canOpenPath(r.path, grantedPermissions || []));
+    ].filter((r) => !r.path || canOpenPath(r.path, grantedPermissions || [], currentUser, planFeatures));
     const handleSelect = (result) => {
         navigate(result.path);
         onClose();
@@ -139,8 +153,24 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             }
         }
     };
-    return (<div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-2 pt-12 sm:p-4 sm:pt-20 animate-in fade-in duration-150">
-      <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[75vh]">
+    return (<motion.div
+      key="command-palette-backdrop"
+      variants={backdropVariants}
+      initial="hidden"
+      animate="visible"
+      exit="exit"
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-start justify-center p-2 pt-12 sm:p-4 sm:pt-20"
+    >
+      <motion.div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Global Search"
+        variants={modalVariants}
+        initial="hidden"
+        animate="visible"
+        exit="exit"
+        className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[75vh]"
+      >
         {/* Search Bar Input */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-slate-200 bg-slate-50/50">
           <Search className="w-5 h-5 text-blue-600 shrink-0"/>
@@ -208,6 +238,6 @@ export const CommandPalette = ({ isOpen, onClose }) => {
             Global Search
           </span>
         </div>
-      </div>
-    </div>);
+      </motion.div>
+    </motion.div>);
 };

@@ -96,23 +96,14 @@ export default function NotesDrawer({ lead, isOpen, onClose }) {
   const shortName = lead.name && lead.name.length > 22 ? `${lead.name.slice(0, 22)}...` : lead.name;
 
   return (
-    <div className="fixed inset-0 z-[60] flex justify-end bg-slate-900/45 backdrop-blur-sm" onClick={onClose}>
-      <aside
-        className="relative w-full max-w-[min(560px,calc(100%-1.5rem))] h-full bg-white shadow-2xl flex flex-col"
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-2 sm:p-4 bg-slate-900/45 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="relative w-full max-w-[560px] max-h-[85vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label="Lead notes"
       >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close notes"
-          className="absolute -left-4 top-5 w-9 h-9 bg-white rounded-full shadow-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:text-slate-900"
-        >
-          <X size={16} />
-        </button>
-
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-slate-200">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[18px] font-semibold text-slate-900">Notes</span>
@@ -123,14 +114,24 @@ export default function NotesDrawer({ lead, isOpen, onClose }) {
             <Crosshair size={16} className="text-slate-700 shrink-0" />
             <span className="text-[13px] font-semibold text-slate-800 truncate">{lead.name}</span>
           </div>
-          <select
-            value={sortMode}
-            onChange={(e) => setSortMode(e.target.value)}
-            className="h-8 border border-slate-300 rounded-md px-2 text-xs text-slate-600 bg-white outline-none shrink-0"
-          >
-            <option value="last">Recent Last</option>
-            <option value="first">Recent First</option>
-          </select>
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              value={sortMode}
+              onChange={(e) => setSortMode(e.target.value)}
+              className="h-8 border border-slate-300 rounded-md px-2 text-xs text-slate-600 bg-white outline-none shrink-0"
+            >
+              <option value="last">Recent Last</option>
+              <option value="first">Recent First</option>
+            </select>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close notes"
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
@@ -243,7 +244,7 @@ export default function NotesDrawer({ lead, isOpen, onClose }) {
             )}
           </div>
         </div>
-      </aside>
+      </div>
     </div>
   );
 }

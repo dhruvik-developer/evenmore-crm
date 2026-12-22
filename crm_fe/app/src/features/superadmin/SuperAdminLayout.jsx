@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { NavLink, Link, Outlet, useLocation, useNavigate, Navigate } from 'react-router-dom';
 import {
   LayoutGrid,
@@ -7,6 +7,7 @@ import {
   KeyRound,
   Shield,
   Mail,
+  Link2,
   ChevronDown,
   LogOut,
   ExternalLink,
@@ -20,6 +21,7 @@ const NAV_ITEMS = [
   { to: '/superadmin/dashboard', label: 'Dashboard', icon: LayoutGrid },
   { to: '/superadmin/tenants', label: 'Tenants', icon: Users },
   { to: '/superadmin/plans', label: 'Subscription Plans', icon: FileSpreadsheet },
+  { to: '/superadmin/integrations', label: 'Integrations', icon: Link2 },
   { to: '/superadmin/access-control', label: 'Access Control', icon: KeyRound },
   { to: '/superadmin/users', label: 'User Models', icon: Shield },
   { to: '/superadmin/leads', label: 'Leads', icon: Mail },
@@ -33,13 +35,52 @@ export default function SuperAdminLayout() {
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
   const toggleMobileSidebar = useAppStore((s) => s.toggleMobileSidebar);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef(null);
 
-  if (currentUser && !currentUser.isSuperuser) {
-    return <Navigate to="/crm/dashboard" replace />;
-  }
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleClickOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileSidebarOpen, setMobileSidebarOpen]);
 
   const activeItem =
     NAV_ITEMS.find((item) => location.pathname.startsWith(item.to)) || NAV_ITEMS[0];
+
+  useEffect(() => {
+    document.title = `${activeItem.label} · SuperAdmin · Evenmore CRM`;
+  }, [activeItem.label]);
+
+  // After every hook: an early return above a hook changes the hook order
+  // between renders and React throws.
+
+  if (!currentUser) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!currentUser.isSuperuser) {
+    return <Navigate to="/crm/dashboard" replace />;
+  }
 
   const initials = (currentUser?.name || 'Admin')
     .split(' ')
@@ -124,18 +165,29 @@ export default function SuperAdminLayout() {
         <div className="p-3 border-t border-white/10">
           <button
             type="button"
-            onClick={() => navigate('/crm/dashboard')}
+            onClick={() => {
+              const activeTenant = useAppStore.getState().tenant;
+              if (activeTenant?.status === 'Suspended' || activeTenant?.status === 'Cancelled') {
+                useAppStore.getState().showToast?.(`Active workspace "${activeTenant.name}" is ${activeTenant.status}. Activate it or switch to an active tenant first.`, 'error');
+                return;
+              }
+              navigate('/crm/dashboard');
+            }}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-blue-100 bg-white/10 hover:bg-white/15 transition-colors cursor-pointer"
           >
-            <ExternalLink size={14} />
-            Switch to CRM Workspace
+            <ExternalLink size={14} className="shrink-0" />
+            <span className="truncate">
+              {useAppStore.getState().tenant?.name
+                ? `Open ${useAppStore.getState().tenant.name}`
+                : 'Switch to CRM Workspace'}
+            </span>
           </button>
         </div>
       </aside>
 
       {/* Main Content Area */}
       <div className="main-col">
-        <header className="topbar flex items-center justify-between px-5">
+        <header className="topbar flex items-center justify-between px-3 sm:px-5">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -152,10 +204,12 @@ export default function SuperAdminLayout() {
             </div>
           </div>
 
-          <div className="relative">
+          <div className="relative" ref={menuRef}>
             <button
               type="button"
               onClick={() => setMenuOpen((o) => !o)}
+              aria-expanded={menuOpen}
+              aria-haspopup="menu"
               className="flex items-center gap-2 rounded-full border border-border bg-card hover:bg-card-hover pl-1.5 pr-2.5 py-1 cursor-pointer transition-colors"
             >
               <span className="w-7 h-7 rounded-full bg-primary text-white font-bold text-xs flex items-center justify-center">
@@ -168,12 +222,7 @@ export default function SuperAdminLayout() {
             </button>
 
             {menuOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setMenuOpen(false)}
-                />
-                <div className="absolute right-0 mt-2 w-56 bg-card rounded-xl shadow-popover border border-border py-2 z-40 text-text">
+              <div className="absolute right-0 mt-2 w-56 bg-card rounded-xl shadow-popover border border-border py-2 z-40 text-text">
                   <div className="px-4 py-2 border-b border-border-subtle">
                     <div className="text-xs font-bold text-text truncate">
                       {currentUser?.name || 'Super Admin'}
@@ -202,12 +251,11 @@ export default function SuperAdminLayout() {
                     Sign Out
                   </button>
                 </div>
-              </>
             )}
           </div>
         </header>
 
-        <main className="content pb-20">
+        <main className="content">
           <Outlet />
         </main>
       </div>

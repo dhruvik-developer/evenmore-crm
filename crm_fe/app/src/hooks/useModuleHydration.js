@@ -25,10 +25,14 @@ import {
 } from '../services/lazyModules';
 import { useAppStore } from '../stores/appStore';
 import { useCrmStore } from '../stores/crmStore';
+import { useDepartmentStore } from '../stores/departmentStore';
+import { useLeadDetailStore } from '../stores/leadDetailStore';
 
 /** Every store that owns server data, for the sign-out sweep. */
 const MODULE_STORES = [
   useCrmStore,
+  useDepartmentStore,
+  useLeadDetailStore,
 ];
 
 /** Run when the browser is next idle, so it never competes with the first paint. */

@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowLeft,
   AtSign,
@@ -11,7 +12,6 @@ import {
   CircleDot,
   Coins,
   Copy,
-  Eye,
   FileText,
   Globe,
   GripVertical,
@@ -317,7 +317,6 @@ export default function LeadFormBuilder({
   onRemoveSection,
   onUpdateSectionTitle,
   onDuplicateSection,
-  onPreview,
   onSaveAndOpen,
   saveSuccess = false,
   formTitle = "Lead Form Builder",
@@ -460,14 +459,6 @@ export default function LeadFormBuilder({
                   Return to Lead Form
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onPreview}
-                className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 cursor-pointer"
-              >
-                <Eye size={15} className="text-slate-500" />
-                Preview
-              </button>
               <button
                 type="button"
                 onClick={onSaveAndOpen}
@@ -630,7 +621,7 @@ export default function LeadFormBuilder({
             <div>
               <h3 className="text-sm font-bold text-slate-900 tracking-tight">Form Layout</h3>
               <p className="text-xs text-slate-500 mt-0.5">
-                Click any field from the left panel to add it into the selected section.
+                Click any field from the field palette to add it into the selected section.
               </p>
             </div>
             <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
@@ -1066,11 +1057,12 @@ export default function LeadFormBuilder({
         </div>
       )}
 
-      {saveSuccess && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 px-4 py-3 bg-emerald-600 text-white rounded-xl shadow-xl text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200">
+      {saveSuccess && createPortal(
+        <div className="fixed bottom-6 right-6 z-[2147483000] flex items-center gap-2.5 px-4 py-3 bg-emerald-600 text-white rounded-xl shadow-xl text-xs font-semibold animate-in fade-in slide-in-from-bottom-3 duration-200 pointer-events-auto">
           <CheckCircle2 size={16} />
           <span>Form layout saved successfully!</span>
-        </div>
+        </div>,
+        document.body
       )}
     </section>
   );

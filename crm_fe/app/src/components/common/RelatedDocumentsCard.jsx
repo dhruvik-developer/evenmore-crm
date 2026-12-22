@@ -1,6 +1,8 @@
 import React from 'react';
 import { FileText, Truck, IndianRupee, ArrowUpRight, CheckCircle, Clock } from 'lucide-react';
+import { formatCurrency } from '../../utils/currencyUtils';
 export const RelatedDocumentsCard = ({ documents, title = 'Connected Transaction Documents', }) => {
+    const activeCurrency = (typeof localStorage !== 'undefined' && localStorage.getItem('evenmore_currency')) || 'INR (₹)';
     const getIcon = (type) => {
         switch (type) {
             case 'Delivery Challan':
@@ -46,7 +48,7 @@ export const RelatedDocumentsCard = ({ documents, title = 'Connected Transaction
               <div className="text-right flex items-center gap-3">
                 {doc.amount != null && (<div>
                     <span className="text-xs font-mono font-bold text-slate-900">
-                      ₹{(Number(doc.amount) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      {formatCurrency(Number(doc.amount) || 0, activeCurrency, { minimumFractionDigits: 2 })}
                     </span>
                     {doc.status && (<p className="text-[11px] font-medium text-slate-500 flex items-center justify-end gap-1">
                         {String(doc.status ?? '').toLowerCase() === 'paid' || String(doc.status ?? '').toLowerCase() === 'delivered' ? (<CheckCircle className="w-3 h-3 text-emerald-500 inline"/>) : (<Clock className="w-3 h-3 text-amber-500 inline"/>)}

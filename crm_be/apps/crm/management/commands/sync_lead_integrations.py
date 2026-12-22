@@ -6,10 +6,8 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from apps.accounts.models import Client
-from apps.crm.integrations.base import InboundLeadEvent
-from apps.crm.integrations.registry import get_provider
-from apps.crm.integrations.services import create_crm_lead, process_lead_event, record_inbound_event
-from apps.crm.models import Lead, LeadSourceIntegration, LeadWebhookEvent
+from apps.crm.integrations.services import process_lead_event, sync_integration_leads
+from apps.crm.models import LeadSourceIntegration, LeadWebhookEvent
 
 
 class Command(BaseCommand):
@@ -62,45 +60,13 @@ class Command(BaseCommand):
             self.stdout.write(f"Running backfill across {integ_qs.count()} integration(s) since {since_dt}...")
 
             for integration in integ_qs:
-                provider = get_provider(integration.provider)
-                if not provider:
-                    self.stdout.write(self.style.WARNING(f"Provider {integration.provider} has no registered adapter."))
-                    continue
-
                 self.stdout.write(f"Backfilling {integration.name} (Provider: {integration.provider}, ID: {integration.id})...")
                 try:
-                    leads = provider.backfill(integration, since=since_dt)
-                    self.stdout.write(f"Retrieved {len(leads)} lead(s) from provider.")
-                    ingested = 0
-                    duplicates = 0
-                    for normalized in leads:
-                        # Check idempotency
-                        existing = Lead.objects.filter(
-                            client_id=integration.client_id,
-                            source_provider=normalized.provider,
-                            external_lead_id=normalized.external_lead_id,
-                            deleted_at__isnull=True,
-                        ).first()
-                        if existing:
-                            duplicates += 1
-                            continue
-
-                        # Record inbound event for audit trail
-                        evt = InboundLeadEvent(
-                            external_lead_id=normalized.external_lead_id,
-                            external_account_id=integration.external_account_id,
-                            raw_payload=normalized.raw,
+                    stats = sync_integration_leads(integration, since=since_dt)
+                    self.stdout.write(
+                        self.style.SUCCESS(
+                            f"  -> Retrieved: {stats['fetched']}, Ingested: {stats['ingested']}, Skipped Duplicates: {stats['duplicates']}"
                         )
-                        event_row = record_inbound_event(normalized.provider, evt, integration=integration)
-                        lead = create_crm_lead(integration, normalized)
-                        event_row.lead = lead
-                        event_row.status = "processed"
-                        event_row.processed_at = timezone.now()
-                        event_row.save(update_fields=["lead", "status", "processed_at", "updated_at"])
-                        ingested += 1
-
-                    integration.last_synced_at = timezone.now()
-                    integration.save(update_fields=["last_synced_at", "updated_at"])
-                    self.stdout.write(self.style.SUCCESS(f"  -> Ingested: {ingested}, Skipped Duplicates: {duplicates}"))
+                    )
                 except Exception as exc:
                     self.stdout.write(self.style.ERROR(f"Error backfilling integration {integration.id}: {exc}"))

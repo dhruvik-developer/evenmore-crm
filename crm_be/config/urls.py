@@ -32,6 +32,8 @@ api_v1 = [
     path("inventory/", include("apps.masters.urls_products")),
     # Modules (api.md §9, §11)
     path("crm/", include("apps.crm.urls")),
+    path("chat/", include("apps.chat.urls")),
+    path("hrms/", include("apps.hrms.urls")),
     # Reports and dashboards (api.md §12)
     path("reports/", include(report_urlpatterns)),
     path("dashboard/", include(dashboard_urlpatterns)),
@@ -56,8 +58,9 @@ if settings.DEBUG or getattr(settings, "ENABLE_DOCS", False):
 urlpatterns = [
     path("webhooks/leads/<str:provider>/", LeadWebhookView.as_view(), name="lead-webhook-root"),
     path("api/v1/", include(api_v1)),
-    path("django-admin/", admin.site.urls),
 ]
+if settings.DEBUG or getattr(settings, "ENABLE_DJANGO_ADMIN", False):
+    urlpatterns.append(path("django-admin/", admin.site.urls))
 
 # Uploads are never mounted at MEDIA_URL: they are served only through the
 # signed FileDownloadView, which sets the anti-XSS headers (apps/core/views.py).

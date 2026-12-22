@@ -208,3 +208,9 @@ export function usePresence(userIds = []) {
 
   return useMemo(() => new Set(key ? key.split(',').filter((id) => online.has(id)) : []), [key, online]);
 }
+
+/** Notify other participants in `roomId` that this user is typing. */
+export function emitChatTyping(roomId, isTyping) {
+  if (!roomId || !socket?.connected) return;
+  socket.emit('chat:typing', { roomId, isTyping: Boolean(isTyping) });
+}

@@ -1,20 +1,32 @@
 import { useEffect, useState } from 'react';
 import { adminSync } from '../../../services/adminSync';
+import { useAppStore } from '../../../stores/appStore';
+import { isFeatureEnabled } from '../../../utils/navAccess';
 import { CRM_ROLES } from './crmRoles';
 
 // One read of /admin/roles/ shared by every dropdown on the page load.
 let cached = null;
 let inflight = null;
 
+function canReadAdminRoles() {
+  const { currentUser, permissions = [], planFeatures } = useAppStore.getState();
+  if (currentUser?.isSuperuser) return true;
+  if (!isFeatureEnabled('/administration/roles', planFeatures)) return false;
+  return permissions.includes('view_roles') || permissions.includes('manage_roles') || permissions.includes('menu_admin');
+}
+
 function loadRoleNames() {
+  if (!canReadAdminRoles()) return Promise.resolve([]);
   if (cached) return Promise.resolve(cached);
   if (!inflight) {
     inflight = adminSync
       .pull('roles')
       .then((rows) => {
-        const names = (rows || [])
-          .filter((r) => r.isActive !== false && r.name)
-          .map((r) => r.name);
+        const names = [...new Set(
+          (rows || [])
+            .filter((r) => r.isActive !== false && r.name)
+            .map((r) => r.name)
+        )];
         if (names.length) cached = names;
         return names;
       })
@@ -47,5 +59,6 @@ export function useAdminRoleNames() {
  * silently blanks it.
  */
 export function roleOptionNames(names, current) {
-  return current && !names.includes(current) ? [...names, current] : names;
+  const unique = [...new Set(names || [])];
+  return current && !unique.includes(current) ? [...unique, current] : unique;
 }

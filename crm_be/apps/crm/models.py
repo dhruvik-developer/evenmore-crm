@@ -11,6 +11,7 @@ Lead stages are **data, not an enum** -- they are tenant-configurable through
 so they are persisted.
 """
 from django.db import models
+from django.utils import timezone
 
 from apps.core.models import AuditedModel, LegacyIdMixin, TenantModel
 
@@ -45,6 +46,15 @@ MANUAL_SOURCE = "Manual"
 # ---------------------------------------------------------------------------
 # Configuration (db.md §9.3, §9.5)
 # ---------------------------------------------------------------------------
+#: Fixed 4-column deal pipeline buckets (Draft -> In Progress -> Lost -> Won).
+DEAL_PIPELINE_STAGES = [
+    ("Draft", "Draft"),
+    ("In Progress", "In Progress"),
+    ("Lost", "Lost"),
+    ("Won", "Won"),
+]
+
+
 class Stage(TenantModel, LegacyIdMixin):
     """Lead stage catalogue. Shipped defaults: New Lead -> Details Collected ->
     Quotation Shared -> Demo Pending -> Demo Done -> Negotiation -> Won / Lost,
@@ -59,6 +69,9 @@ class Stage(TenantModel, LegacyIdMixin):
     is_won = models.BooleanField(default=False)
     is_lost = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
+    #: Optional tenant-admin mapping from this lead stage to one of the 4 fixed
+    #: deal pipeline stages (Draft, In Progress, Lost, Won).
+    deal_stage = models.TextField(choices=DEAL_PIPELINE_STAGES, null=True, blank=True)
 
     class Meta:
         db_table = "crm_stages"
@@ -68,7 +81,11 @@ class Stage(TenantModel, LegacyIdMixin):
                 fields=["client", "name"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_stage_name",
-            )
+            ),
+            models.CheckConstraint(
+                condition=~(models.Q(is_won=True) & models.Q(is_lost=True)),
+                name="ck_crm_stage_won_lost_excl",
+            ),
         ]
 
     def __str__(self):
@@ -96,7 +113,11 @@ class DealStage(TenantModel):
                 fields=["client", "name"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_deal_stage_name",
-            )
+            ),
+            models.CheckConstraint(
+                condition=~(models.Q(is_won=True) & models.Q(is_lost=True)),
+                name="ck_crm_deal_stage_won_lost_excl",
+            ),
         ]
 
 
@@ -228,7 +249,12 @@ class Lead(ApprovalMixin, TenantModel, LegacyIdMixin):
                 fields=["client", "lead_number"],
                 condition=models.Q(deleted_at__isnull=True),
                 name="uq_crm_lead_number",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["client", "source_provider", "external_lead_id"],
+                condition=models.Q(external_lead_id__isnull=False, deleted_at__isnull=True),
+                name="uq_crm_lead_client_source_ext",
+            ),
         ]
         indexes = [
             models.Index(
@@ -702,6 +728,7 @@ class CallingPoolMember(TenantModel):
 class Deal(ApprovalMixin, TenantModel, LegacyIdMixin):
     STAGES = [
         ("Draft", "Draft"),
+        ("In Progress", "In Progress"),
         ("Sent", "Sent"),
         ("Open", "Open"),
         ("Revised", "Revised"),
@@ -855,6 +882,30 @@ class Contract(TenantModel, LegacyIdMixin):
 
     def __str__(self):
         return self.contract_number
+
+
+class ContractTemplate(TenantModel):
+    """Tenant-customizable contract template (name, default type, description, terms)."""
+
+    name = models.TextField()
+    contract_type = models.TextField(blank=True, default="")
+    description = models.TextField(blank=True, default="")
+    terms = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "crm_contract_templates"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uq_crm_contract_tpl_name",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
 
 
 class CrmProject(TenantModel, LegacyIdMixin):
@@ -1067,10 +1118,176 @@ class LeadWebhookEvent(AuditedModel):
         ordering = ["-created_at"]
         constraints = [
             models.UniqueConstraint(
-                fields=["provider", "external_lead_id"],
-                name="uq_crm_webhook_event_ext_id",
-            )
+                fields=["client", "provider", "external_lead_id"],
+                condition=models.Q(client__isnull=False),
+                name="uq_crm_webhook_event_client_ext_id",
+            ),
         ]
 
     def __str__(self):
         return f"{self.provider} event {self.external_lead_id} ({self.status})"
+
+
+MEETING_TYPES = [
+    ("Video Call", "Video Call"),
+    ("In-Person", "In-Person"),
+    ("Phone", "Phone"),
+]
+MEETING_STATUSES = [
+    ("Scheduled", "Scheduled"),
+    ("Completed", "Completed"),
+    ("Cancelled", "Cancelled"),
+    ("Rescheduled", "Rescheduled"),
+]
+
+
+class Meeting(TenantModel):
+    """Scheduled CRM meeting (separate from one-line activity logs)."""
+
+    title = models.TextField()
+    description = models.TextField(null=True, blank=True)
+    meeting_type = models.TextField(choices=MEETING_TYPES, default="Video Call")
+    status = models.TextField(choices=MEETING_STATUSES, default="Scheduled")
+    start_at = models.DateTimeField()
+    end_at = models.DateTimeField()
+    location = models.TextField(null=True, blank=True)
+    meeting_link = models.TextField(null=True, blank=True)
+    organizer = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="organized_crm_meetings",
+    )
+    attendees = models.ManyToManyField(
+        "accounts.User",
+        blank=True,
+        related_name="crm_meetings",
+    )
+    lead = models.ForeignKey(
+        Lead, null=True, blank=True, on_delete=models.SET_NULL, related_name="meetings"
+    )
+    deal = models.ForeignKey(
+        "Deal", null=True, blank=True, on_delete=models.SET_NULL, related_name="meetings"
+    )
+
+    class Meta:
+        db_table = "crm_meetings"
+        ordering = ["start_at", "-created_at"]
+        indexes = [
+            models.Index(
+                fields=["client", "start_at", "status"],
+                name="ix_crm_meetings_start",
+            )
+        ]
+
+    def __str__(self):
+        return self.title
+
+
+# ---------------------------------------------------------------------------
+# Greeting Templates & Logs
+# ---------------------------------------------------------------------------
+GREETING_AUDIENCES = [
+    ("customer", "Customer"),
+    ("employee", "Employee"),
+    ("both", "Both"),
+]
+
+GREETING_TYPES = [
+    ("birthday", "Birthday"),
+    ("work_anniversary", "Work Anniversary"),
+    ("wedding_anniversary", "Wedding / Business Anniversary"),
+    ("welcome", "Welcome / Onboarding"),
+    ("festival", "Festival / Seasonal"),
+    ("deal_won", "Deal Won / Thank You"),
+    ("custom", "Custom"),
+]
+
+GREETING_CHANNELS = [
+    ("email", "Email"),
+    ("in_app", "In-App Notification"),
+    ("both", "Email & In-App"),
+]
+
+GREETING_TRIGGER_MODES = [
+    ("auto_daily", "Automatic (Daily Date Match)"),
+    ("auto_event", "Automatic (Event)"),
+    ("manual", "Manual / Campaign"),
+]
+
+GREETING_RECIPIENT_SCOPES = [
+    ("all", "All Audience"),
+    ("selected", "Selected Recipients"),
+]
+
+
+class GreetingTemplate(TenantModel):
+    """Dynamic, tenant-editable greeting template for customers and employees."""
+
+    name = models.TextField()
+    audience = models.TextField(choices=GREETING_AUDIENCES, default="both")
+    greeting_type = models.TextField(choices=GREETING_TYPES, default="custom")
+    channel = models.TextField(choices=GREETING_CHANNELS, default="email")
+    trigger_mode = models.TextField(choices=GREETING_TRIGGER_MODES, default="manual")
+    scheduled_date = models.DateField(null=True, blank=True)
+    recipient_scope = models.TextField(choices=GREETING_RECIPIENT_SCOPES, default="all")
+    target_user_ids = models.JSONField(default=list, blank=True)
+    target_party_ids = models.JSONField(default=list, blank=True)
+    target_contact_ids = models.JSONField(default=list, blank=True)
+    subject = models.TextField(blank=True, default="")
+    body_html = models.TextField(blank=True, default="")
+    body_text = models.TextField(blank=True, default="")
+    banner_url = models.TextField(null=True, blank=True)
+    accent_color = models.TextField(default="#2563eb")
+    is_active = models.BooleanField(default=True)
+    is_default = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = "crm_greeting_templates"
+        ordering = ["greeting_type", "name"]
+        indexes = [
+            models.Index(
+                fields=["client", "audience", "greeting_type"],
+                name="ix_crm_greeting_tpl_type",
+                condition=models.Q(deleted_at__isnull=True),
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.audience})"
+
+
+class GreetingLog(TenantModel):
+    """Audit and deduplication log for sent greetings."""
+
+    template = models.ForeignKey(
+        GreetingTemplate,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="logs",
+    )
+    recipient_type = models.TextField()  # user | party_contact | party | lead
+    recipient_id = models.UUIDField(null=True, blank=True)
+    recipient_name = models.TextField(blank=True, default="")
+    recipient_email = models.TextField(blank=True, default="")
+    channel = models.TextField(default="email")
+    subject = models.TextField(blank=True, default="")
+    status = models.TextField(default="sent")  # sent | failed | skipped
+    error_message = models.TextField(null=True, blank=True)
+    occasion_year = models.IntegerField(null=True, blank=True)
+    sent_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = "crm_greeting_logs"
+        ordering = ["-sent_at"]
+        indexes = [
+            models.Index(
+                fields=["client", "template", "recipient_id", "occasion_year"],
+                name="ix_crm_greeting_log_dedupe",
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.recipient_name} - {self.status}"

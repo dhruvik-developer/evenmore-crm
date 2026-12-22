@@ -20,8 +20,6 @@ A modern, enterprise-grade unified frontend application consolidating **CRM**, *
 
 ## 📦 Quick Start
 
-For full environment and deployment instructions, see [Development Setup Guide](../docs/DEVELOPMENT_SETUP.md) and [Production Deployment Guide](../docs/DEPLOYMENT.md).
-
 ### 1. Installation
 
 From the project root:

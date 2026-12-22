@@ -16,13 +16,15 @@ import { canOpenPath } from '../../utils/navAccess';
  */
 export function Breadcrumbs({ items = [] }) {
   const permissions = useAppStore((s) => s.permissions) || [];
+  const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const trail = [{ label: 'Dashboard', path: '/crm/dashboard' }, ...items];
 
   return (
     <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-muted font-medium overflow-x-auto whitespace-nowrap scrollbar-none pb-2">
       {trail.map((crumb, idx) => {
         const isLast = idx === trail.length - 1;
-        const linkable = !isLast && crumb.path && canOpenPath(crumb.path, permissions);
+        const linkable = !isLast && crumb.path && canOpenPath(crumb.path, permissions, currentUser, planFeatures);
         return (
           <React.Fragment key={`${crumb.label}-${idx}`}>
             {idx > 0 && <ChevronRight size={12} className="text-muted shrink-0" aria-hidden="true" />}
@@ -42,35 +44,18 @@ export function Breadcrumbs({ items = [] }) {
   );
 }
 
-const INVENTORY = { label: 'Inventory', path: '/inventory/items' };
 const ORGANIZATION = { label: 'Organization', path: '/organization/org-chart' };
-const HRMS = { label: 'HRMS', path: '/hrms/dashboard' };
+const HRMS = { label: 'HRMS', path: '/hrms/attendance/daily' };
 
 /**
  * Screens whose own header carries no breadcrumb (BUG-084). The shell draws
  * the trail for them, so each page needs no change of its own.
  */
 const ROUTE_TRAILS = {
-  '/inventory/stock-position': [INVENTORY, { label: 'Stock Position' }],
-  '/inventory/locations': [INVENTORY, { label: 'Locations' }],
-  '/inventory/audit': [INVENTORY, { label: 'Month-End Audit' }],
-  '/inventory/valuation': [INVENTORY, { label: 'Valuation & Ageing' }],
-  '/inventory/raw-materials': [INVENTORY, { label: 'Raw Materials' }],
-  '/inventory/parts': [INVENTORY, { label: 'Parts' }],
-  '/inventory/in-house-parts': [INVENTORY, { label: 'In-House Parts' }],
-  '/inventory/products': [INVENTORY, { label: 'Final Products' }],
-  '/inventory/manufacturing': [INVENTORY, { label: 'Manufacturing' }],
-  '/inventory/categories': [INVENTORY, { label: 'Categories' }],
-  '/inventory/categories/machines': [INVENTORY, { label: 'Categories', path: '/inventory/categories' }, { label: 'Machines' }],
-  '/inventory/categories/stock': [INVENTORY, { label: 'Categories', path: '/inventory/categories' }, { label: 'Stock' }],
-  '/inventory/transfers': [INVENTORY, { label: 'Transfers' }],
-  '/inventory/demo-units': [INVENTORY, { label: 'Demo Units' }],
-  '/inventory/rework': [INVENTORY, { label: 'Rework' }],
   '/organization/org-chart': [ORGANIZATION, { label: 'Org Chart' }],
   '/organization/departments': [ORGANIZATION, { label: 'Departments' }],
   '/organization/designations': [ORGANIZATION, { label: 'Designations' }],
   '/organization/locations': [ORGANIZATION, { label: 'Locations' }],
-  '/hrms/leave': [HRMS, { label: 'Leave' }],
   '/hrms/payroll': [HRMS, { label: 'Payroll' }],
   '/hrms/attendance/mark': [HRMS, { label: 'Attendance', path: '/hrms/attendance' }, { label: 'Mark Attendance' }],
   '/hrms/hr-admin': [HRMS, { label: 'HR Admin' }],
@@ -82,7 +67,12 @@ const ROUTE_TRAILS = {
 /** The trail for the current route, when it is one of ROUTE_TRAILS. */
 export function RouteBreadcrumbs() {
   const { pathname } = useLocation();
-  const items = ROUTE_TRAILS[pathname.replace(/\/+$/, '') || '/'];
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (!canOpenPath(clean, permissions, currentUser, planFeatures)) return null;
+  const items = ROUTE_TRAILS[clean];
   return items ? <Breadcrumbs items={items} /> : null;
 }
 

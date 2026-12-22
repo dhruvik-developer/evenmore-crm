@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Info, Trash2 } from 'lucide-react';
 import Modal from './Modal';
+
+const TONE_ICONS = { danger: Trash2, warning: AlertTriangle, info: Info };
 
 /**
  * Promise-based replacement for the browser's `window.confirm()` / `window.prompt()`,
@@ -14,6 +17,12 @@ import Modal from './Modal';
  * `confirm` resolves true/false; `prompt` resolves the trimmed text, or null on cancel
  * (an optional, empty field resolves ''). `optionalHint` labels the field "(optional)".
  * This is the app's only confirm/prompt dialog: use it instead of `window.confirm`.
+ *
+ * Options: title, message, confirmLabel, cancelLabel, hideCancel, danger (or
+ * `variant: 'danger'`), tone ('danger' | 'warning' | 'info' — picks the icon
+ * badge; defaults to danger → 'danger', alert-style (hideCancel) → 'info',
+ * otherwise 'warning'), and for prompts: label, placeholder, defaultValue,
+ * required, requiredMessage, optionalHint.
  */
 export function useAsyncConfirm() {
   const [state, setState] = useState(null);
@@ -37,6 +46,11 @@ export function useAsyncConfirm() {
   };
 
   const isPrompt = state?.kind === 'prompt';
+  const isDanger = Boolean(state?.danger || state?.variant === 'danger' || state?.tone === 'danger');
+  const tone = ['danger', 'warning', 'info'].includes(state?.tone)
+    ? state.tone
+    : (isDanger ? 'danger' : (state?.hideCancel ? 'info' : 'warning'));
+  const ToneIcon = TONE_ICONS[tone] || AlertTriangle;
   const blocked = isPrompt && state?.required && !value.trim();
   const onOk = () => {
     if (blocked) return;
@@ -47,7 +61,7 @@ export function useAsyncConfirm() {
     <Modal
       isOpen={Boolean(state)}
       onClose={() => close(isPrompt ? null : false)}
-      title={state?.title || 'Please confirm'}
+      className="confirm-dialog-card"
       footer={(
         <>
           {!state?.hideCancel && (
@@ -57,9 +71,10 @@ export function useAsyncConfirm() {
           )}
           <button
             type="button"
-            className={`${state?.danger ? 'btn-danger' : 'btn-primary'} h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50`}
+            className={`${isDanger ? 'btn-danger' : 'btn-primary'} h-9 px-4 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50`}
             disabled={blocked}
             onClick={onOk}
+            autoFocus={!isPrompt}
             data-test="confirm-dialog-ok"
           >
             {state?.confirmLabel || 'Confirm'}
@@ -67,23 +82,31 @@ export function useAsyncConfirm() {
         </>
       )}
     >
-      {state?.message && (
-        <p className="text-[13px] text-slate-600 whitespace-pre-line break-words">{state.message}</p>
-      )}
-      {isPrompt && (
-        <div className="mt-3">
-          {state?.label && <label className="block text-xs font-semibold text-slate-700 mb-1">{state.label}{state?.required ? ' *' : (state?.optionalHint ? ' (optional)' : '')}</label>}
-          <textarea
-            autoFocus
-            rows={3}
-            className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400"
-            value={value}
-            placeholder={state?.placeholder || ''}
-            onChange={(e) => setValue(e.target.value)}
-          />
-          {blocked && <p className="text-[11px] text-red-600 mt-1">{state?.requiredMessage || 'This is required.'}</p>}
+      <div className="confirm-dialog" role={isDanger ? 'alertdialog' : undefined}>
+        <span className={`confirm-dialog-icon confirm-dialog-icon--${tone}`} aria-hidden="true">
+          <ToneIcon size={20} strokeWidth={2.2} />
+        </span>
+        <div className="confirm-dialog-content">
+          <h2 className="confirm-dialog-title">{state?.title || 'Please confirm'}</h2>
+          {state?.message && (
+            <p className="confirm-dialog-message">{state.message}</p>
+          )}
+          {isPrompt && (
+            <div className="mt-3">
+              {state?.label && <label className="block text-xs font-semibold mb-1 confirm-dialog-label">{state.label}{state?.required ? ' *' : (state?.optionalHint ? ' (optional)' : '')}</label>}
+              <textarea
+                autoFocus
+                rows={3}
+                className="confirm-dialog-input block w-full rounded-lg px-3 py-2 text-xs outline-none"
+                value={value}
+                placeholder={state?.placeholder || ''}
+                onChange={(e) => setValue(e.target.value)}
+              />
+              {blocked && <p className="text-[11px] text-red-600 mt-1">{state?.requiredMessage || 'This is required.'}</p>}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </Modal>
   );
 

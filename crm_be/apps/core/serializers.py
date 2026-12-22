@@ -78,6 +78,12 @@ class PercentField(serializers.DecimalField):
         kwargs.setdefault("coerce_to_string", False)
         super().__init__(**kwargs)
 
+    def to_internal_value(self, data):
+        if isinstance(data, str) and data.strip() in ("", "-", "—"):
+            if self.allow_null:
+                return None
+        return super().to_internal_value(data)
+
 
 class CamelCaseMixin:
     """Translates declared field names between snake_case and camelCase.
@@ -191,9 +197,10 @@ class TenantPrimaryKeyRelatedField(serializers.PrimaryKeyRelatedField):
 
         request = self.context.get("request")
         client_id = (
-            getattr(request, "client_id", None)
-            or getattr(getattr(request, "user", None), "client_id", None)
+            self.context.get("client_id")
             or get_current_client_id()
+            or getattr(request, "client_id", None)
+            or getattr(getattr(request, "user", None), "client_id", None)
         )
         if client_id is not None and hasattr(queryset.model, "client_id"):
             queryset = queryset.filter(client_id=client_id)

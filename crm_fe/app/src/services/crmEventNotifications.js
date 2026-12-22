@@ -24,7 +24,34 @@ export const NOTIFICATION_CHANNELS = {
 export const NOTIFICATION_EVENT = 'crm:notifications-updated';
 
 const SYNC_EVENT = 'crm:data-updated';
-const LOCAL_STORAGE_KEY = 'crm_inapp_notifications';
+const LOCAL_STORAGE_KEY_PREFIX = 'crm_inapp_notifications';
+
+function activeJwtClientId() {
+  try {
+    const token =
+      localStorage.getItem('evenmore_auth_token') ||
+      sessionStorage.getItem('evenmore_auth_token') ||
+      '';
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    return json?.client_id || null;
+  } catch {
+    return null;
+  }
+}
+
+function getScopedStorageKey() {
+  try {
+    const state = useAppStore.getState();
+    const user = state?.currentUser;
+    if (!user?.id) return null;
+    const tenant = state?.tenant?.id || activeJwtClientId() || user.clientId || user.clientSlug || 'default';
+    return `${LOCAL_STORAGE_KEY_PREFIX}:${tenant}:${user.id}`;
+  } catch {
+    return null;
+  }
+}
 
 const FAKE_NOTIFICATION_IDS = new Set([
   'notif-live-low-stock',
@@ -49,7 +76,9 @@ function isFakeNotification(entry) {
 function loadStoredFeed() {
   try {
     if (typeof window === 'undefined') return [];
-    const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+    const key = getScopedStorageKey();
+    if (!key) return [];
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     const cleaned = (parsed || []).filter((item) => !isFakeNotification(item));
     if (cleaned.length !== (parsed || []).length) {
@@ -64,9 +93,21 @@ function loadStoredFeed() {
 function saveStoredFeed(list) {
   try {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify((list || []).slice(0, 100)));
+      const key = getScopedStorageKey();
+      if (!key) return;
+      localStorage.setItem(key, JSON.stringify((list || []).slice(0, 100)));
     }
   } catch {}
+}
+
+export function clearNotificationFeed() {
+  feed = [];
+  try {
+    if (typeof window !== 'undefined') {
+      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX);
+    }
+  } catch {}
+  signalUpdate();
 }
 
 /**
@@ -90,11 +131,11 @@ export async function refreshNotifications() {
   }
   try {
     const body = await api.get('/notifications/', { query: { limit: 100 } });
-    const serverRows = rowsOf(body);
+    const serverRows = rowsOf(body).map((r) => ({ ...r, _fromServer: true }));
     const serverIds = new Set(serverRows.map((r) => r.id));
-    const localOnly = stored.filter((r) => !serverIds.has(r.id));
+    const localOnly = stored.filter((r) => !r._fromServer && !serverIds.has(r.id));
     feed = [...localOnly, ...serverRows];
-    saveStoredFeed(feed);
+    saveStoredFeed(localOnly);
   } catch (err) {
     console.warn('[CRM] notifications unavailable:', err?.message || err);
     feed = stored;

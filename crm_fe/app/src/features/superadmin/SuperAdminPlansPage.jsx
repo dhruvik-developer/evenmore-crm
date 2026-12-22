@@ -13,6 +13,18 @@ import {
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
+import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
+import {
+  convertCurrencyAmount,
+  currencySymbolFor,
+  fetchLiveExchangeRates,
+  formatMoney,
+  normalizeCurrencyCode,
+  roundCurrencyAmount,
+} from '../../utils/currencyUtils';
+
+/** The feature catalogue's default prices are INR-denominated. */
+const CATALOGUE_CURRENCY = 'INR';
 
 const EMPTY_FORM = {
   code: '',
@@ -22,32 +34,102 @@ const EMPTY_FORM = {
   priceYearly: 9990,
   currency: 'INR',
   maxUsers: 5,
+  pricePerExtraUser: 299,
   maxLeads: 1000,
   maxStorageMb: 1024,
   isActive: true,
   sortOrder: 1,
   features: {},
   featurePrices: {},
+  allowedIntegrations: [],
 };
 
 export default function SuperAdminPlansPage() {
   const [plans, setPlans] = useState([]);
   const [catalogue, setCatalogue] = useState([]);
+  const [integrationCatalogue, setIntegrationCatalogue] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [modalError, setModalError] = useState('');
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [fxRates, setFxRates] = useState(null);
+  const { confirm, dialog: confirmDialog } = useAsyncConfirm();
+
+  useEffect(() => {
+    let alive = true;
+    fetchLiveExchangeRates()
+      .then((rates) => {
+        if (alive && rates) setFxRates(rates);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const roundPlanAmount = (amount, code = form.currency) => {
+    const key = normalizeCurrencyCode(code);
+    const num = Number(amount || 0);
+    if (key === 'USD' || key === 'INR' || key === 'JPY') return Math.round(num);
+    return roundCurrencyAmount(num, key);
+  };
+
+  const convertAmount = (amount, fromCode, toCode) =>
+    roundPlanAmount(
+      convertCurrencyAmount(Number(amount || 0), fromCode, toCode, fxRates),
+      normalizeCurrencyCode(toCode)
+    );
+  /** A catalogue default price (INR) expressed in `code`. */
+  const defaultPriceIn = (feature, code) =>
+    convertAmount(feature?.defaultPrice || 0, CATALOGUE_CURRENCY, code);
+  const currencySymbol = currencySymbolFor(form.currency);
+
+  /** Switch the plan form's currency, converting every price it holds. */
+  const changeFormCurrency = (nextCurrency) => {
+    setForm((prev) => {
+      const from = normalizeCurrencyCode(prev.currency);
+      const to = normalizeCurrencyCode(nextCurrency);
+      if (from === to) return { ...prev, currency: nextCurrency };
+      const nextFeaturePrices = {};
+      catalogue.forEach((f) => {
+        const current = prev.featurePrices?.[f.key];
+        nextFeaturePrices[f.key] =
+          current !== undefined && current !== null
+            ? convertAmount(current, from, to)
+            : defaultPriceIn(f, to);
+      });
+      Object.keys(prev.featurePrices || {}).forEach((key) => {
+        if (!(key in nextFeaturePrices)) {
+          nextFeaturePrices[key] = convertAmount(prev.featurePrices[key], from, to);
+        }
+      });
+      return {
+        ...prev,
+        currency: nextCurrency,
+        priceMonthly: convertAmount(prev.priceMonthly, from, to),
+        priceYearly: convertAmount(prev.priceYearly, from, to),
+        pricePerExtraUser: convertAmount(prev.pricePerExtraUser, from, to),
+        featurePrices: nextFeaturePrices,
+      };
+    });
+  };
 
   const loadPlans = async () => {
     setLoading(true);
     setError('');
     try {
-      const res = await superadminService.listPlans();
+      const [res, intRes] = await Promise.all([
+        superadminService.listPlans(),
+        superadminService.getIntegrationCatalogue().catch(() => ({ categories: [] })),
+      ]);
       setPlans(res.results || []);
       setCatalogue(res.featureCatalogue || []);
+      const cats = intRes.categories || intRes.data?.categories || [];
+      setIntegrationCatalogue(cats.flatMap((c) => c.integrations || []));
     } catch (err) {
       setError(err?.message || 'Failed to load subscription plans.');
     } finally {
@@ -70,12 +152,14 @@ export default function SuperAdminPlansPage() {
       .filter((f) => defaultFeatures[f.key])
       .reduce((sum, f) => sum + Number(defaultPrices[f.key] || 0), 0);
 
+    setModalError('');
     setEditingId(null);
     setForm({
       ...EMPTY_FORM,
       sortOrder: plans.length + 1,
       features: defaultFeatures,
       featurePrices: defaultPrices,
+      allowedIntegrations: [],
       priceMonthly: calcMonthly,
       priceYearly: calcMonthly * 10,
     });
@@ -86,12 +170,15 @@ export default function SuperAdminPlansPage() {
     const mergedPrices = {};
     const mergedFeatures = {};
     catalogue.forEach((f) => {
-      mergedFeatures[f.key] = Boolean(plan.features?.[f.key]);
+      const hasExplicit =
+        plan.features && Object.prototype.hasOwnProperty.call(plan.features, f.key);
+      mergedFeatures[f.key] = hasExplicit ? Boolean(plan.features[f.key]) : Boolean(f.core);
       mergedPrices[f.key] =
         plan.featurePrices?.[f.key] !== undefined
           ? Number(plan.featurePrices[f.key])
-          : f.defaultPrice || 0;
+          : defaultPriceIn(f, plan.currency || 'INR');
     });
+    setModalError('');
     setEditingId(plan.id);
     setForm({
       code: plan.code || '',
@@ -101,49 +188,99 @@ export default function SuperAdminPlansPage() {
       priceYearly: Number(plan.priceYearly || 0),
       currency: plan.currency || 'INR',
       maxUsers: Number(plan.maxUsers ?? 5),
+      pricePerExtraUser: Number(plan.pricePerExtraUser ?? 0),
       maxLeads: Number(plan.maxLeads ?? 1000),
       maxStorageMb: Number(plan.maxStorageMb ?? 1024),
       isActive: plan.isActive !== false,
       sortOrder: Number(plan.sortOrder || 0),
       features: mergedFeatures,
       featurePrices: mergedPrices,
+      allowedIntegrations: Array.isArray(plan.allowedIntegrations) ? plan.allowedIntegrations : [],
     });
     setModalOpen(true);
   };
 
+  const computePlanPrices = (featuresMap, pricesMap, currencyCode = form.currency) => {
+    const monthly = catalogue.reduce((sum, f) => {
+      if (!featuresMap[f.key]) return sum;
+      return sum + Number(pricesMap[f.key] ?? f.defaultPrice ?? 0);
+    }, 0);
+    return {
+      priceMonthly: roundPlanAmount(monthly, currencyCode),
+      priceYearly: roundPlanAmount(monthly * 10, currencyCode),
+    };
+  };
+
   const toggleFeature = (key) => {
-    setForm((prev) => ({
-      ...prev,
-      features: { ...prev.features, [key]: !prev.features[key] },
-    }));
+    setForm((prev) => {
+      const nextFeatures = { ...prev.features, [key]: !prev.features[key] };
+      const { priceMonthly, priceYearly } = computePlanPrices(nextFeatures, prev.featurePrices, prev.currency);
+      return {
+        ...prev,
+        features: nextFeatures,
+        priceMonthly,
+        priceYearly,
+      };
+    });
+  };
+
+  const setAllFeatures = (enabled) => {
+    setForm((prev) => {
+      const next = {};
+      catalogue.forEach((f) => {
+        next[f.key] = enabled;
+      });
+      const { priceMonthly, priceYearly } = computePlanPrices(next, prev.featurePrices, prev.currency);
+      return { ...prev, features: next, priceMonthly, priceYearly };
+    });
   };
 
   const updateFeaturePrice = (key, val) => {
-    setForm((prev) => ({
-      ...prev,
-      featurePrices: { ...prev.featurePrices, [key]: Number(val || 0) },
-    }));
+    setForm((prev) => {
+      const nextPrices = { ...prev.featurePrices, [key]: roundPlanAmount(val, prev.currency) };
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, nextPrices, prev.currency);
+      return {
+        ...prev,
+        featurePrices: nextPrices,
+        priceMonthly,
+        priceYearly,
+      };
+    });
   };
 
   const calculatePriceFromFeatures = () => {
-    const total = catalogue.reduce((sum, f) => {
-      if (!form.features[f.key]) return sum;
-      return sum + Number(form.featurePrices[f.key] ?? f.defaultPrice ?? 0);
-    }, 0);
-    setForm((prev) => ({
-      ...prev,
-      priceMonthly: total,
-      priceYearly: total * 10,
-    }));
+    setForm((prev) => {
+      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, prev.featurePrices, prev.currency);
+      return {
+        ...prev,
+        priceMonthly,
+        priceYearly,
+      };
+    });
   };
 
   const handleSave = async (e) => {
     e.preventDefault();
+    setModalError('');
+    const monthly = Number(form.priceMonthly || 0);
+    const yearly = Number(form.priceYearly || 0);
+    if (monthly < 0 || yearly < 0) {
+      setModalError('Monthly and yearly prices cannot be negative.');
+      return;
+    }
+    if (monthly === 0 && yearly === 0) {
+      setModalError('Free plans are not allowed. Enter a non-zero monthly or yearly price.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
+      const normalizedCurrency = normalizeCurrencyCode(form.currency);
       const payload = {
         ...form,
+        priceMonthly: roundPlanAmount(monthly, normalizedCurrency),
+        priceYearly: roundPlanAmount(yearly, normalizedCurrency),
+        pricePerExtraUser: roundPlanAmount(form.pricePerExtraUser, normalizedCurrency),
         code: (form.code || form.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
       };
       if (editingId) {
@@ -154,14 +291,24 @@ export default function SuperAdminPlansPage() {
       setModalOpen(false);
       await loadPlans();
     } catch (err) {
-      setError(err?.message || 'Failed to save plan.');
+      const fieldErrors = err?.payload?.field_errors;
+      const firstFieldErr =
+        fieldErrors &&
+        Object.values(fieldErrors).flat().find((msg) => typeof msg === 'string' && msg.trim());
+      setModalError(firstFieldErr || err?.message || 'Failed to save plan.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleDelete = async (plan) => {
-    if (!window.confirm(`Delete or deactivate plan "${plan.name}"?`)) return;
+    const ok = await confirm({
+      title: 'Delete plan?',
+      message: `Delete or deactivate plan "${plan.name}"? Tenants already on this plan keep their current subscription.`,
+      confirmLabel: 'Delete Plan',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await superadminService.deletePlan(plan.id);
       await loadPlans();
@@ -211,7 +358,9 @@ export default function SuperAdminPlansPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {plans.map((plan) => {
-            const enabledCount = Object.values(plan.features || {}).filter(Boolean).length;
+            const enabledFeatures = catalogue.filter((f) => Boolean(plan.features?.[f.key]));
+            const enabledCount = enabledFeatures.length;
+            const planCurrency = normalizeCurrencyCode(plan.currency || 'INR');
             return (
               <div
                 key={plan.id}
@@ -259,11 +408,11 @@ export default function SuperAdminPlansPage() {
 
                   <div className="mt-5 pb-4 border-b border-border-subtle flex items-baseline gap-2">
                     <span className="text-3xl font-black text-text">
-                      ₹{Number(plan.priceMonthly || 0).toLocaleString('en-IN')}
+                      {formatMoney(plan.priceMonthly, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}
                     </span>
                     <span className="text-xs text-muted font-medium">/ month</span>
                     <span className="ml-auto text-xs font-semibold text-primary-text bg-soft px-2.5 py-1 rounded-full">
-                      ₹{Number(plan.priceYearly || 0).toLocaleString('en-IN')} / yr
+                      {formatMoney(plan.priceYearly, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)} / yr
                     </span>
                   </div>
 
@@ -274,7 +423,12 @@ export default function SuperAdminPlansPage() {
                       <div className="text-xs font-bold text-text">
                         {plan.maxUsers === 0 ? 'Unlimited' : plan.maxUsers}
                       </div>
-                      <div className="text-[10px] text-muted">Users</div>
+                      <div className="text-[10px] text-muted">
+                        Users
+                        {plan.maxUsers > 0 && Number(plan.pricePerExtraUser || 0) > 0
+                          ? ` (+${formatMoney(plan.pricePerExtraUser, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}/extra)`
+                          : ''}
+                      </div>
                     </div>
                     <div className="bg-soft rounded-xl p-2.5 text-center">
                       <Layers size={14} className="text-primary mx-auto mb-1" />
@@ -294,39 +448,45 @@ export default function SuperAdminPlansPage() {
                     </div>
                   </div>
 
-                  {/* Enabled Features */}
+                  {/* Enabled Modules Only */}
                   <div className="space-y-1.5 mt-3">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
-                      Included Features ({enabledCount}/{catalogue.length})
+                      Selected Modules ({enabledCount})
                     </div>
                     <div className="max-h-44 overflow-y-auto space-y-1 pr-1">
-                      {catalogue.map((f) => {
-                        const enabled = Boolean(plan.features?.[f.key]);
-                        return (
-                          <div
-                            key={f.key}
-                            className={`flex items-center justify-between text-xs py-1 px-2 rounded-lg ${
-                              enabled ? 'text-text bg-emerald-500/5' : 'text-muted opacity-65'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2 truncate">
-                              {enabled ? (
+                      {enabledFeatures.length === 0 ? (
+                        <div className="text-xs text-muted py-2 px-2 rounded-lg bg-card-alt">
+                          No modules selected for this plan.
+                        </div>
+                      ) : (
+                        enabledFeatures.map((f) => {
+                          const modPrice =
+                            plan.featurePrices?.[f.key] !== undefined && plan.featurePrices?.[f.key] !== null
+                              ? Number(plan.featurePrices[f.key])
+                              : defaultPriceIn(f, planCurrency);
+                          return (
+                            <div
+                              key={f.key}
+                              className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg text-text bg-emerald-500/5"
+                            >
+                              <span className="flex items-center gap-2 truncate">
                                 <Check size={13} className="text-success shrink-0" />
-                              ) : (
-                                <X size={13} className="text-muted shrink-0" />
-                              )}
-                              <span className="truncate">{f.label}</span>
-                            </span>
-                          </div>
-                        );
-                      })}
+                                <span className="truncate">{f.label}</span>
+                              </span>
+                              <span className="text-[11px] font-semibold text-muted shrink-0">
+                                {formatMoney(modPrice, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}
+                              </span>
+                            </div>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 </div>
 
                 <div className="mt-5 pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-muted">
                   <span>
-                    <strong className="text-text">{plan.tenantCount || 0}</strong> active tenants
+                    <strong className="text-text">{plan.tenantCount || 0}</strong> active {(plan.tenantCount || 0) === 1 ? 'tenant' : 'tenants'}
                   </span>
                   <button
                     type="button"
@@ -363,6 +523,11 @@ export default function SuperAdminPlansPage() {
             </div>
 
             <form onSubmit={handleSave} className="flex-1 overflow-y-auto p-6 space-y-6">
+              {modalError && (
+                <div className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-semibold">
+                  {modalError}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-text-secondary mb-1">
@@ -393,7 +558,7 @@ export default function SuperAdminPlansPage() {
                   </label>
                   <select
                     value={form.currency}
-                    onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                    onChange={(e) => changeFormCurrency(e.target.value)}
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                   >
                     <option value="INR">INR (₹)</option>
@@ -414,28 +579,30 @@ export default function SuperAdminPlansPage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-3 bg-soft p-4 rounded-2xl border border-border">
+              <div className="grid grid-cols-2 md:grid-cols-6 gap-3 bg-soft p-4 rounded-2xl border border-border">
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                    Monthly Price
+                    Monthly Price ({currencySymbol})
                   </label>
                   <input
                     type="number"
                     min="0"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                     value={form.priceMonthly}
-                    onChange={(e) => setForm({ ...form, priceMonthly: Number(e.target.value) })}
+                    onChange={(e) => setForm({ ...form, priceMonthly: roundPlanAmount(e.target.value, form.currency) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
                   />
                 </div>
                 <div>
                   <label className="block text-[11px] font-bold text-text-secondary mb-1">
-                    Yearly Price
+                    Yearly Price ({currencySymbol})
                   </label>
                   <input
                     type="number"
                     min="0"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
                     value={form.priceYearly}
-                    onChange={(e) => setForm({ ...form, priceYearly: Number(e.target.value) })}
+                    onChange={(e) => setForm({ ...form, priceYearly: roundPlanAmount(e.target.value, form.currency) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm font-bold"
                   />
                 </div>
@@ -449,6 +616,22 @@ export default function SuperAdminPlansPage() {
                     value={form.maxUsers}
                     onChange={(e) => setForm({ ...form, maxUsers: Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-text-secondary mb-1">
+                    Extra Staff ({currencySymbol}/mo)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
+                    disabled={Number(form.maxUsers) === 0}
+                    value={Number(form.maxUsers) === 0 ? 0 : form.pricePerExtraUser}
+                    onChange={(e) =>
+                      setForm({ ...form, pricePerExtraUser: roundPlanAmount(e.target.value, form.currency) })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-sm disabled:opacity-50"
                   />
                 </div>
                 <div>
@@ -488,14 +671,30 @@ export default function SuperAdminPlansPage() {
                       Toggle which CRM modules are included and set individual feature values.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={calculatePriceFromFeatures}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text bg-soft hover:bg-primary/15 border border-primary/20 px-3 py-2 rounded-xl cursor-pointer"
-                  >
-                    <Calculator size={14} />
-                    Auto-Calculate Price from Features
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAllFeatures(true)}
+                      className="text-xs font-semibold text-primary-text bg-soft hover:bg-primary/15 border border-border px-2.5 py-2 rounded-xl cursor-pointer"
+                    >
+                      Select All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAllFeatures(false)}
+                      className="text-xs font-semibold text-muted bg-soft hover:bg-card-alt border border-border px-2.5 py-2 rounded-xl cursor-pointer"
+                    >
+                      Deselect All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={calculatePriceFromFeatures}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text bg-soft hover:bg-primary/15 border border-primary/20 px-3 py-2 rounded-xl cursor-pointer"
+                    >
+                      <Calculator size={14} />
+                      Auto-Calculate Price from Features
+                    </button>
+                  </div>
                 </div>
 
                 <div className="space-y-4">
@@ -533,11 +732,12 @@ export default function SuperAdminPlansPage() {
                                 </div>
                               </label>
                               <div className="flex items-center gap-1 shrink-0">
-                                <span className="text-[11px] text-muted">₹</span>
+                                <span className="text-[11px] text-muted">{currencySymbol}</span>
                                 <input
                                   type="number"
                                   min="0"
-                                  value={form.featurePrices[f.key] ?? f.defaultPrice ?? 0}
+                                  step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
+                                  value={form.featurePrices[f.key] ?? defaultPriceIn(f, form.currency)}
                                   onChange={(e) => updateFeaturePrice(f.key, e.target.value)}
                                   className="w-16 px-2 py-1 text-xs font-semibold rounded-lg border border-border bg-card text-text text-right"
                                   title="Monthly feature price"
@@ -549,6 +749,75 @@ export default function SuperAdminPlansPage() {
                       </div>
                     </div>
                   ))}
+                </div>
+              </div>
+
+              {/* Allowed Lead Integrations */}
+              <div className="border border-border rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-primary-text">
+                      Included Lead Integrations
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      Select specific integrations for this plan (e.g. Meta Ads only), or Allow All.
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, allowedIntegrations: ['meta', 'facebook_lead'] }))
+                      }
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      Meta Ads Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: ['*'] }))}
+                      className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
+                    >
+                      All
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: [] }))}
+                      className="px-2 py-1 rounded-lg border border-border bg-card text-[11px] font-semibold text-muted hover:bg-soft cursor-pointer"
+                    >
+                      None / Feature-based
+                    </button>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {integrationCatalogue.map((integ) => {
+                    const list = form.allowedIntegrations || [];
+                    const selected = list.includes('*') || list.includes(integ.key);
+                    return (
+                      <button
+                        key={integ.key}
+                        type="button"
+                        onClick={() => {
+                          let next;
+                          if (list.includes('*')) {
+                            next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
+                          } else if (list.includes(integ.key)) {
+                            next = list.filter((k) => k !== integ.key);
+                          } else {
+                            next = [...list, integ.key];
+                          }
+                          setForm((prev) => ({ ...prev, allowedIntegrations: next }));
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          selected
+                            ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
+                            : 'bg-card text-muted border-border hover:bg-soft'
+                        }`}
+                      >
+                        {integ.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -584,6 +853,7 @@ export default function SuperAdminPlansPage() {
           </div>
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

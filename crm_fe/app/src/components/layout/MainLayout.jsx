@@ -1,5 +1,7 @@
 import { Suspense, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { backdropVariants, pageVariants } from '../ui/motionPresets';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 import RouteAccessGuard from './RouteAccessGuard';
@@ -8,11 +10,12 @@ import { CommandPalette } from '../common/CommandPalette';
 import { AppDialogHost } from '../ui/useAsyncConfirm';
 import { ToastBanner } from '../ui/Toast';
 import { FloatingSupportModal } from '../common/FloatingSupportModal';
+import PlanExpiredGate from '../common/PlanExpiredGate';
 import { useAppStore } from '../../stores/appStore';
 import { useModuleHydration } from '../../hooks/useModuleHydration';
 import { useRealtimeBridge } from '../../hooks/useRealtimeBridge';
 import { useCompanyBrand } from '../common/CompanyBrand';
-import { lockBodyScroll, unlockBodyScroll } from '../../utils/scrollLock';
+import { syncGlobalScrollLock } from '../../utils/scrollLock';
 import { NotificationsProvider } from '../../features/notifications/useNotifications';
 
 // ERP-only UI scope: graph.json global-shell guidance applied purely as a
@@ -27,6 +30,9 @@ export default function MainLayout() {
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const isPlanExpired = Boolean(tenantSubscription?.isExpired && !currentUser?.isSuperuser);
   const { pathname } = useLocation();
   const isErpRoute = ERP_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
@@ -41,8 +47,9 @@ export default function MainLayout() {
     let timer;
     const apply = () => {
       // Page headings are h1 on some screens and h2 (PageHeader) on others.
-      const heading = document.querySelector('.content h1') || document.querySelector('.content h2');
-      const page = (heading?.textContent || '').trim().slice(0, 60);
+      const heading = document.querySelector('.content h1') || document.querySelector('.content h2') || document.querySelector('.content h3');
+      const fallbackTitle = pathname === '/crm/leads/create-form' ? 'Create Lead' : '';
+      const page = ((heading?.textContent || '').trim() || fallbackTitle).slice(0, 60);
       document.title = [page, brand.name].filter(Boolean).join(' · ') + (page || brand.name ? ' | ' : '') + 'Evenmore ERP';
       // Pages render lazily; look again briefly until the heading appears.
       if (!page && tries++ < 20) timer = setTimeout(apply, 250);
@@ -54,72 +61,9 @@ export default function MainLayout() {
   // Socket.IO: live bell, live PMS projects (see services/realtime.js).
   useRealtimeBridge();
 
-  // Global modal scroll lock observer:
-  // Detects any modal, drawer, or popup backdrop across all modules (including custom ones)
-  // and locks background page scrolling while preserving constant layout and scrollbar gutter.
+  // Sync scroll lock state on route transition
   useEffect(() => {
-    let isCurrentlyLocked = false;
-
-    const checkActiveModals = () => {
-      if (typeof document === 'undefined') return;
-
-      const candidateNodes = document.querySelectorAll(
-        '.modal-backdrop, .modal-overlay, .drawer-backdrop, [role="dialog"], .fixed.inset-0, [class*="fixed"][class*="inset-0"]'
-      );
-
-      let foundActive = false;
-      for (const el of candidateNodes) {
-        if (el.classList.contains('sidebar-backdrop')) continue;
-        if (el.getAttribute('aria-hidden') === 'true' && !el.classList.contains('modal-backdrop')) continue;
-
-        // Skip non-visible/unrendered elements
-        if (el.offsetParent === null && window.getComputedStyle(el).position !== 'fixed') continue;
-
-        const style = window.getComputedStyle(el);
-        if (
-          style.position === 'fixed' &&
-          style.display !== 'none' &&
-          style.visibility !== 'hidden' &&
-          style.opacity !== '0'
-        ) {
-          foundActive = true;
-          break;
-        }
-      }
-
-      // Transition guard: only execute lock/unlock if lock status actually changes
-      if (foundActive && !isCurrentlyLocked) {
-        isCurrentlyLocked = true;
-        lockBodyScroll('global-modal-watcher');
-      } else if (!foundActive && isCurrentlyLocked) {
-        isCurrentlyLocked = false;
-        unlockBodyScroll('global-modal-watcher');
-      }
-    };
-
-    // Observe child additions/removals only — NEVER attributes on document.body to prevent re-entrant loops
-    const observer = new MutationObserver(() => {
-      checkActiveModals();
-    });
-
-    observer.observe(document.body, {
-      childList: true,
-      subtree: true,
-    });
-
-    checkActiveModals();
-
-    return () => {
-      observer.disconnect();
-      if (isCurrentlyLocked) {
-        unlockBodyScroll('global-modal-watcher');
-      }
-    };
-  }, []);
-
-  // Unlock on route transition
-  useEffect(() => {
-    unlockBodyScroll('global-modal-watcher');
+    syncGlobalScrollLock();
   }, [pathname]);
 
   // Global keydown for Ctrl+K / Cmd+K
@@ -170,13 +114,20 @@ export default function MainLayout() {
       className={`app-shell${mobileSidebarOpen ? ' mobile-nav-open' : ''}`}
     >
       {/* Mobile navigation backdrop (below lg only) */}
-      {mobileSidebarOpen && (
-        <div
-          className="sidebar-backdrop"
-          onClick={() => setMobileSidebarOpen(false)}
-          aria-hidden="true"
-        />
-      )}
+      <AnimatePresence>
+        {mobileSidebarOpen && (
+          <motion.div
+            key="sidebar-backdrop"
+            className="sidebar-backdrop"
+            variants={backdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => setMobileSidebarOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+      </AnimatePresence>
 
       <Sidebar />
 
@@ -184,7 +135,8 @@ export default function MainLayout() {
       <NotificationsProvider>
         <div className="main-col">
           <Topbar />
-          <main className={`content pb-20${isErpRoute ? ' erp-scope' : ''}`}>
+          <main id="main-content" className={`content pb-24${isErpRoute ? ' erp-scope' : ''}`}>
+            {isPlanExpired && <PlanExpiredGate />}
             <RouteBreadcrumbs />
             <RouteAccessGuard>
               <Suspense
@@ -194,7 +146,14 @@ export default function MainLayout() {
                   </div>
                 }
               >
-                <Outlet />
+                <motion.div
+                  key={pathname}
+                  variants={pageVariants}
+                  initial="hidden"
+                  animate="visible"
+                >
+                  <Outlet />
+                </motion.div>
               </Suspense>
             </RouteAccessGuard>
           </main>
@@ -204,7 +163,10 @@ export default function MainLayout() {
       {/* Global Command Palette */}
       <CommandPalette
         isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
+        onClose={() => {
+          setCommandPaletteOpen(false);
+          useAppStore.getState().setGlobalSearch?.('');
+        }}
       />
 
       {/* App-wide confirm / notice dialogs (appConfirm / appAlert) */}
@@ -214,7 +176,9 @@ export default function MainLayout() {
       <FloatingSupportModal />
 
       {/* Global Toast */}
-      {toast && <ToastBanner key={toast.id} message={toast.msg} type={toast.type} />}
+      <AnimatePresence mode="wait">
+        {toast && <ToastBanner key={toast.id} message={toast.msg} type={toast.type} />}
+      </AnimatePresence>
     </div>
   );
 }

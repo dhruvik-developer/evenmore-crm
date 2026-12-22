@@ -3,7 +3,9 @@ import { Building2, Edit2, Mail, Phone, Plus, Search } from 'lucide-react';
 import { PageHeader } from '../../components/common/PageHeader';
 import { PartyWizardModal } from '../../components/common/PartyWizardModal';
 import { Button } from '../../components/ui/Button';
+import { Pagination } from '../../components/ui/Pagination';
 import { partiesService } from '../../services/domainServices';
+import { describeError } from '../../services/resourceSync';
 import { useAppStore } from '../../stores/appStore';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.results || res?.data || []);
@@ -14,6 +16,8 @@ export default function PartiesPage() {
   const [parties, setParties] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
 
   const [wizardOpen, setWizardOpen] = useState(false);
   const [editingParty, setEditingParty] = useState(null);
@@ -46,6 +50,17 @@ export default function PartiesPage() {
     );
   }, [parties, search]);
 
+  useEffect(() => {
+    setPage(1);
+  }, [search, perPage]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / perPage));
+  const safePage = Math.min(page, totalPages);
+  const paginated = useMemo(
+    () => filtered.slice((safePage - 1) * perPage, safePage * perPage),
+    [filtered, safePage, perPage]
+  );
+
   const handleSave = async (payload) => {
     try {
       const customerPayload = {
@@ -54,6 +69,11 @@ export default function PartiesPage() {
         party_type: payload.party_type || 'Customer',
       };
       if (editingParty?.id) {
+        // Only send the owner when it was changed: re-sending an owner who
+        // has since left would fail validation and block unrelated edits.
+        if (String(customerPayload.ownerId ?? '') === String(editingParty.ownerId ?? '')) {
+          delete customerPayload.ownerId;
+        }
         await partiesService.updateParty(editingParty.id, customerPayload);
         showToast?.('Customer updated', 'success');
       } else {
@@ -64,7 +84,7 @@ export default function PartiesPage() {
       setEditingParty(null);
       await loadParties();
     } catch (err) {
-      showToast?.(err?.message || 'Failed to save customer', 'error');
+      showToast?.(describeError(err) || 'Failed to save customer', 'error');
       throw err;
     }
   };
@@ -113,6 +133,7 @@ export default function PartiesPage() {
             No customers found. Click <strong>Add Customer</strong> to create one.
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-soft/70 border-b border-border text-muted uppercase tracking-wider text-[11px]">
@@ -125,7 +146,7 @@ export default function PartiesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filtered.map((party) => {
+                {paginated.map((party) => {
                   const active = party.isActive ?? party.is_active ?? party.status !== 'Inactive';
                   return (
                     <tr key={party.id} className="hover:bg-soft/40 transition-colors">
@@ -176,6 +197,20 @@ export default function PartiesPage() {
               </tbody>
             </table>
           </div>
+          <div className="border-t border-border-subtle px-3">
+            <Pagination
+              total={filtered.length}
+              page={safePage}
+              pageSize={perPage}
+              pageSizeOptions={[10, 20, 50, 100]}
+              onPageSizeChange={(newSize) => {
+                setPerPage(newSize);
+                setPage(1);
+              }}
+              onChange={setPage}
+            />
+          </div>
+          </>
         )}
       </div>
 

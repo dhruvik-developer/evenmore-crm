@@ -115,9 +115,9 @@ export function SearchableSelect({
           placeholder={placeholder}
           disabled={disabled}
           autoComplete="off"
-          className={`w-full h-9 pl-3 pr-8 bg-white border rounded-xl text-[13px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition shadow-2xs ${
-            error ? "border-red-500" : "border-[#e2e8f0]"
-          } ${disabled ? "opacity-60 cursor-not-allowed bg-slate-50" : "cursor-text"} ${className}`}
+          className={`w-full h-9 pl-3 pr-8 bg-card border rounded-xl text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 transition shadow-2xs ${
+            error ? "border-danger" : "border-border"
+          } ${disabled ? "opacity-60 cursor-not-allowed bg-soft" : "cursor-text"} ${className}`}
         />
 
         <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -130,7 +130,7 @@ export function SearchableSelect({
                 handleSelect("");
                 inputRef.current?.focus();
               }}
-              className="text-slate-400 hover:text-slate-600 p-0.5 rounded-full hover:bg-slate-100 transition"
+              className="text-muted hover:text-text-secondary p-0.5 rounded-full hover:bg-soft transition"
               aria-label="Clear value"
             >
               <X size={12} />
@@ -147,12 +147,12 @@ export function SearchableSelect({
                 if (!isOpen) inputRef.current?.focus();
               }
             }}
-            className="text-slate-400 hover:text-slate-600 p-0.5"
+            className="text-muted hover:text-text-secondary p-0.5"
             aria-label="Toggle options"
           >
             <ChevronDown
               size={15}
-              className={`transition-transform duration-150 ${isOpen ? "rotate-180 text-blue-500" : ""}`}
+              className={`transition-transform duration-150 ${isOpen ? "rotate-180 text-primary" : ""}`}
             />
           </button>
         </div>
@@ -160,7 +160,7 @@ export function SearchableSelect({
 
       {/* Styled Clean Light Dropdown Menu */}
       {isOpen && !disabled && (
-        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-white border border-slate-200 rounded-xl shadow-xl max-h-52 overflow-y-auto py-1 text-[13px]">
+        <div className="absolute left-0 right-0 top-full mt-1.5 z-50 bg-card border border-border rounded-xl shadow-xl max-h-52 overflow-y-auto py-1 text-[13px]">
           {filteredOptions.length > 0 ? (
             filteredOptions.map((opt) => {
               const isSelected = String(value).toLowerCase() === opt.value.toLowerCase();
@@ -173,24 +173,24 @@ export function SearchableSelect({
                   }}
                   className={`px-3 py-2 flex items-center justify-between cursor-pointer transition-colors ${
                     isSelected
-                      ? "bg-blue-50 text-blue-700 font-semibold"
-                      : "text-slate-700 hover:bg-slate-50 hover:text-blue-600"
+                      ? "bg-primary-subtle text-primary font-semibold"
+                      : "text-text-secondary hover:bg-card-hover hover:text-primary"
                   }`}
                 >
                   <span className="truncate">{opt.label}</span>
-                  {isSelected && <Check size={14} className="text-blue-600 flex-shrink-0 ml-2" />}
+                  {isSelected && <Check size={14} className="text-primary flex-shrink-0 ml-2" />}
                 </div>
               );
             })
           ) : (
-            <div className="px-3 py-2.5 text-center text-xs text-slate-400">
+            <div className="px-3 py-2.5 text-center text-xs text-muted">
               {query.trim() ? (
                 <div
                   onMouseDown={(e) => {
                     e.preventDefault();
                     handleSelect(query.trim());
                   }}
-                  className="text-blue-600 hover:underline cursor-pointer"
+                  className="text-primary hover:underline cursor-pointer"
                 >
                   Use &ldquo;<span className="font-semibold">{query.trim()}</span>&rdquo;
                 </div>

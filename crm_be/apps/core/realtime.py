@@ -74,6 +74,10 @@ def user_room(user_id):
     return f"user:{user_id}"
 
 
+def tenant_room(client_id):
+    return f"tenant:{client_id}"
+
+
 def tenant_pms_room(client_id):
     return f"tenant:{client_id}:pms"
 
@@ -148,7 +152,7 @@ def authenticate_token(token):
     then refused and the client falls back to polling.
     """
     from apps.accounts.authentication import CLIENT_CLAIM, TenantJWTAuthentication
-    from apps.core.permissions import has_permission
+    from apps.core.permissions import has_permission, is_portal_customer
 
     if not token:
         return None
@@ -165,6 +169,7 @@ def authenticate_token(token):
     return {
         "user_id": str(user.id),
         "client_id": str(user.client_id),
+        "is_customer": is_portal_customer(user),
         "can_view_pms": has_permission(user, "view_pms"),
     }
 
@@ -186,17 +191,19 @@ async def connect(sid, environ, auth):
 
     await sio.save_session(sid, identity)
     await sio.enter_room(sid, user_room(identity["user_id"]))
+    if not identity.get("is_customer"):
+        await sio.enter_room(sid, tenant_room(identity["client_id"]))
     if identity["can_view_pms"]:
         await sio.enter_room(sid, tenant_pms_room(identity["client_id"]))
 
     key = (identity["client_id"], identity["user_id"])
     first = key not in _online
     _online.setdefault(key, set()).add(sid)
-    if first:
+    if first and not identity.get("is_customer"):
         await sio.emit(
             "presence:changed",
             {"userId": identity["user_id"], "online": True},
-            room=tenant_pms_room(identity["client_id"]),
+            room=tenant_room(identity["client_id"]),
             skip_sid=sid,
         )
 
@@ -214,11 +221,12 @@ async def disconnect(sid, *args):
     sockets.discard(sid)
     if not sockets:
         _online.pop(key, None)
-        await sio.emit(
-            "presence:changed",
-            {"userId": identity["user_id"], "online": False},
-            room=tenant_pms_room(identity["client_id"]),
-        )
+        if not identity.get("is_customer"):
+            await sio.emit(
+                "presence:changed",
+                {"userId": identity["user_id"], "online": False},
+                room=tenant_room(identity["client_id"]),
+            )
 
 
 @sio.on("pms:watch")
@@ -254,3 +262,42 @@ async def presence_query(sid, data):
         if client_id == identity["client_id"] and user_id in wanted
     ]
     return {"online": online}
+
+
+def _chat_recipient_ids(room_id, client_id, user_id):
+    from apps.chat.models import ChatParticipant
+
+    if not ChatParticipant.live_objects.filter(
+        room_id=room_id, client_id=client_id, user_id=user_id
+    ).exists():
+        return []
+    return [
+        str(uid)
+        for uid in ChatParticipant.live_objects.filter(
+            room_id=room_id, client_id=client_id
+        )
+        .exclude(user_id=user_id)
+        .values_list("user_id", flat=True)
+    ]
+
+
+@sio.on("chat:typing")
+async def chat_typing(sid, data):
+    identity = await sio.get_session(sid)
+    if identity.get("is_customer"):
+        return {"ok": False}
+    room_id = str((data or {}).get("roomId") or "")
+    if not room_id:
+        return {"ok": False}
+    is_typing = bool((data or {}).get("isTyping", False))
+    recipients = await _db(
+        _chat_recipient_ids, room_id, identity["client_id"], identity["user_id"]
+    )
+    payload = {
+        "roomId": room_id,
+        "userId": identity["user_id"],
+        "isTyping": is_typing,
+    }
+    for uid in recipients:
+        await sio.emit("chat:typing", payload, room=user_room(uid))
+    return {"ok": True}

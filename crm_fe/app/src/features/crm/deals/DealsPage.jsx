@@ -1,10 +1,16 @@
 import DealDetailView from './DealDetailView';
+import { useLeadDetailStore } from '../../../stores/leadDetailStore';
+import { pushDealActivity } from '../../../services/crmSync';
+import { isServerId } from '../../../services/resourceSync';
+import { PageLoadingSkeleton } from '../../../components/common/PageLoadingSkeleton';
+import { hasPlanFeature } from '../../../utils/navAccess';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 import CrmKpiCard from '../common/CrmKpiCard';
 import Modal from '../../../components/ui/Modal';
 import PageHeader from '../../../components/ui/PageHeader';
 import { Pagination } from '../../../components/ui/Pagination';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -23,10 +29,9 @@ import {
   XCircle,
   Send,
   FileText,
+  Eye,
   Edit2,
-  Trash2,
   Phone,
-  Tag,
   Globe,
   Package,
   Flag,
@@ -38,26 +43,70 @@ import {
   SlidersHorizontal,
   Printer,
   Info,
-  ShoppingCart,
   AlertCircle,
-  FileSpreadsheet,
 } from 'lucide-react';
 
-import PartySelector from '../../../components/common/PartySelector';
-import { LineItemEditor } from '../../../components/common/LineItemEditor';
-import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
+import { loadDeals, saveDeals, buildDeal, ownerIdFor, EMPTY_DEAL_FORM, FIXED_DEAL_STAGES, getInitialsFromName, getAvatarColorFromName } from '../../../services/dealService';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useERP } from '../../../context/ERPContext';
 import { useAppStore } from '../../../stores/appStore';
 import { sessionCan } from '../../../services/lazyModules';
 import { toISODate } from '../../../utils/dateUtils';
+import { api } from '../../../services/api';
+import StageTaskFormModal from './StageTaskFormModal';
+import WonDealProductModal from './WonDealProductModal';
+import DealQuotationPreview, { toPreviewQuotation } from './DealQuotationPreview';
+import { dealTotals } from './DealTabContent';
+import { formatTenantAmount, formatTenantCompact, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 
-const STAGES = ['Draft', 'Sent', 'Open', 'Revised', 'Declined', 'Won', 'Lost'];
 const DEFAULT_SOURCES = ['Website', 'Referral', 'Walk-in', 'Trade Show', 'Cold Call', 'Social Media'];
 const DATE_RANGES = ['All Time', 'Last 30 Days', 'This Quarter', 'This Year'];
 
 function uniqueLabels(values) {
   return [...new Set(values.map((v) => String(v || '').trim()).filter(Boolean))];
+}
+
+function isWonStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === 'won' || n === 'closed won';
+}
+
+function isLostStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === 'lost' || n === 'closed lost' || n === 'deal lost' || n === 'declined';
+}
+
+function isDraftStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === '' || n === 'draft' || n === 'new lead' || n === 'new';
+}
+
+function isSameStage(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
+function mapStageNameToDealStage(rawStage, stageObjByLower) {
+  const raw = String(rawStage || '').trim();
+  const key = raw.toLowerCase();
+  if (!key) return 'Draft';
+
+  if (key === 'draft') return 'Draft';
+  if (key === 'in progress') return 'In Progress';
+  if (key === 'lost') return 'Lost';
+  if (key === 'won') return 'Won';
+
+  const stageObj = stageObjByLower?.get(key);
+  if (stageObj) {
+    const mapped = String(stageObj.dealStage || stageObj.deal_stage || '').trim();
+    if (FIXED_DEAL_STAGES.includes(mapped)) return mapped;
+    if (stageObj.isWon || stageObj.is_won) return 'Won';
+    if (stageObj.isLost || stageObj.is_lost) return 'Lost';
+  }
+
+  if (isWonStage(key)) return 'Won';
+  if (isLostStage(key)) return 'Lost';
+  if (isDraftStage(key)) return 'Draft';
+  return 'In Progress';
 }
 
 /** Whether a deal's date falls inside one of the `DATE_RANGES` windows. */
@@ -75,13 +124,28 @@ function inDateRange(deal, range) {
 }
 
 function formatCompactINR(value) {
-  const n = Number(value) || 0;
-  if (n >= 10000000) return `₹ ${(n / 10000000).toFixed(2)} Cr`;
-  if (n >= 100000) return `₹ ${(n / 100000).toFixed(1)} Lakh`;
-  return `₹ ${Math.round(n).toLocaleString('en-IN')}`;
+  return formatTenantCompact(value, { lakhLabel: 'Lakh' });
 }
 
 const STAGE_STYLES = {
+  'New Lead': {
+    title: 'New Lead',
+    icon: FileText,
+    iconColor: 'bg-blue-50 text-blue-600 border border-blue-200',
+    topBar: 'bg-blue-500',
+    headerBadge: 'bg-blue-50 text-blue-700 border border-blue-200',
+    countBadge: 'bg-blue-50 text-blue-700 border border-blue-200 font-bold',
+    accentColor: 'text-blue-600',
+  },
+  Processing: {
+    title: 'Processing',
+    icon: Clock,
+    iconColor: 'bg-purple-50 text-purple-600 border border-purple-200',
+    topBar: 'bg-purple-500',
+    headerBadge: 'bg-purple-50 text-purple-700 border border-purple-200',
+    countBadge: 'bg-purple-50 text-purple-700 border border-purple-200 font-bold',
+    accentColor: 'text-purple-600',
+  },
   Draft: {
     title: 'Draft',
     icon: FileText,
@@ -90,6 +154,15 @@ const STAGE_STYLES = {
     headerBadge: 'bg-blue-50 text-blue-700 border border-blue-200',
     countBadge: 'bg-blue-50 text-blue-700 border border-blue-200 font-bold',
     accentColor: 'text-blue-600',
+  },
+  'In Progress': {
+    title: 'In Progress',
+    icon: Clock,
+    iconColor: 'bg-purple-50 text-purple-600 border border-purple-200',
+    topBar: 'bg-purple-500',
+    headerBadge: 'bg-purple-50 text-purple-700 border border-purple-200',
+    countBadge: 'bg-purple-50 text-purple-700 border border-purple-200 font-bold',
+    accentColor: 'text-purple-600',
   },
   Sent: {
     title: 'Sent',
@@ -148,8 +221,7 @@ const STAGE_STYLES = {
 };
 
 function formatPriceINR(value) {
-  const n = Number(value) || 0;
-  return `₹ ${n.toLocaleString('en-IN')}`;
+  return formatTenantAmount(value, { maxDecimals: 3 });
 }
 
 function escapeHtml(value) {
@@ -163,43 +235,92 @@ function escapeHtml(value) {
 
 function formatStageSummary(totalAmount, count) {
   const n = Number(totalAmount) || 0;
-  let formatted = '';
-  if (n >= 10000000) {
-    formatted = `₹ ${(n / 10000000).toFixed(2)} Cr`;
-  } else if (n >= 100000) {
-    formatted = `₹ ${(n / 100000).toFixed(1)} Lakh`;
-  } else {
-    formatted = `₹ ${n.toLocaleString('en-IN')}`;
-  }
-  return `${count} deals • ${formatted}`;
+  const formatted = n >= 100000 ? formatTenantCompact(n, { lakhLabel: 'Lakh' }) : formatTenantAmount(n, { maxDecimals: 3 });
+  return `${count} ${count === 1 ? 'deal' : 'deals'} • ${formatted}`;
 }
 
 export default function DealsPage() {
   const {
-    addEstimate,
-    updateEstimate,
-    addQuotation,
-    addSalesOrder,
+    quotations: erpQuotations = [],
     customers = [],
     items: catalogItems = [],
   } = useERP() || {};
-  const estimates = [];
-  const salesOrders = [];
+  const [quotePreview, setQuotePreview] = useState(null);
   const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const navigate = useNavigate();
   const storeDeals = useCrmStore((s) => s.deals);
+  const storeLeads = useCrmStore((s) => s.leads);
+  const storeStages = useCrmStore((s) => s.stages);
+  const crmStatus = useCrmStore((s) => s.status);
+  const [dealsRefreshing, setDealsRefreshing] = useState(true);
+  const storeStageTasks = useCrmStore((s) => s.stageTasks);
+  const storeForms = useCrmStore((s) => s.forms);
   const teamMembers = useCrmStore((s) => s.teamMembers);
   const storeSources = useCrmStore((s) => s.sources);
-  const crmLeads = useCrmStore((s) => s.leads);
   const currentUserName = useAppStore((s) => s.currentUser?.name);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const hasPartiesProducts = hasPlanFeature('parties_products', planFeatures);
+  const hasStageTasks = hasPlanFeature('stage_tasks', planFeatures);
+  const hasPublicForms = hasPlanFeature('public_forms', planFeatures);
   const [deals, setDeals] = useState([]);
+
+  // Fixed 4-column deal pipeline order: Draft, In Progress, Lost, Won.
+  const STAGES = FIXED_DEAL_STAGES;
+  const KANBAN_STAGES = FIXED_DEAL_STAGES;
+
+  const reopenTargetStage = 'In Progress';
+  const lostTargetStage = 'Lost';
+
+  const stageObjByLower = useMemo(() => {
+    const map = new Map();
+    (storeStages || []).forEach((s) => {
+      if (s && s.name) {
+        map.set(String(s.name).trim().toLowerCase(), s);
+      }
+    });
+    return map;
+  }, [storeStages]);
+
+  const leadStageById = useMemo(() => {
+    const map = new Map();
+    (storeLeads || []).forEach((lead) => {
+      if (!lead || lead.id == null) return;
+      const rawStage = String(lead.stage || lead.status || '').trim();
+      if (rawStage) {
+        map.set(String(lead.id), mapStageNameToDealStage(rawStage, stageObjByLower));
+      }
+    });
+    return map;
+  }, [storeLeads, stageObjByLower]);
+
+  const resolveDealStage = useCallback((deal) => {
+    const raw = String(deal?.stage || '').trim();
+    if (raw) {
+      return mapStageNameToDealStage(raw, stageObjByLower);
+    }
+    if (deal?.leadId != null) {
+      const fromLead = leadStageById.get(String(deal.leadId));
+      if (fromLead) return fromLead;
+    }
+    return 'Draft';
+  }, [stageObjByLower, leadStageById]);
 
   useEffect(() => { setDeals(storeDeals); }, [storeDeals]);
   // The server moves deals on its own (a new lead's Draft deal, an estimate
   // sent or accepted, a lead marked lost), so the pipeline re-reads on open.
   useEffect(() => {
-    useCrmStore.getState().refresh('deals').catch(() => {});
-  }, []);
+    const store = useCrmStore.getState();
+    let mounted = true;
+    store.refresh('deals')
+      .catch(() => {})
+      .finally(() => { if (mounted) setDealsRefreshing(false); });
+    store.refresh('stages').catch(() => {});
+    store.refresh('leads').catch(() => {});
+    if (hasStageTasks) store.refresh('stageTasks').catch(() => {});
+    if (hasPublicForms) store.refresh('forms').catch(() => {});
+    store.refresh('tasks').catch(() => {});
+    return () => { mounted = false; };
+  }, [hasStageTasks, hasPublicForms]);
 
   // Each handler below writes its own change to `/crm/deals/`. There is no
   // "save whatever changed" effect: one on [deals, storeDeals] compared a local
@@ -232,7 +353,6 @@ export default function DealsPage() {
   const [openMenuDealId, setOpenMenuDealId] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState(null);
-  const [dealToDelete, setDealToDelete] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
   const [dragOverStage, setDragOverStage] = useState(null);
   const [formState, setFormState] = useState(EMPTY_DEAL_FORM);
@@ -241,54 +361,58 @@ export default function DealsPage() {
   const [showLearnMoreBanner, setShowLearnMoreBanner] = useState(true);
   const [isLearnMoreOpen, setIsLearnMoreOpen] = useState(false);
 
-  // Modal for Estimate Requirement during stage drag/drop or manual moves
-  const [estimateModalContext, setEstimateModalContext] = useState(null);
-  const [estimatePartyData, setEstimatePartyData] = useState({
-    isOneTimeParty: false,
-    customerId: '',
-    customer: '',
-    partyName: '',
-    partyType: 'Customer',
-    selectedLeadId: '',
-  });
-  const [estimateLineItems, setEstimateLineItems] = useState([]);
-  const [estimateFormError, setEstimateFormError] = useState('');
-  const [isEstimateSubmitting, setIsEstimateSubmitting] = useState(false);
+  // Modal for Stage Task Forms when moving a deal to a stage that has linked forms
+  const [stageFormModalContext, setStageFormModalContext] = useState(null);
+  const [isStageFormSubmitting, setIsStageFormSubmitting] = useState(false);
 
-  const getDealEstimate = useCallback((deal) => {
-    if (!deal) return null;
-    return (estimates || []).find((e) =>
-      (deal.leadId && String(e.leadId) === String(deal.leadId)) ||
-      (deal.id && e.dealId && String(e.dealId) === String(deal.id)) ||
-      (deal.client && (
-        String(e.customer || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase() ||
-        String(e.partyName || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase()
-      ))
-    ) || null;
-  }, [estimates]);
+  // Modal for capturing interested/purchased product & amount when moving a 0-amount deal to Won
+  const [wonProductModalDeal, setWonProductModalDeal] = useState(null);
+  const [isWonProductSubmitting, setIsWonProductSubmitting] = useState(false);
 
-  const getDealSalesOrder = useCallback((deal) => {
-    if (!deal) return null;
-    return (salesOrders || []).find((so) =>
-      (deal.leadId && String(so.leadId) === String(deal.leadId)) ||
-      (deal.id && so.dealId && String(so.dealId) === String(deal.id)) ||
-      (deal.client && (
-        String(so.customer || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase() ||
-        String(so.partyName || '').trim().toLowerCase() === String(deal.client).trim().toLowerCase()
-      ))
-    ) || null;
-  }, [salesOrders]);
+  const getStageTaskFormsForStage = (stageName) => {
+    const wanted = String(stageName || '').trim().toLowerCase();
+    const stageObj = (storeStages || []).find(
+      (s) => String(s?.name || '').trim().toLowerCase() === wanted
+    );
+    if (!stageObj) return [];
+    const formById = new Map(
+      (storeForms || [])
+        .filter((f) => f && f.isActive !== false && f.is_active !== false)
+        .map((f) => [String(f.id), f])
+    );
+    return (storeStageTasks || [])
+      .filter((t) => String(t.stageId) === String(stageObj.id) && (t.formId || t.form_id))
+      .slice()
+      .sort((a, b) => (Number(a.order ?? a.sort_order ?? 0) - Number(b.order ?? b.sort_order ?? 0)))
+      .map((t) => ({ task: t, form: formById.get(String(t.formId || t.form_id)) }))
+      .filter((pair) => Boolean(pair.form));
+  };
 
+  /** The deal's value; with none set, what its line items add up to. */
   const getEffectiveDealPrice = useCallback((deal) => {
     if (!deal) return 0;
     const directPrice = Number(deal.price || deal.value) || 0;
     if (directPrice > 0) return directPrice;
-    const est = getDealEstimate(deal);
-    if (est && Number(est.amount) > 0) return Number(est.amount);
-    const so = getDealSalesOrder(deal);
-    if (so && Number(so.amount || so.totalSalesValue) > 0) return Number(so.amount || so.totalSalesValue);
+    if (Array.isArray(deal.products) && deal.products.length > 0) {
+      return dealTotals(deal.products, deal.discount, deal.taxRate).total;
+    }
     return 0;
-  }, [getDealEstimate, getDealSalesOrder]);
+  }, []);
+
+  /** Product label for cards and rows: line items / lead products, else the legacy text. */
+  const dealProductLabel = (deal) => {
+    const names = Array.isArray(deal?.productNames) && deal.productNames.length
+      ? deal.productNames
+      : (Array.isArray(deal?.products) ? deal.products.map((p) => p?.name).filter(Boolean) : []);
+    if (!names.length) return deal?.product || '';
+    return names.length > 1 ? `${names[0]} +${names.length - 1} more` : names[0];
+  };
+  const dealProductCount = (deal) => {
+    if (Number(deal?.productCount) > 0) return Number(deal.productCount);
+    return Array.isArray(deal?.products) ? deal.products.length : 0;
+  };
+  const erpQuotesForDeal = (deal) => (erpQuotations || []).filter((q) => q.dealId && String(q.dealId) === String(deal.id));
+  const dealQuotationCount = (deal) => (Number(deal?.quotationCount) || 0) + erpQuotesForDeal(deal).length;
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
@@ -306,7 +430,15 @@ export default function DealsPage() {
   };
 
   const PRODUCTS = useMemo(
-    () => ['All Products', ...uniqueLabels([...(catalogItems || []).map((item) => item?.name), ...deals.map((d) => d.product)])],
+    () => [
+      'All Products',
+      ...uniqueLabels([
+        ...(catalogItems || [])
+          .filter((item) => item && item.isActive !== false && item.status !== 'Inactive' && item.status !== 'Archived')
+          .map((item) => item.name),
+        ...deals.map((d) => d.product),
+      ]),
+    ],
     [catalogItems, deals],
   );
   const SOURCES = useMemo(
@@ -322,14 +454,14 @@ export default function DealsPage() {
     const q = searchQuery.trim().toLowerCase();
     return deals.filter((d) => {
       if (selectedProduct !== 'All Products' && d.product !== selectedProduct) return false;
-      if (selectedStage !== 'All Stages' && d.stage !== selectedStage) return false;
+      if (selectedStage !== 'All Stages' && resolveDealStage(d) !== selectedStage) return false;
       if (selectedSource !== 'All Sources' && d.source !== selectedSource) return false;
       if (selectedUser !== 'All Users' && d.assignedUser !== selectedUser) return false;
       if (!inDateRange(d, dateRange)) return false;
       if (q && !`${d.name} ${d.client} ${d.phone} ${d.product}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [deals, searchQuery, selectedProduct, selectedStage, selectedSource, selectedUser, dateRange]);
+  }, [deals, searchQuery, selectedProduct, selectedStage, selectedSource, selectedUser, dateRange, resolveDealStage]);
 
   useEffect(() => {
     setListPage(1);
@@ -343,8 +475,8 @@ export default function DealsPage() {
   const stats = useMemo(() => {
     const totalDeals = deals.length;
     const valueSum = deals.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0);
-    const wonList = deals.filter((d) => d.stage === 'Won');
-    const lostDeals = deals.filter((d) => d.stage === 'Lost').length;
+    const wonList = deals.filter((d) => isWonStage(resolveDealStage(d)));
+    const lostDeals = deals.filter((d) => isLostStage(resolveDealStage(d))).length;
     const closedDeals = wonList.length + lostDeals;
 
     return {
@@ -357,7 +489,7 @@ export default function DealsPage() {
       wonValue: formatCompactINR(wonList.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0)),
       lostDeals,
     };
-  }, [deals, getEffectiveDealPrice]);
+  }, [deals, getEffectiveDealPrice, resolveDealStage]);
 
   const handleResetFilters = () => {
     setSearchQuery('');
@@ -487,10 +619,6 @@ export default function DealsPage() {
   };
 
   const handleOpenEditModal = (deal) => {
-    if (!linkedDealId) {
-      handleOpenDealDetail(deal);
-      return;
-    }
     setEditingDeal(deal);
     setFormState({
       name: deal.name,
@@ -498,7 +626,7 @@ export default function DealsPage() {
       client: deal.client,
       phone: deal.phone,
       product: deal.product || '',
-      stage: deal.stage || 'Draft',
+      stage: resolveDealStage(deal),
       source: deal.source || 'Website',
       assignedUser: deal.assignedUser || '',
       date: deal.date ?? '',
@@ -560,13 +688,15 @@ export default function DealsPage() {
             : d
         )
       );
-      useCrmStore.getState().updateRecord('deals', editingDeal.id, updatedFields).catch(console.warn);
+      useCrmStore.getState().updateRecord('deals', editingDeal.id, updatedFields).catch((err) => {
+        setFormError(err?.message || 'Failed to update deal on server.');
+      });
       showNotification(`Deal "${formState.name.trim()}" updated successfully!`);
     } else {
       const newDeal = { ...buildDeal(formState), ownerId: ownerIdFor(formState.assignedUser) };
       setDeals((prev) => [newDeal, ...prev]);
       useCrmStore.getState().createRecord('deals', newDeal).catch((err) => {
-        console.warn('[CRM Deals] Server save error:', err);
+        setFormError(err?.message || 'Failed to save deal on server.');
       });
       showNotification(`New deal "${newDeal.name}" added!`);
     }
@@ -575,287 +705,160 @@ export default function DealsPage() {
     setEditingDeal(null);
   };
 
-  const handleDeleteDeal = () => {
-    if (!dealToDelete) return;
-    const targetId = dealToDelete.id;
-    setDeals((prev) => prev.filter((d) => d.id !== targetId));
-    useCrmStore.getState().deleteRecord('deals', targetId).catch((err) => {
-      console.warn('[CRM Deals] Server delete error:', err);
-    });
-    showNotification(`Deal "${dealToDelete.name}" deleted.`);
-    setDealToDelete(null);
-  };
-
   // A lost deal (and its lead) is reopened by an admin only; the server
   // refuses anyone else too.
   const isAdmin = sessionCan('menu_admin');
 
-  const openMakeEstimateModal = (deal, targetStage, message, title) => {
-    const matchedCustomer = (customers || []).find((c) =>
-      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
-      c.company?.toLowerCase() === deal.client?.toLowerCase()
-    );
-
-    const initialPartyData = {
-      isOneTimeParty: !matchedCustomer && !deal.leadId,
-      customerId: matchedCustomer?.id || deal.customerId || '',
-      customer: deal.client || matchedCustomer?.name || '',
-      partyName: deal.client || matchedCustomer?.name || '',
-      partyType: matchedCustomer ? 'Customer' : (deal.leadId ? 'Lead' : 'Walk-in'),
-      selectedLeadId: deal.leadId ? String(deal.leadId) : '',
-      partyPhone: deal.phone || matchedCustomer?.phone || '',
-      partyEmail: deal.email || matchedCustomer?.email || '',
-    };
-
-    let initialLines = [];
-    if (Array.isArray(deal.products) && deal.products.length > 0) {
-      initialLines = deal.products.map((p, idx) => ({
-        id: `li-${Date.now()}-${idx}`,
-        name: p.name || p.description || deal.product || 'Product Item',
-        description: p.description || p.name || '',
-        qty: Number(p.qty) || 1,
-        rate: Number(p.rate) || Number(deal.price) || 0,
-        amount: Number(p.amount) || ((Number(p.qty) || 1) * (Number(p.rate) || Number(deal.price) || 0)),
-        uom: p.uom || p.unit || 'Nos',
-        lineKind: 'Custom',
-        isCustomManual: true,
-      }));
-    } else {
-      const dealAmount = Number(deal.price || deal.value) || 0;
-      initialLines = [
-        {
-          id: `li-${Date.now()}-1`,
-          name: deal.product || deal.name || 'Sales Product / Fabrication',
-          description: `Estimate item for ${deal.name}`,
-          qty: 1,
-          rate: dealAmount,
-          amount: dealAmount,
-          uom: 'Nos',
-          lineKind: 'Custom',
-          isCustomManual: true,
-        },
-      ];
-    }
-
-    setEstimatePartyData(initialPartyData);
-    setEstimateLineItems(initialLines);
-    setEstimateFormError('');
-    setOpenMenuDealId(null);
-    setEstimateModalContext({
-      deal,
-      targetStage,
-      title: title || 'Create Estimate to Proceed',
-      message: message || `An estimate must be created before moving this deal to ${targetStage}.`,
-    });
-  };
-
-  const handleSaveEstimateFromModal = async (e) => {
-    if (e) e.preventDefault();
-    if (!estimateModalContext) return;
-    const { deal, targetStage } = estimateModalContext;
-
-    if (!estimatePartyData.customer && !estimatePartyData.partyName) {
-      setEstimateFormError('Customer or Party name is required.');
-      return;
-    }
-
-    const validItems = (estimateLineItems || []).filter(
-      (it) => (it.name || it.description) && (Number(it.qty) > 0 || Number(it.rate) > 0)
-    );
-    if (validItems.length === 0) {
-      setEstimateFormError('Please add at least one line item with a description and rate/quantity.');
-      return;
-    }
-
-    const computedTotal = validItems.reduce(
-      (sum, it) => sum + (Number(it.amount) || ((Number(it.qty) || 1) * (Number(it.rate) || 0))),
-      0
-    );
-
-    if (computedTotal <= 0) {
-      setEstimateFormError('Estimate total amount must be greater than zero.');
-      return;
-    }
-
-    setIsEstimateSubmitting(true);
-    setEstimateFormError('');
-
-    try {
-      const partyDisplayName = estimatePartyData.partyName || estimatePartyData.customer || deal.client;
-      const newEstimateNumber = `EST-2026-${String((estimates || []).length + 1).padStart(3, '0')}`;
-      const estimateRecord = {
-        id: `est-${Date.now()}`,
-        estimateNumber: newEstimateNumber,
-        isOneTimeParty: Boolean(estimatePartyData.isOneTimeParty),
-        customerId: estimatePartyData.customerId || deal.customerId || '',
-        customer: partyDisplayName,
-        partyName: partyDisplayName,
-        partyType: estimatePartyData.partyType || 'Customer',
-        partyPhone: estimatePartyData.partyPhone || deal.phone || '',
-        partyEmail: estimatePartyData.partyEmail || deal.email || '',
-        leadId: estimatePartyData.selectedLeadId || deal.leadId || '',
-        leadName: estimatePartyData.selectedLeadId ? partyDisplayName : (deal.client || ''),
-        dealId: deal.id,
-        amount: computedTotal,
-        date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-        items: validItems,
-        status: targetStage === 'Sent' ? 'Sent' : 'Draft',
-      };
-
-      if (typeof addEstimate === 'function') {
-        addEstimate(estimateRecord);
-      }
-
-      const nextTag = targetStage === 'Won' ? 'Won' : targetStage === 'Lost' ? 'Lost' : deal.tag;
-      const dealUpdates = {
-        stage: targetStage,
-        tag: nextTag,
-        price: computedTotal,
-        value: computedTotal,
-        product: validItems[0]?.name || deal.product,
-        products: validItems,
-      };
-
-      setDeals((prev) =>
-        prev.map((d) => (d.id === deal.id ? { ...d, ...dealUpdates } : d))
-      );
-
-      await useCrmStore.getState().updateRecord('deals', deal.id, {
-        stage: targetStage,
-        tag: nextTag,
-        price: computedTotal,
-        value: computedTotal,
-        product: validItems[0]?.name || deal.product,
-        lineItems: validItems,
-      });
-
-      if (deal.leadId) {
-        useCrmStore.getState().refresh('leads').catch(() => {});
-      }
-
-      showNotification(`Estimate ${newEstimateNumber} generated (₹ ${computedTotal.toLocaleString('en-IN')})! Deal moved to ${targetStage}.`);
-      setEstimateModalContext(null);
-    } catch (err) {
-      console.error('[CRM Deals] Estimate creation error:', err);
-      setEstimateFormError(err?.message || 'Could not save estimate and update deal.');
-    } finally {
-      setIsEstimateSubmitting(false);
-    }
-  };
-
   const handleStageDrop = async (dealId, targetStage) => {
-    const current = deals.find((d) => d.id === dealId);
-    if (!current || current.stage === targetStage) {
+    const current = deals.find((d) => String(d.id) === String(dealId));
+    const currentStage = current ? resolveDealStage(current) : '';
+    if (!current || isSameStage(currentStage, targetStage)) {
       setOpenMenuDealId(null);
       return;
     }
 
-    if (current.stage === 'Lost' && !isAdmin) {
+    if (isLostStage(currentStage) && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
+      return;
+    }
+    if (isWonStage(currentStage) && isLostStage(targetStage)) {
+      setOpenMenuDealId(null);
+      showNotification('A won deal cannot be moved to Lost.');
       return;
     }
 
     // Losing a deal also marks its lead Lost and only an admin can reopen it:
     // never a one-click move (QA 2026-11-26).
-    if (targetStage === 'Lost' && !(await confirmDialog({ title: 'Mark Deal Lost', message: `Mark deal "${current.name || current.title || ''}" as Lost?${current.leadId ? '\n\nIts lead is marked Lost too.' : ''} Only an admin can reopen it.`, confirmLabel: 'Mark Lost', danger: true }))) {
+    if (isLostStage(targetStage) && !(await confirmDialog({ title: 'Mark Deal Lost', message: `Mark deal "${current.name || current.title || ''}" as Lost?${current.leadId ? '\n\nIts lead is marked Lost too.' : ''} Only an admin can reopen it.`, confirmLabel: 'Mark Lost', danger: true }))) {
       setOpenMenuDealId(null);
       return;
     }
 
-    const est = getDealEstimate(current);
-    const so = getDealSalesOrder(current);
-    const hasValidEstimate = Boolean(
-      (est && (est.items?.length > 0 || Number(est.amount) > 0)) ||
-      (Number(current.price) > 0 && current.products?.length > 0)
-    );
-    const hasValidSalesOrder = Boolean(
-      so && (so.items?.length > 0 || Number(so.amount || so.totalSalesValue) > 0)
-    );
-    const isEstimateRejected = Boolean(
-      est && (est.status === 'Rejected' || est.status === 'Declined' || est.status === 'Need Improvement')
-    );
-
-    // Rule 1: Draft -> Sent: If estimate is not done, show make estimate form
-    if (current.stage === 'Draft' && targetStage === 'Sent') {
-      if (!hasValidEstimate) {
-        openMakeEstimateModal(
-          current,
-          'Sent',
-          'Estimate is not done yet. Please create an estimate to move this deal to Sent.',
-          'Create Estimate to Move to Sent'
-        );
-        return;
-      }
-    }
-
-    // Rule 2: Draft -> Open: Estimate or sales order must be present
-    if (current.stage === 'Draft' && targetStage === 'Open') {
-      if (!hasValidEstimate && !hasValidSalesOrder) {
-        openMakeEstimateModal(
-          current,
-          'Open',
-          'An estimate or sales order must be present before moving a deal from Draft to Open.',
-          'Create Estimate to Move to Open'
-        );
-        return;
-      }
-    }
-
-    // Rule 3: Direct to Won: Must present order like product and its sales order or estimate
-    if (targetStage === 'Won') {
-      const hasProducts = Boolean(
-        (current.products?.length > 0) || (est?.items?.length > 0) || (so?.items?.length > 0)
-      );
-      const hasOrderOrEstimate = (hasValidEstimate || hasValidSalesOrder) && (Number(current.price) > 0 || est?.amount > 0 || so?.amount > 0);
-
-      if (!hasProducts || !hasOrderOrEstimate) {
-        openMakeEstimateModal(
-          current,
-          'Won',
-          'Cannot mark deal as Won without product details and an estimate or sales order. Please create an estimate first.',
-          'Create Estimate to Mark Deal as Won'
-        );
-        return;
-      }
-    }
-
-    // Sync effective amount from estimate or sales order if current deal price is 0
+    // Sync the effective amount (line items total) if the deal price is 0
     const effectiveAmount = getEffectiveDealPrice(current);
+
+    // Moving to Won with amount 0: ask for the interested/purchased product(s) & price first.
+    if (isWonStage(targetStage) && effectiveAmount <= 0) {
+      setOpenMenuDealId(null);
+      setWonProductModalDeal(current);
+      return;
+    }
+
     const extraUpdates = {};
     if ((!current.price || Number(current.price) === 0) && effectiveAmount > 0) {
       extraUpdates.price = effectiveAmount;
       extraUpdates.value = effectiveAmount;
     }
-    if ((!current.products || current.products.length === 0) && est?.items?.length > 0) {
-      extraUpdates.products = est.items;
+
+    // Check if the target stage has stage tasks with linked forms (from Lead Stage Tasks)
+    const stageTaskForms = getStageTaskFormsForStage(targetStage);
+    if (stageTaskForms.length > 0) {
+      setOpenMenuDealId(null);
+      setStageFormModalContext({
+        deal: current,
+        targetStage,
+        stageTaskForms,
+        extraUpdates,
+      });
+      return;
     }
 
-    let successMessage = `Deal moved to ${targetStage}`;
-    if (current.stage === 'Sent' && targetStage === 'Open') {
-      if (isEstimateRejected) {
-        successMessage = 'Estimate was rejected by client; deal moved to Open for revision';
-      } else {
-        successMessage = 'Deal moved to Open';
-      }
-    }
+    const successMessage = `Deal moved to ${targetStage}`;
 
-    handleMoveStage(dealId, targetStage, successMessage, extraUpdates);
+    handleMoveStage(current.id, targetStage, successMessage, extraUpdates);
   };
 
-  const handleMoveStage = (dealId, targetStage, message, extraUpdates = {}) => {
-    const current = deals.find((d) => d.id === dealId);
-    if (!current || current.stage === targetStage) {
-      setOpenMenuDealId(null);
+  const handleStageFormSubmit = async (valuesByFormId) => {
+    if (!stageFormModalContext) return;
+    const { deal, targetStage, stageTaskForms, extraUpdates = {} } = stageFormModalContext;
+    setIsStageFormSubmitting(true);
+    try {
+      const summaryParts = stageTaskForms.map(({ task, form }) => {
+        const vals = valuesByFormId[String(form.id)] || {};
+        const entries = Object.entries(vals)
+          .filter(([, v]) => v !== '' && v !== false && !(Array.isArray(v) && v.length === 0))
+          .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`);
+        return `${form.name} (${task.name || task.title})${entries.length ? ': ' + entries.join('; ') : ''}`;
+      });
+      if (summaryParts.length > 0) {
+        await api.post(`/crm/deals/${deal.id}/activities/`, {
+          type: 'stage_form',
+          description: `Stage form submitted for ${targetStage} — ${summaryParts.join(' | ')}`,
+        }).catch(() => {});
+      }
+      const moved = await handleMoveStage(
+        deal.id,
+        targetStage,
+        `Form submitted & deal moved to ${targetStage}`,
+        extraUpdates
+      );
+      if (moved) {
+        setStageFormModalContext(null);
+      }
+    } finally {
+      setIsStageFormSubmitting(false);
+    }
+  };
+
+  const handleWonProductSubmit = async (extraUpdates) => {
+    if (!wonProductModalDeal) return;
+    const deal = wonProductModalDeal;
+    const stageTaskForms = getStageTaskFormsForStage('Won');
+    if (stageTaskForms.length > 0) {
+      setWonProductModalDeal(null);
+      setStageFormModalContext({
+        deal,
+        targetStage: 'Won',
+        stageTaskForms,
+        extraUpdates,
+      });
       return;
     }
-    if (current.stage === 'Lost' && !isAdmin) {
+    setIsWonProductSubmitting(true);
+    try {
+      const moved = await handleMoveStage(
+        deal.id,
+        'Won',
+        `Product details saved & deal moved to Won`,
+        extraUpdates
+      );
+      if (moved) {
+        const productSummary = (extraUpdates.products || [])
+          .map((p) => `${p.name} (${p.qty} × ${p.rate})`)
+          .join(', ');
+        if (isServerId(deal.id) && productSummary) {
+          api.post(`/crm/deals/${deal.id}/activities/`, {
+            type: 'won_products',
+            description: `Purchased product(s) recorded on Won: ${productSummary}`,
+          }).catch(() => {});
+        }
+        setWonProductModalDeal(null);
+      }
+    } finally {
+      setIsWonProductSubmitting(false);
+    }
+  };
+
+  const handleMoveStage = async (dealId, targetStage, message, extraUpdates = {}) => {
+    const current = deals.find((d) => String(d.id) === String(dealId));
+    const currentStage = current ? resolveDealStage(current) : '';
+    if (!current || isSameStage(currentStage, targetStage)) {
+      setOpenMenuDealId(null);
+      return false;
+    }
+    if (isLostStage(currentStage) && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
-      return;
+      return false;
+    }
+    if (isWonStage(currentStage) && isLostStage(targetStage)) {
+      setOpenMenuDealId(null);
+      showNotification('A won deal cannot be moved to Lost.');
+      return false;
     }
 
-    const nextTag = targetStage === 'Won' ? 'Won' : targetStage === 'Lost' ? 'Lost' : current.tag === 'Won' || current.tag === 'Lost' ? '' : current.tag;
+    const nextTag = isWonStage(targetStage) ? 'Won' : isLostStage(targetStage) ? 'Lost' : current.tag === 'Won' || current.tag === 'Lost' ? '' : current.tag;
     const updatedRecord = {
       ...current,
       ...extraUpdates,
@@ -864,7 +867,7 @@ export default function DealsPage() {
     };
 
     setDeals((prev) =>
-      prev.map((d) => (d.id === dealId ? updatedRecord : d))
+      prev.map((d) => (String(d.id) === String(dealId) ? updatedRecord : d))
     );
     setOpenMenuDealId(null);
 
@@ -873,90 +876,135 @@ export default function DealsPage() {
       tag: nextTag,
       ...(extraUpdates.price !== undefined ? { price: extraUpdates.price, value: extraUpdates.price } : {}),
       ...(extraUpdates.products ? { lineItems: extraUpdates.products } : {}),
+      ...(extraUpdates.product !== undefined ? { product: extraUpdates.product } : {}),
+      ...(extraUpdates.notes !== undefined ? { notes: extraUpdates.notes } : {}),
     };
 
-    useCrmStore.getState().updateRecord('deals', dealId, payload)
-      // The deal's lead follows Won / Lost / reopened on the server.
-      .then(() => { if (current.leadId) return useCrmStore.getState().refresh('leads'); return null; })
-      .catch((err) => {
-        console.warn('[CRM Deals] Server stage update error:', err);
-        setDeals((prev) => prev.map((d) => (d.id === dealId ? current : d)));
-        showNotification(err?.message || 'Could not move the deal.');
-      });
-    showNotification(message || `Deal moved to ${targetStage}`);
-  };
-
-  const handleCreateErpQuotation = (deal) => {
-    const matchedCustomer = (customers || []).find((c) => 
-      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
-      c.company?.toLowerCase() === deal.client?.toLowerCase()
-    ) || (customers || [])[0];
-
-    const dealAmount = Number(deal.price) || 0;
-    const items = [
-      {
-        id: `item-${Date.now()}-1`,
-        name: deal.product || deal.name || 'Custom Product / Service',
-        description: `Generated from CRM Deal: ${deal.name}`,
-        qty: 1,
-        rate: dealAmount,
-        amount: dealAmount,
+    try {
+      await useCrmStore.getState().updateRecord('deals', current.id, payload);
+      // The deal's lead follows stage changes (including Won / Lost / reopened) on the server.
+      if (current.leadId) {
+        await useCrmStore.getState().refresh('leads');
       }
-    ];
-
-    const quote = addQuotation?.({
-      customerId: matchedCustomer?.id,
-      customer: deal.client || matchedCustomer?.name || '',
-      dealId: String(deal.id || ''),
-      dealName: deal.name || '',
-      date: new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
-      validUntil: '30 Days',
-      amount: dealAmount,
-      status: 'Draft',
-      items,
-      notes: `Created from CRM Deal: ${deal.name} (${deal.stage || 'Draft'})`,
-    });
-
-    setOpenMenuDealId(null);
-    showNotification(`Quotation ${quote?.quoteNumber || ''} created!`);
-  };
-
-  const handleCreateErpSalesOrder = (deal) => {
-    const matchedCustomer = (customers || []).find((c) => 
-      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
-      c.company?.toLowerCase() === deal.client?.toLowerCase()
-    ) || (customers || [])[0];
-
-    const dealAmount = Number(deal.price) || 0;
-    const items = [
-      {
-        id: `item-${Date.now()}-1`,
-        name: deal.product || deal.name || 'Custom Product / Service',
-        description: `Generated from CRM Deal: ${deal.name}`,
-        qty: 1,
-        orderedQty: 1,
-        rate: dealAmount,
-        amount: dealAmount,
-      }
-    ];
-
-    const order = addSalesOrder?.({
-      customerId: matchedCustomer?.id,
-      customer: deal.client || matchedCustomer?.name || '',
-      dealId: String(deal.id || ''),
-      dealName: deal.name || '',
-      amount: dealAmount,
-      stage: deal.stage === 'Won' ? 'Confirmed' : 'Draft',
-      status: deal.stage === 'Won' ? 'Confirmed' : 'Draft',
-      items,
-      notes: `Created from CRM Deal: ${deal.name}`,
-    });
-
-    setOpenMenuDealId(null);
-    showNotification(`Sales Order ${order?.orderNumber || ''} created in ERP!`);
-    if (order?.id) {
-      navigate('/sales/orders');
+      showNotification(message || `Deal moved to ${targetStage}`);
+      return true;
+    } catch (err) {
+      console.warn('[CRM Deals] Server stage update error:', err);
+      setDeals((prev) => prev.map((d) => (String(d.id) === String(dealId) ? current : d)));
+      showNotification(err?.message || 'Could not move the deal.');
+      return false;
     }
+  };
+
+  /**
+   * Open the deal's latest quotation -- never generate a new one. Quotations
+   * live on the source lead (and, for ERP quotes, carry the deal id); with
+   * none linked the deal opens on its Quotations tab.
+   */
+  const handleViewQuotation = async (deal) => {
+    setOpenMenuDealId(null);
+    let leadQuotes = [];
+    if (deal.leadId != null && deal.leadId !== '') {
+      try {
+        const detail = await useLeadDetailStore.getState().load(deal.leadId, { force: true });
+        leadQuotes = detail?.quotations || [];
+      } catch {
+        leadQuotes = [];
+      }
+    }
+    const byNewest = (a, b) => (Date.parse(b.createdAt || b.date || '') || 0) - (Date.parse(a.createdAt || a.date || '') || 0);
+    const latestLead = [...leadQuotes].sort(byNewest)[0];
+    const latestErp = [...erpQuotesForDeal(deal)].sort(byNewest)[0];
+    const latest = latestLead
+      ? { ...latestLead, quoteNumber: latestLead.quotationNumber || latestLead.estimateNumber, _raw: latestLead }
+      : latestErp;
+    if (latest) {
+      setQuotePreview(toPreviewQuotation(latest, deal.client));
+      return;
+    }
+    showNotification('No quotation is linked to this deal yet. Create one on the source lead.');
+    setSearchParams({ deal: String(deal.id), tab: 'Quotations' });
+  };
+
+  const handleCreateErpQuotation = async (deal) => {
+    const matchedCustomer = (customers || []).find((c) =>
+      c.name?.toLowerCase() === deal.client?.toLowerCase() ||
+      c.company?.toLowerCase() === deal.client?.toLowerCase()
+    ) || (customers || [])[0];
+
+    const dealAmount = Number(getEffectiveDealPrice(deal)) || 0;
+    const rawItems = Array.isArray(deal.products) && deal.products.length > 0
+      ? deal.products.map((it, idx) => {
+          const qty = Number(it.qty ?? it.quantity ?? 1) || 1;
+          const rate = Number(it.rate ?? it.price ?? 0) || 0;
+          return {
+            id: it.id || `item-${Date.now()}-${idx + 1}`,
+            name: it.name || it.product || deal.name || 'Product / Service',
+            description: it.details || it.description || '',
+            qty,
+            rate,
+            amount: qty * rate,
+          };
+        })
+      : [
+          {
+            id: `item-${Date.now()}-1`,
+            name: deal.product || deal.name || 'Custom Product / Service',
+            description: `Generated from CRM Deal: ${deal.name}`,
+            qty: 1,
+            rate: dealAmount,
+            amount: dealAmount,
+          },
+        ];
+    const totalAmount = rawItems.reduce((sum, it) => sum + (Number(it.amount) || 0), 0) || dealAmount;
+    const quoteNumber = `QUO-${new Date().getFullYear()}-${String(Date.now()).slice(-4)}`;
+    const customerName = deal.client || matchedCustomer?.name || 'Customer';
+    const notes = `Created from CRM Deal: ${deal.name} (${deal.stage || 'Draft'})`;
+
+    const quote = {
+      id: `quo-${Date.now()}`,
+      quoteNumber,
+      quotationNumber: quoteNumber,
+      customerId: matchedCustomer?.id,
+      customer: customerName,
+      dealId: String(deal.id || ''),
+      dealReference: deal.dealNumber || deal.id,
+      date: new Date().toISOString().slice(0, 10),
+      validUntil: '30 Days',
+      amount: totalAmount,
+      total: totalAmount,
+      status: 'Draft',
+      items: rawItems,
+      notes,
+    };
+
+    if (!isServerId(deal.leadId)) {
+      showNotification('Cannot generate quotation: deal is not linked to a saved lead.');
+      return;
+    }
+    try {
+      await useLeadDetailStore.getState().add(deal.leadId, 'quotations', {
+        quotationNumber: quoteNumber,
+        customer: customerName,
+        validUntil: '30 Days',
+        amount: totalAmount,
+        status: 'Draft',
+        sourceType: 'generated',
+        items: rawItems,
+        notes,
+      });
+    } catch (err) {
+      console.warn('[CRM Deals] Quotation save to lead failed:', err);
+      showNotification(`Failed to save quotation ${quoteNumber}. Please try again.`);
+      return;
+    }
+    if (isServerId(deal.id)) {
+      pushDealActivity(deal.id, { type: 'quotation-created', title: `Quotation ${quoteNumber} generated` }).catch(() => {});
+    }
+
+    setOpenMenuDealId(null);
+    setQuotePreview(toPreviewQuotation(quote, customerName));
+    showNotification(`Quotation ${quoteNumber} generated!`);
   };
 
   const toggleExpandColumn = (st) => {
@@ -967,18 +1015,38 @@ export default function DealsPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 space-y-6">
-      {toastMessage && (
-        <div className="fixed top-6 right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200">
+    <div className="text-text space-y-4">
+      <DealQuotationPreview quotation={quotePreview} onClose={() => setQuotePreview(null)} />
+      {toastMessage && createPortal(
+        <div className="fixed top-20 right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {linkedDealId ? <DealDetailView key={linkedDealId} deal={deals.find((item) => String(item.id) === linkedDealId)} onEdit={handleOpenEditModal} onNotify={showNotification} onDelete={setDealToDelete} onUpdate={(patch) => {
-        const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
-        setDeals(updated);
-        saveDeals(updated);
+      {linkedDealId ? (() => {
+        const linkedDeal = deals.find((item) => String(item.id) === linkedDealId);
+        if (!linkedDeal && (!crmStatus.loaded || crmStatus.loading || dealsRefreshing)) {
+          return <PageLoadingSkeleton />;
+        }
+        return <DealDetailView key={linkedDealId} deal={linkedDeal} initialTab={searchParams.get('tab') || undefined} onEdit={handleOpenEditModal} onNotify={showNotification} onUpdate={async (patch) => {
+        const current = loadDeals().find((item) => String(item.id) === linkedDealId);
+        if (!current) throw new Error('Deal was not found.');
+        if (!isServerId(current.id)) {
+          // Not on the server yet: the collection sync creates it.
+          const updated = loadDeals().map((item) => String(item.id) === linkedDealId ? { ...item, ...patch } : item);
+          setDeals(updated);
+          await saveDeals(updated);
+          return;
+        }
+        // Patch the one deal and let the error reach the editor; the store
+        // applies the server copy (or rolls back) and `deals` mirrors it.
+        // PATCH only the fields changed in the detail view. Re-sending the
+        // whole cached deal can include stale foreign-key ids (for example an
+        // owner/customer that was removed), causing an unrelated summary edit
+        // to fail with "Invalid pk ... object does not exist".
+        return useCrmStore.getState().updateRecord('deals', current.id, patch);
       }} onDuplicate={(deal) => {
         const copy = buildDeal({ name: `${deal.name} (copy)`, client: deal.client, phone: deal.phone, price: deal.price, product: deal.product, products: deal.products, source: deal.source, assignedUser: deal.assignedUser, team: deal.team, description: deal.description, stage: 'Draft', createdAt: new Date().toISOString() }, `dl-${crypto.randomUUID()}`);
         const updated = [copy, ...loadDeals()];
@@ -986,10 +1054,11 @@ export default function DealsPage() {
         saveDeals(updated);
         setSearchParams({ deal: copy.id });
         showNotification('Deal duplicated as a new draft.');
-      }} /> : <>
+      }} />;
+      })() : <>
       <PageHeader
         title="Manage Deals"
-        breadcrumb={[{ label: 'Dashboard', path: '/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Deals' }]}
+        breadcrumb={[{ label: 'Dashboard', path: '/crm/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Deals' }]}
         subtitle={(
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Track pipeline stages, deal values, conversion rates, and client opportunities.</span>
@@ -1049,7 +1118,7 @@ export default function DealsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{stats.openDeals} open</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Total Value" value={stats.totalValue} symbol="₹" tone="emerald">
+        <CrmKpiCard label="Total Value" value={stats.totalValue} symbol={tenantCurrencySymbol()} tone="emerald">
           <div className="text-[11px] mt-0.5 text-muted">across all stages</div>
         </CrmKpiCard>
 
@@ -1251,9 +1320,12 @@ export default function DealsPage() {
 
       {/* Kanban Pipeline / List View */}
       {viewMode === 'kanban' ? (
-        <div className="flex gap-4 items-start overflow-x-auto pb-4 pt-1 snap-x">
-          {STAGES.map((st) => {
-            const items = filteredDeals.filter((d) => d.stage === st);
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 items-start pb-4 pt-1">
+          {KANBAN_STAGES.map((st) => {
+            const items = filteredDeals.filter((d) => {
+              const stName = String(resolveDealStage(d) || '').trim().toLowerCase();
+              return stName === String(st).trim().toLowerCase();
+            });
             const stageStyle = STAGE_STYLES[st] || {
               title: st,
               icon: FileText,
@@ -1286,7 +1358,7 @@ export default function DealsPage() {
                     handleStageDrop(droppedId, st);
                   }
                 }}
-                className={`w-[min(290px,85vw)] min-w-[min(280px,85vw)] shrink-0 snap-start border rounded-2xl p-3.5 flex flex-col space-y-3 transition-all duration-200 shadow-2xs relative ${
+                className={`w-full min-w-0 border rounded-2xl p-3.5 flex flex-col space-y-3 transition-all duration-200 shadow-2xs relative ${
                   isDragOver ? 'ring-2 ring-blue-500/40 border-blue-400' : ''
                 }`}
                 style={{
@@ -1317,7 +1389,7 @@ export default function DealsPage() {
                 </div>
 
                 {/* Deal Cards Container */}
-                <div className="space-y-3 min-h-[120px]">
+                <div className="space-y-3 min-h-[180px]">
                   {items.length === 0 ? (
                     <div
                       className="border border-dashed rounded-xl p-6 text-center"
@@ -1333,24 +1405,19 @@ export default function DealsPage() {
                     visibleItems.map((deal) => {
                       const isMenuOpen = openMenuDealId === deal.id;
                       const effectivePrice = getEffectiveDealPrice(deal);
-                      const dealEst = getDealEstimate(deal);
-                      const dealSo = getDealSalesOrder(deal);
+                      const productLabel = dealProductLabel(deal);
+                      const productCount = dealProductCount(deal);
+                      const quotationCount = dealQuotationCount(deal);
 
                       return (
                         <div
                           key={deal.id}
                           draggable={true}
-                          tabIndex={0}
-                          role="link"
-                          aria-label={`View deal ${deal.name}`}
                           onClick={(event) => {
                             if (!event.target.closest('a, button, .deal-action-menu-container')) handleOpenDealDetail(deal);
                           }}
-                          onKeyDown={(event) => {
-                            if (event.target === event.currentTarget && event.key === 'Enter') handleOpenDealDetail(deal);
-                          }}
                           onDragStart={(e) => {
-                            e.dataTransfer.setData('text/plain', deal.id);
+                            e.dataTransfer.setData('text/plain', String(deal.id));
                           }}
                           className="bg-white border border-slate-200 hover:border-blue-400 rounded-xl p-3.5 shadow-2xs hover:shadow-md transition-all cursor-grab active:cursor-grabbing relative group space-y-2.5"
                         >
@@ -1389,10 +1456,10 @@ export default function DealsPage() {
                                     <span>View Deal</span>
                                   </button>
 
-                                  {deal.stage === 'Lost' && isAdmin && (
+                                  {isLostStage(resolveDealStage(deal)) && isAdmin && (
                                     <button
                                       type="button"
-                                      onClick={() => handleStageDrop(deal.id, 'Open')}
+                                      onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
                                       className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
                                     >
                                       <RotateCcw size={13} className="text-emerald-600" />
@@ -1400,7 +1467,7 @@ export default function DealsPage() {
                                     </button>
                                   )}
 
-                                  {deal.stage === 'Lost' && !isAdmin ? (
+                                  {isLostStage(resolveDealStage(deal)) && !isAdmin ? (
                                     <p className="px-3.5 py-1.5 text-[11px] text-slate-400 border-t border-slate-100 mt-1">
                                       Only an admin can reopen a lost deal.
                                     </p>
@@ -1410,7 +1477,7 @@ export default function DealsPage() {
                                     Move to
                                   </div>
                                   <div className="grid grid-cols-2 gap-1 px-2 pb-1">
-                                    {STAGES.filter((s) => s !== deal.stage).map((s) => (
+                                    {KANBAN_STAGES.filter((s) => !isSameStage(s, resolveDealStage(deal)) && !(isWonStage(resolveDealStage(deal)) && isLostStage(s))).map((s) => (
                                       <button
                                         key={s}
                                         type="button"
@@ -1425,46 +1492,49 @@ export default function DealsPage() {
                                   )}
 
                                   <div className="px-3.5 py-1 text-[11px] uppercase font-bold text-slate-400 border-t border-slate-100 mt-1">
-                                    ERP Documents
+                                    Documents
                                   </div>
                                   <button
                                     type="button"
-                                    onClick={() => openMakeEstimateModal(deal, deal.stage, 'Create or revise an estimate for this deal', 'Create Deal Estimate')}
-                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-indigo-700 hover:bg-indigo-50 flex items-center gap-2 cursor-pointer"
-                                  >
-                                    <FileText size={12} className="text-indigo-600" />
-                                    <span>Create Estimate</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCreateErpQuotation(deal)}
+                                    onClick={() => handleViewQuotation(deal)}
                                     className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
                                   >
                                     <FileText size={12} className="text-blue-600" />
-                                    <span>Create Quotation</span>
+                                    <span>View Quotation{quotationCount ? ` (${quotationCount})` : ''}</span>
                                   </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCreateErpSalesOrder(deal)}
-                                    className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2 cursor-pointer"
-                                  >
-                                    <ShoppingCart size={12} className="text-emerald-600" />
-                                    <span>Create Sales Order</span>
-                                  </button>
+                                  {hasPartiesProducts && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleCreateErpQuotation(deal)}
+                                      className="w-full px-3.5 py-1.5 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                                    >
+                                      <FileText size={12} className="text-blue-600" />
+                                      <span>Generate Quotation</span>
+                                    </button>
+                                  )}
 
                                   <div className="my-1 border-t border-slate-100" />
 
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setDealToDelete(deal);
-                                      setOpenMenuDealId(null);
-                                    }}
-                                    className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
-                                  >
-                                    <Trash2 size={13} className="text-rose-500" />
-                                    <span>Delete Deal</span>
-                                  </button>
+                                  {!isLostStage(resolveDealStage(deal)) && !isWonStage(resolveDealStage(deal)) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStageDrop(deal.id, lostTargetStage)}
+                                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <XCircle size={13} className="text-rose-500" />
+                                      <span>Mark as Lost</span>
+                                    </button>
+                                  )}
+                                  {isLostStage(resolveDealStage(deal)) && isAdmin && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
+                                      className="w-full px-3.5 py-2 text-left text-xs font-semibold text-emerald-700 hover:bg-emerald-50 flex items-center gap-2.5 cursor-pointer"
+                                    >
+                                      <RotateCcw size={13} className="text-emerald-600" />
+                                      <span>{deal.leadId ? 'Reopen Lead' : 'Reopen Deal'}</span>
+                                    </button>
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -1491,43 +1561,26 @@ export default function DealsPage() {
                             )}
                           </div>
 
-                          {/* Estimate / Sales Order Badges */}
-                          {dealEst && (
-                            <div className="flex flex-wrap gap-1">
-                              {dealEst.status === 'Rejected' || dealEst.status === 'Declined' || dealEst.status === 'Need Improvement' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded px-1.5 py-0.5" title="Estimate was rejected by client; deal is in Open stage for revision">
-                                  <XCircle size={10} className="text-rose-600" /> Estimate Rejected ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : dealEst.status === 'Sent' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 rounded px-1.5 py-0.5">
-                                  <Send size={10} className="text-purple-600" /> Estimate Sent ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : dealEst.status === 'Accepted' || dealEst.status === 'Converted' ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5">
-                                  <CheckCircle2 size={10} className="text-emerald-600" /> Estimate Won ({dealEst.estimateNumber || 'EST'})
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5">
-                                  <FileText size={10} className="text-slate-500" /> Estimate Draft ({dealEst.estimateNumber || 'EST'})
+                          {/* Products & quotations linked to the deal */}
+                          {(productLabel || quotationCount > 0) && (
+                            <div className="flex flex-wrap items-center gap-1">
+                              {productLabel && (
+                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md truncate max-w-full" title={(deal.productNames || []).join(', ') || productLabel}>
+                                  <Package size={10} className="text-slate-400 flex-shrink-0" />
+                                  <span className="truncate">{productLabel}</span>
+                                  {productCount > 1 && <span className="text-slate-400">· {productCount}</span>}
                                 </span>
                               )}
-                            </div>
-                          )}
-                          {dealSo && !dealEst && (
-                            <div className="flex flex-wrap gap-1">
-                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5">
-                                <ShoppingCart size={10} className="text-indigo-600" /> SO: {dealSo.orderNumber || ''}
-                              </span>
-                            </div>
-                          )}
-
-                          {/* Product Pill */}
-                          {deal.product && (
-                            <div>
-                              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200 px-2 py-0.5 rounded-md truncate max-w-full">
-                                <Tag size={10} className="text-slate-400 flex-shrink-0" />
-                                <span className="truncate">{deal.product}</span>
-                              </span>
+                              {quotationCount > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); handleViewQuotation(deal); }}
+                                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 cursor-pointer"
+                                  title="View latest quotation"
+                                >
+                                  <FileText size={10} className="text-blue-600" /> {quotationCount} {quotationCount === 1 ? 'Quotation' : 'Quotations'}
+                                </button>
+                              )}
                             </div>
                           )}
 
@@ -1580,7 +1633,7 @@ export default function DealsPage() {
                   <th className="py-3.5 px-4">Client</th>
                   <th className="py-3.5 px-4">Product</th>
                   <th className="py-3.5 px-4">Stage</th>
-                  <th className="py-3.5 px-4 text-right">Value (₹)</th>
+                  <th className="py-3.5 px-4 text-right">Value ({tenantCurrencySymbol()})</th>
                   <th className="py-3.5 px-4">Date</th>
                   <th className="py-3.5 px-4 text-right">Actions</th>
                 </tr>
@@ -1601,14 +1654,21 @@ export default function DealsPage() {
                         <span className="font-medium text-slate-700">{deal.client}</span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4 text-slate-600">{deal.product}</td>
+                    <td className="py-3.5 px-4 text-slate-600">
+                      {dealProductLabel(deal) ? (
+                        <span title={(deal.productNames || []).join(', ') || dealProductLabel(deal)}>{dealProductLabel(deal)}</span>
+                      ) : <span className="text-slate-400">—</span>}
+                      {dealQuotationCount(deal) > 0 && (
+                        <span className="block text-[11px] text-blue-600">{dealQuotationCount(deal)} {dealQuotationCount(deal) === 1 ? 'quotation' : 'quotations'}</span>
+                      )}
+                    </td>
                     <td className="py-3.5 px-4">
                       <span
                         className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                          STAGE_STYLES[deal.stage]?.headerBadge || 'bg-slate-100 text-slate-600 border-slate-200'
+                          STAGE_STYLES[resolveDealStage(deal)]?.headerBadge || 'bg-slate-100 text-slate-600 border-slate-200'
                         }`}
                       >
-                        {deal.stage}
+                        {resolveDealStage(deal)}
                       </span>
                     </td>
                     <td className="py-3.5 px-4 text-right font-bold text-slate-900">
@@ -1617,47 +1677,57 @@ export default function DealsPage() {
                     <td className="py-3.5 px-4 text-slate-500">{deal.date}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openMakeEstimateModal(deal, 'Sent', `Create an estimate for ${deal.name} before sending to client.`)}
-                          className="p-1.5 bg-amber-50 hover:bg-amber-100 text-amber-700 rounded-lg border border-amber-200 cursor-pointer"
-                          title="Create / Link Estimate"
-                          aria-label={`Make estimate for ${deal.name}`}
-                        >
-                          <FileSpreadsheet size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCreateErpQuotation(deal)}
-                          className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
-                          title="Create Quotation in ERP"
-                          aria-label={`Create quotation for ${deal.name}`}
-                        >
-                          <FileText size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleCreateErpSalesOrder(deal)}
-                          className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
-                          title="Create Sales Order in ERP"
-                          aria-label={`Create sales order for ${deal.name}`}
-                        >
-                          <ShoppingCart size={13} />
-                        </button>
+                        {dealQuotationCount(deal) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleViewQuotation(deal)}
+                            className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                            title="View Quotation"
+                            aria-label={`View quotation for ${deal.name}`}
+                          >
+                            <FileText size={13} />
+                          </button>
+                        )}
+                        {hasPartiesProducts && (
+                          <button
+                            type="button"
+                            onClick={() => handleCreateErpQuotation(deal)}
+                            className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg border border-blue-200 cursor-pointer"
+                            title="Generate Quotation"
+                            aria-label={`Generate quotation for ${deal.name}`}
+                          >
+                            <Edit2 size={13} />
+                          </button>
+                        )}
+                        {!isLostStage(resolveDealStage(deal)) && !isWonStage(resolveDealStage(deal)) && (
+                          <button
+                            type="button"
+                            onClick={() => handleStageDrop(deal.id, lostTargetStage)}
+                            className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 cursor-pointer"
+                            title="Lost Deal (Mark as Lost)"
+                            aria-label={`Mark deal ${deal.name} as lost`}
+                          >
+                            <XCircle size={13} />
+                          </button>
+                        )}
+                        {isLostStage(resolveDealStage(deal)) && isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
+                            className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
+                            title={deal.leadId ? 'Reopen Lead' : 'Reopen Deal'}
+                            aria-label={`Reopen deal ${deal.name}`}
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        )}
                         <button
                           onClick={() => handleOpenDealDetail(deal)}
                           className="p-1.5 bg-slate-50 hover:bg-slate-100 text-slate-600 rounded-lg border border-slate-200 cursor-pointer"
                           title="View Deal"
                           aria-label={`View deal ${deal.name}`}
                         >
-                          <Edit2 size={13} />
-                        </button>
-                        <button
-                          onClick={() => setDealToDelete(deal)}
-                          className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 cursor-pointer"
-                          title="Delete"
-                        >
-                          <Trash2 size={13} />
+                          <Eye size={13} />
                         </button>
                       </div>
                     </td>
@@ -1667,7 +1737,7 @@ export default function DealsPage() {
             </table>
           </div>
           {filteredDeals.length > 0 && (
-            <div className="border-t border-slate-200 bg-slate-50 px-4 py-2">
+            <div className="border-t border-border-subtle px-3">
               <Pagination
                 total={filteredDeals.length}
                 page={listPage}
@@ -1707,7 +1777,7 @@ export default function DealsPage() {
             <div className="rounded-2xl border border-purple-100 bg-purple-50 p-4">
               <h3 className="text-sm font-bold text-slate-900">Deal Stages</h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-600">Track a sales opportunity, its value and progress. Update its stage as the proposal moves forward, then record whether it was won or lost.</p>
-              <p className="mt-3 text-xs font-semibold text-purple-700">Stages: Draft, Sent, Open, Revised, Declined, Won, and Lost</p>
+              <p className="mt-3 text-xs font-semibold text-purple-700">Fixed 4 Deal Stages: Draft → In Progress → Lost → Won (new lead starts in Draft, call or task moves to In Progress, converted moves to Won, lost moves to Lost).</p>
             </div>
           </div>
           <p className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-relaxed text-slate-600">For example, a customer asking about a product starts as a lead. A proposal for that product is a deal whose value and outcome you can track here.</p>
@@ -1784,7 +1854,7 @@ export default function DealsPage() {
                 </div>
 
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Price (₹)</label>
+                  <label className="block font-semibold text-slate-700 mb-1">Price ({tenantCurrencySymbol()})</label>
                   <input
                     type="number"
                     min="0"
@@ -1878,152 +1948,24 @@ export default function DealsPage() {
         </div>
       )}
 
-      {dealToDelete && (
-        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-4 sm:p-6 max-h-[95vh] overflow-y-auto shadow-2xl border border-slate-100">
-            <div className="flex items-center gap-3 text-rose-600 mb-3">
-              <div className="w-10 h-10 rounded-full bg-rose-100 flex items-center justify-center">
-                <AlertTriangle size={20} />
-              </div>
-              <h3 className="text-base font-bold text-slate-900">Delete Deal?</h3>
-            </div>
+      <WonDealProductModal
+        open={Boolean(wonProductModalDeal)}
+        deal={wonProductModalDeal}
+        catalogItems={catalogItems}
+        submitting={isWonProductSubmitting}
+        onCancel={() => setWonProductModalDeal(null)}
+        onSubmit={handleWonProductSubmit}
+      />
 
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to delete <strong>{dealToDelete.name}</strong>? This action will remove this deal from the sales pipeline.
-            </p>
-
-            <div className="flex items-center justify-end gap-2 mt-6 pt-3 border-t border-slate-100 text-xs">
-              <button
-                type="button"
-                onClick={() => setDealToDelete(null)}
-                className="btn-outline"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteDeal}
-                className="btn-danger"
-              >
-                Yes, Delete Deal
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {estimateModalContext && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-3xl border border-slate-200 my-8 overflow-hidden flex flex-col max-h-[92vh]">
-            {/* Header */}
-            <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-100 bg-slate-50/70">
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center font-bold">
-                  <FileSpreadsheet size={18} />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    {estimateModalContext.title || 'Create Estimate'}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    Deal: <span className="font-semibold text-slate-700">{estimateModalContext.deal?.name}</span>
-                    {estimateModalContext.targetStage && (
-                      <> &bull; Moving to stage <span className="font-semibold text-blue-600">{estimateModalContext.targetStage}</span></>
-                    )}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setEstimateModalContext(null)}
-                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <X size={18} />
-              </button>
-            </div>
-
-            {/* Instruction Banner */}
-            {estimateModalContext.message && (
-              <div className="mx-5 mt-4 p-3 bg-amber-50/80 border border-amber-200 text-amber-800 text-xs rounded-xl flex items-start gap-2.5">
-                <AlertCircle size={15} className="text-amber-600 mt-0.5 shrink-0" />
-                <span className="leading-relaxed">{estimateModalContext.message}</span>
-              </div>
-            )}
-
-            {estimateFormError && (
-              <div className="mx-5 mt-3 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl flex items-center gap-2">
-                <AlertTriangle size={15} className="shrink-0" />
-                <span>{estimateFormError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveEstimateFromModal} className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
-              {/* Customer / Party Selection */}
-              <div>
-                <label className="block font-bold text-slate-700 mb-2">Customer & Contact Information</label>
-                <PartySelector
-                  value={estimatePartyData}
-                  onChange={setEstimatePartyData}
-                  customers={customers}
-                  leads={crmLeads}
-                />
-              </div>
-
-              {/* Line Items Section */}
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <label className="font-bold text-slate-700">Estimate Line Items & Pricing</label>
-                  <span className="text-xs text-slate-500">
-                    Total: <strong className="text-slate-900 text-sm">
-                      {formatPriceINR(
-                        (estimateLineItems || []).reduce(
-                          (sum, it) => sum + (Number(it.amount) || ((Number(it.qty) || 1) * (Number(it.rate) || 0))),
-                          0
-                        )
-                      )}
-                    </strong>
-                  </span>
-                </div>
-                <LineItemEditor
-                  allowCustomLines
-                  items={estimateLineItems}
-                  onChange={setEstimateLineItems}
-                  type="sales"
-                />
-              </div>
-
-              {/* Actions Footer */}
-              <div className="flex items-center justify-end gap-2 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setEstimateModalContext(null)}
-                  className="btn-outline"
-                  disabled={isEstimateSubmitting}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isEstimateSubmitting}
-                  className="px-5 h-9 bg-primary hover:bg-primary-dark text-white rounded-xl font-semibold text-xs shadow-2xs active:scale-[0.99] transition-all cursor-pointer flex items-center gap-2 disabled:opacity-50"
-                >
-                  {isEstimateSubmitting ? (
-                    <>
-                      <RotateCcw size={13} className="animate-spin" />
-                      <span>Saving Estimate...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FileSpreadsheet size={13} />
-                      <span>Create Estimate & Move Deal</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <StageTaskFormModal
+        open={Boolean(stageFormModalContext)}
+        deal={stageFormModalContext?.deal || null}
+        targetStage={stageFormModalContext?.targetStage || ''}
+        stageTaskForms={stageFormModalContext?.stageTaskForms || []}
+        submitting={isStageFormSubmitting}
+        onCancel={() => setStageFormModalContext(null)}
+        onSubmit={handleStageFormSubmit}
+      />
       {confirmDialogEl}
     </div>
   );

@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, CheckCircle2, Download, Eye, FileText, Flag, FolderOpen, FolderPlus, Pencil, Phone, Printer, Trash2, Users } from 'lucide-react';
+import { Building2, CheckCircle2, Download, Eye, FileText, Flag, FolderPlus, Pencil, Phone, Printer, Trash2, Users } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import { resolveFileUrl } from '../../../services/api';
+import { formatTenantAmount } from '../../../utils/currencyUtils';
 
-export const formatDealMoney = (value) => `₹ ${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+export const formatDealMoney = (value) => formatTenantAmount(value);
 export function formatDealDate(value) {
   if (!value) return 'Not specified';
   const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00` : value);
@@ -23,9 +24,9 @@ function Status({ value }) {
   return <span className="deal-record-status" data-status={String(value || 'Draft').toLowerCase().replaceAll(' ', '-')}>{value || 'Draft'}</span>;
 }
 
-export function ProductsTable({ products, discount, taxRate, onEdit, onRemove, onPricing }) {
+export function ProductsTable({ products, discount, taxRate, onEdit }) {
   const totals = dealTotals(products, discount, taxRate);
-  return <><Table columns={['#', 'Product', 'Description', 'Qty', 'Unit', 'Rate', 'Amount', 'Actions']} count={products.length} empty="No products added yet.">{products.map((item, index) => <tr key={item.id}><td>{index + 1}</td><td className="deal-cell-primary">{item.name}</td><td className="deal-cell-description">{item.details || item.description || '—'}</td><td>{item.qty}</td><td>{item.unit || 'Qty'}</td><td>{formatDealMoney(item.rate)}</td><td>{formatDealMoney(item.qty * item.rate)}</td><td><div className="deal-row-actions"><button aria-label={`Edit ${item.name}`} onClick={() => onEdit(item)}><Pencil size={14} /></button><button className="deal-delete-action" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item)}><Trash2 size={14} /></button></div></td></tr>)}</Table><div className="deal-totals"><dl><div><dt>Subtotal</dt><dd>{formatDealMoney(totals.subtotal)}</dd></div><div><dt>Discount</dt><dd>− {formatDealMoney(totals.discount)}</dd></div><div><dt>Tax ({Number(taxRate) || 0}%)</dt><dd>{formatDealMoney(totals.tax)}</dd></div><div className="deal-grand-total"><dt>Grand Total</dt><dd>{formatDealMoney(totals.total)}</dd></div></dl><button className="deal-text-action" onClick={onPricing}><Pencil size={12} />Edit discount & tax</button></div></>;
+  return <><Table columns={['#', 'Product', 'Description', 'Qty', 'Unit', 'Rate', 'Amount', 'Actions']} count={products.length} empty="No products added yet.">{products.map((item, index) => <tr key={item.id}><td>{index + 1}</td><td className="deal-cell-primary">{item.name}</td><td className="deal-cell-description">{item.details || item.description || '—'}</td><td>{item.qty}</td><td>{item.unit || 'Qty'}</td><td>{formatDealMoney(item.rate)}</td><td>{formatDealMoney(item.qty * item.rate)}</td><td><div className="deal-row-actions"><button aria-label={`Edit ${item.name}`} onClick={() => onEdit(item)}><Pencil size={14} /></button></div></td></tr>)}</Table><div className="deal-totals"><dl><div><dt>Subtotal</dt><dd>{formatDealMoney(totals.subtotal)}</dd></div><div><dt>Discount</dt><dd>− {formatDealMoney(totals.discount)}</dd></div><div><dt>Tax ({Number(taxRate) || 0}%)</dt><dd>{formatDealMoney(totals.tax)}</dd></div><div className="deal-grand-total"><dt>Grand Total</dt><dd>{formatDealMoney(totals.total)}</dd></div></dl></div></>;
 }
 
 export function ActivitiesTimeline({ activities }) {
@@ -75,19 +76,27 @@ export function DocumentsTable({ documents, onRemove }) {
   return <><Table columns={['#', 'File Name', 'Type', 'Uploaded By', 'Date', 'Actions']} count={documents.length} empty="No documents uploaded yet.">{documents.map((item, index) => <tr key={item.id}><td>{index + 1}</td><td className="deal-cell-primary"><button className="deal-text-action" onClick={() => setPreview(item)}>{item.name}</button></td><td>{type(item)}</td><td>{item.uploadedBy || 'Not recorded'}</td><td>{formatDealDate(item.createdAt)}</td><td><div className="deal-row-actions"><button aria-label={`View ${item.name}`} onClick={() => setPreview(item)}><Eye size={14} /></button><a aria-label={`Download ${item.name}`} href={docUrl(item)} download={item.name} target="_blank" rel="noreferrer"><Download size={14} /></a><button className="deal-delete-action" aria-label={`Remove ${item.name}`} onClick={() => onRemove(item)}><Trash2 size={14} /></button></div></td></tr>)}</Table><Modal isOpen={Boolean(preview)} onClose={() => setPreview(null)} title={preview?.name} size="lg">{preview && <><p className="deal-action-hint">{type(preview)} · {Math.ceil((preview.size || 0) / 1024)} KB · {preview.uploadedBy || 'Not recorded'}</p>{/^image\/(png|jpeg|gif|webp)$/i.test(docMime(preview)) ? <img className="deal-document-preview" src={docUrl(preview)} alt={preview.name} /> : /^application\/pdf$/i.test(docMime(preview)) ? <iframe className="deal-document-preview" title={preview.name} src={docUrl(preview)} /> : <p className="deal-detail-empty">Download this file to view its contents.</p>}<a className="btn-primary btn-sm" href={docUrl(preview)} download={preview.name} target="_blank" rel="noreferrer"><Download size={14} />Download</a></>}</Modal></>;
 }
 
-export function QuotationsTable({ quotations }) {
+/**
+ * Generated quotations open in an inline preview (`onPreview`); there is no
+ * `/crm/quotations` page to navigate to. Uploaded files keep their direct
+ * view / download links.
+ */
+export function QuotationsTable({ quotations, onPreview }) {
   return <Table columns={['#', 'Quotation', 'Date', 'Amount', 'Status', 'Sent On', 'Actions']} count={quotations.length} empty="No quotations linked to this deal yet.">{quotations.map((quote, index) => {
-    const url = `/crm/quotations?quotationId=${encodeURIComponent(quote.id)}`;
+    const label = quote.quoteNumber || quote.id;
     const sentOn = quote.sentAt || quote.sentOn || (quote.activity || quote.activities)?.find((item) => /sent/i.test(item.type))?.timestamp;
-    return <tr key={quote.id}><td>{index + 1}</td><td><Link className="deal-text-action" to={url}>{quote.quoteNumber || quote.id}</Link></td><td>{formatDealDate(quote.date)}</td><td>{formatDealMoney(quote.amount)}</td><td><Status value={quote.status} /></td><td>{sentOn ? formatDealDate(sentOn) : 'Not sent'}</td><td><div className="deal-row-actions"><Link aria-label={`View ${quote.quoteNumber || quote.id}`} to={url}><Eye size={14} /></Link><Link aria-label={`Print ${quote.quoteNumber || quote.id}`} to={`${url}&print=true`}><Printer size={14} /></Link></div></td></tr>;
+    const isFileQuote = Boolean(quote.fileUrl);
+    const open = (print = false) => onPreview?.(quote, { print });
+    return <tr key={quote.id}><td>{index + 1}</td><td>{isFileQuote ? <a className="deal-text-action" href={quote.fileUrl} target="_blank" rel="noreferrer">{label}</a> : <button type="button" className="deal-text-action" onClick={() => open()}>{label}</button>}</td><td>{formatDealDate(quote.date)}</td><td>{formatDealMoney(quote.amount)}</td><td><Status value={quote.status} /></td><td>{sentOn ? formatDealDate(sentOn) : 'Not sent'}</td><td><div className="deal-row-actions">{isFileQuote ? <><button type="button" aria-label={`View ${label}`} onClick={() => open()}><Eye size={14} /></button><a aria-label={`Download ${label}`} href={quote.fileUrl} download={quote.quoteNumber || 'quotation'} target="_blank" rel="noreferrer"><Download size={14} /></a></> : <><button type="button" aria-label={`View ${label}`} onClick={() => open()}><Eye size={14} /></button><button type="button" aria-label={`Print ${label}`} onClick={() => open(true)}><Printer size={14} /></button></>}</div></td></tr>;
   })}</Table>;
 }
 
-export function TasksTable({ tasks, onEdit, onRemove }) {
-  return <Table columns={['#', 'Task', 'Assignee', 'Due Date', 'Status', 'Actions']} count={tasks.length} empty="No tasks linked to this deal yet.">{tasks.map((task, index) => <tr key={task.id}><td>{index + 1}</td><td className="deal-cell-primary">{task.title}</td><td>{task.owner || 'Unassigned'}</td><td>{formatDealDate(task.dueDate)}</td><td><Status value={task.status} /></td><td><div className="deal-row-actions"><button aria-label={`Edit task ${task.title}`} onClick={() => onEdit(task)}><Pencil size={14} /></button><button className="deal-delete-action" aria-label={`Remove task ${task.title}`} onClick={() => onRemove(task)}><Trash2 size={14} /></button></div></td></tr>)}</Table>;
+/** View-only: deal tasks are managed from the Tasks module. */
+export function TasksTable({ tasks }) {
+  return <Table columns={['#', 'Task', 'Assignee', 'Due Date', 'Status']} count={tasks.length} empty="No tasks linked to this deal yet.">{tasks.map((task, index) => <tr key={task.id}><td>{index + 1}</td><td className="deal-cell-primary">{task.title}</td><td>{task.owner || 'Unassigned'}</td><td>{formatDealDate(task.dueDate)}</td><td><Status value={task.status} /></td></tr>)}</Table>;
 }
 
-export function RelatedCards({ deal, project, customer }) {
+export function RelatedCards({ deal, project, customer, onCreateProject }) {
   const [customerOpen, setCustomerOpen] = useState(false);
-  return <><div className="deal-related-cards"><article><FileText size={20} /><h3>Source Lead</h3><strong>{deal.leadNumber || deal.leadId || 'Not linked'}</strong><p>{deal.leadName || 'Source enquiry'}</p>{deal.leadId != null && <Link className="btn-outline btn-sm" to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>View Lead</Link>}</article><article><FolderOpen size={20} /><h3>Project</h3><strong>{project?.projectNumber || 'Not created'} {project && <Status value={project.status} />}</strong><p>{project?.name || 'Create a project from this deal'}</p>{project && <Link className="btn-outline btn-sm" to={`/crm/projects/${encodeURIComponent(project.id)}`}>View Project</Link>}</article><article><Building2 size={20} /><h3>Customer</h3><strong>{customer?.code || customer?.id || deal.customerId || deal.partyId || deal.client || 'Not specified'}</strong><p>{customer?.name || deal.client}</p>{(customer || deal.client) && <button className="btn-outline btn-sm" onClick={() => setCustomerOpen(true)}>View Customer</button>}</article></div><Modal isOpen={customerOpen} onClose={() => setCustomerOpen(false)} title="Customer Details"><dl className="deal-info-list">{[['Name', customer?.name || deal.client], ['Contact Person', customer?.contactPerson || deal.contactPerson], ['Email', customer?.email || deal.email], ['Phone', customer?.phone || deal.phone], ['Customer Code', customer?.code || deal.customerId || deal.partyId]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Modal></>;
+  return <><div className="deal-related-cards"><article><FileText size={20} /><h3>Source Lead</h3><strong>{deal.leadNumber || deal.leadId || 'Not linked'}</strong><p>{deal.leadName || 'Source enquiry'}</p>{deal.leadId != null && <Link className="btn-outline btn-sm" to={`/crm/leads/${encodeURIComponent(deal.leadId)}`}>View Lead</Link>}</article><article><Building2 size={20} /><h3>Customer</h3><strong>{customer?.code || customer?.id || deal.customerId || deal.partyId || deal.client || 'Not specified'}</strong><p>{customer?.name || deal.client}</p>{(customer || deal.client) && <button className="btn-outline btn-sm" onClick={() => setCustomerOpen(true)}>View Customer</button>}</article></div><Modal isOpen={customerOpen} onClose={() => setCustomerOpen(false)} title="Customer Details"><dl className="deal-info-list">{[['Name', customer?.name || deal.client], ['Contact Person', customer?.contactPerson || deal.contactPerson], ['Email', customer?.email || deal.email], ['Phone', customer?.phone || deal.phone], ['Customer Code', customer?.code || deal.customerId || deal.partyId]].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not specified'}</dd></div>)}</dl></Modal></>;
 }

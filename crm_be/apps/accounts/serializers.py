@@ -9,10 +9,28 @@ from apps.core.serializers import (
     BaseSerializer,
     TenantPrimaryKeyRelatedField,
 )
-from apps.core.validators import validate_email_format, validate_phone_number
+from apps.core.tenancy import bypass_rls_context
+from apps.core.validators import (
+    validate_email_format,
+    validate_phone_number,
+    validate_plain_text_name,
+)
 
 from .invites import send_invite_on_commit
-from .models import Client, Permission, Role, RolePermission, User, UserPermission, UserSession
+
+DUPLICATE_EMAIL_MESSAGE = (
+    "Please enter correct email address. This email address is already in use."
+)
+from .models import (
+    Client,
+    Department,
+    Permission,
+    Role,
+    RolePermission,
+    User,
+    UserPermission,
+    UserSession,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -82,9 +100,25 @@ class MeUserSerializer(BaseModelSerializer):
 
 
 class TenantSerializer(BaseModelSerializer):
+    features = serializers.SerializerMethodField()
+    subscription = serializers.SerializerMethodField()
+    allowedIntegrations = serializers.SerializerMethodField()
+
     class Meta:
         model = Client
-        fields = ["id", "name", "plan"]
+        fields = ["id", "name", "plan", "features", "subscription", "allowedIntegrations"]
+
+    def get_features(self, client):
+        from .plans import resolve_client_features
+        return resolve_client_features(client)
+
+    def get_subscription(self, client):
+        from .plans import get_subscription_state
+        return get_subscription_state(client)
+
+    def get_allowedIntegrations(self, client):
+        from .plans import get_allowed_integrations_for_client
+        return get_allowed_integrations_for_client(client)
 
 
 class LoginSerializer(BaseSerializer):
@@ -156,6 +190,9 @@ class UpdateMeSerializer(BaseModelSerializer):
         model = User
         fields = ["name", "phone", "avatar"]
 
+    def validate_name(self, value):
+        return validate_plain_text_name(value, "name")
+
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
 
@@ -204,6 +241,8 @@ class UserSerializer(BaseModelSerializer):
     )
     avatar = serializers.CharField(source="avatar_url", required=False, allow_null=True)
     joinedDate = serializers.DateField(source="joined_date", required=False, allow_null=True)
+    dateOfBirth = serializers.DateField(source="date_of_birth", required=False, allow_null=True)
+    greetingOptOut = serializers.BooleanField(source="greeting_opt_out", required=False)
     lastLogin = serializers.DateTimeField(source="last_login_at", read_only=True)
     partyId = TenantPrimaryKeyRelatedField(
         source="party", model="masters.Party", required=False, allow_null=True
@@ -217,7 +256,7 @@ class UserSerializer(BaseModelSerializer):
         model = User
         fields = [
             "id", "name", "email", "phone", "role", "roleId", "department", "status",
-            "joinedDate", "lastLogin", "employeeId", "employeeRecordId", "employeeName",
+            "joinedDate", "dateOfBirth", "greetingOptOut", "lastLogin", "employeeId", "employeeRecordId", "employeeName",
             "location", "reportingManager",
             "reportingManagerId", "avatar", "permissions", "crm_roles", "password",
             "partyId", "partyName", "isCustomer",
@@ -324,26 +363,19 @@ class UserSerializer(BaseModelSerializer):
             attrs["employee"] = employee
             return attrs
 
-        already = linked_employee(self.instance) if self.instance is not None else None
-        email = (attrs.get("email") or "").strip()
-        if already is None and email and not is_customer:
-            from apps.hrms.models import Employee
-
-            match = Employee.objects.filter(
-                client_id=client_id, email__iexact=email, deleted_at__isnull=True
-            ).first()
-            if match is not None and linked_user(match) is None:
-                attrs["employee"] = match
         return attrs
+
+    def validate_name(self, value):
+        return validate_plain_text_name(value, "name")
 
     def validate_email(self, value):
         value = validate_email_format(value, "email", required=True)
-        client_id = self.context.get("client_id")
-        existing = User.objects.filter(client_id=client_id, email=value, deleted_at__isnull=True)
-        if self.instance is not None:
-            existing = existing.exclude(pk=self.instance.pk)
-        if existing.exists():
-            raise serializers.ValidationError("A user with this email already exists.")
+        with bypass_rls_context():
+            existing = User.objects.filter(email__iexact=value, deleted_at__isnull=True)
+            if self.instance is not None:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
         return value
 
     def validate_phone(self, value):
@@ -363,6 +395,18 @@ class UserSerializer(BaseModelSerializer):
     def create(self, validated_data):
         password = validated_data.pop("password", None)
         user = User(**validated_data)
+        if user.role_id is None and user.party_id is None:
+            client_id = user.client_id or self.context.get("client_id")
+            if client_id:
+                default_role = (
+                    Role.objects.filter(client_id=client_id, code="SE").first()
+                    or Role.objects.filter(client_id=client_id)
+                    .exclude(code="AD")
+                    .order_by("created_at")
+                    .first()
+                )
+                if default_role is not None:
+                    user.role = default_role
         if password and str(password).strip():
             user.set_password(str(password).strip())
         else:
@@ -424,9 +468,7 @@ class RoleSerializer(BaseModelSerializer):
             "id", "code", "name", "description", "is_system", "is_active", "userCount",
             "permissions", "selectedPermissions", "created_at", "updated_at",
         ]
-        read_only_fields = ["is_system", "created_at", "updated_at"]
-        # The Roles screen asks for a name only; the code is derived from it.
-        extra_kwargs = {"code": {"required": False}}
+        read_only_fields = ["code", "is_system", "created_at", "updated_at"]
 
     def get_userCount(self, role):
         cached = getattr(role, "user_count", None)
@@ -435,9 +477,10 @@ class RoleSerializer(BaseModelSerializer):
         return role.users.filter(deleted_at__isnull=True).count()
 
     def get_permissions(self, role):
-        return sorted(
-            RolePermission.objects.filter(role=role).values_list("permission_id", flat=True)
-        )
+        if getattr(role, "code", None) in ("AD", "FC") and getattr(role, "client_id", None):
+            from .plans import plan_allowed_permission_ids
+            return sorted(plan_allowed_permission_ids(role.client_id))
+        return sorted(role.permission_ids())
 
     def validate_code(self, value):
         client_id = self.context.get("client_id")
@@ -467,7 +510,7 @@ class RoleSerializer(BaseModelSerializer):
             base = "".join(w[0] for w in words[:4]).upper()
         else:
             base = (words[0][:3] if words else "ROLE").upper()
-        taken = set(
+        taken = {"AD", "FC"} | set(
             Role.objects.filter(
                 client_id=self.context.get("client_id"), deleted_at__isnull=True
             ).values_list("code", flat=True)
@@ -508,6 +551,59 @@ class RoleSerializer(BaseModelSerializer):
         return role
 
 
+class DepartmentSerializer(BaseModelSerializer):
+    """Administration -> Departments row: ``{ id, name, description, isActive,
+    status, userCount }``. ``status`` mirrors ``isActive`` for list filters."""
+
+    status = serializers.SerializerMethodField()
+    userCount = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Department
+        fields = [
+            "id", "name", "description", "is_active", "status", "userCount",
+            "created_at", "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_status(self, department):
+        return "Active" if department.is_active else "Inactive"
+
+    def get_userCount(self, department):
+        cached = getattr(department, "user_count", None)
+        if cached is not None:
+            return cached
+        return User.objects.filter(
+            client_id=department.client_id,
+            department__iexact=department.name,
+            deleted_at__isnull=True,
+        ).count()
+
+    def to_internal_value(self, data):
+        data = data.copy() if hasattr(data, "copy") else dict(data)
+        # Accept ``status: "Active" | "Inactive"`` as well as ``isActive``.
+        if "status" in data and "isActive" not in data and "is_active" not in data:
+            data["isActive"] = str(data.get("status") or "").strip().lower() != "inactive"
+        return super().to_internal_value(data)
+
+    def validate_name(self, value):
+        name = (value or "").strip()
+        if not name:
+            raise serializers.ValidationError("Department name is required.")
+        if name.lower() == "any":
+            raise serializers.ValidationError("'Any' is reserved and cannot be a department name.")
+        existing = Department.objects.filter(
+            client_id=self.context.get("client_id"),
+            name__iexact=name,
+            deleted_at__isnull=True,
+        )
+        if self.instance is not None:
+            existing = existing.exclude(pk=self.instance.pk)
+        if existing.exists():
+            raise serializers.ValidationError("A department with this name already exists.")
+        return name
+
+
 class PermissionSerializer(BaseModelSerializer):
     class Meta:
         model = Permission
@@ -532,3 +628,48 @@ class ClientSerializer(BaseModelSerializer):
 
     def get_userCount(self, client):
         return client.users.filter(deleted_at__isnull=True).count()
+
+    def _unwrap_validator(self, fn, value, field_name):
+        try:
+            return fn(value, field_name, required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+
+    def validate_name(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Company / Tenant Name is required.")
+        with bypass_rls_context():
+            qs = Client.objects.filter(name__iexact=cleaned, deleted_at__isnull=True)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError("A tenant with this name already exists.")
+        return cleaned
+
+    def validate_contact_email(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        cleaned = self._unwrap_validator(validate_email_format, value, "contact_email")
+        with bypass_rls_context():
+            qs = Client.objects.filter(contact_email__iexact=cleaned, deleted_at__isnull=True)
+            if self.instance is not None:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise serializers.ValidationError("This contact email is already used by another tenant.")
+        return cleaned
+
+    def validate_contact_phone(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        cleaned = self._unwrap_validator(validate_phone_number, value, "contact_phone")
+        if cleaned:
+            with bypass_rls_context():
+                qs = Client.objects.filter(contact_phone=cleaned, deleted_at__isnull=True)
+                if self.instance is not None:
+                    qs = qs.exclude(pk=self.instance.pk)
+                if qs.exists():
+                    raise serializers.ValidationError("This contact phone number is already used by another tenant.")
+        return cleaned

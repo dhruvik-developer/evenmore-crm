@@ -26,6 +26,7 @@ const POLICY_LIBRARY = ['view_staff', 'view_all_policies', 'manage_company_polic
 const ROUTE_PERMISSIONS = [
   ['/dashboard', null],
   ['/my-profile', null],
+  ['/staff', ['view_staff', 'create_staff', 'edit_staff', 'manage_users']],
   ['/project-chats', ['view_projects', 'view_pms']],
 
   // Customer Tracking & Estimates portal
@@ -38,20 +39,26 @@ const ROUTE_PERMISSIONS = [
 
   // CRM
   ['/crm/dashboard', 'show_crm_dashboard'],
-  ['/crm/reports', 'show_crm_dashboard'],
+  ['/crm/reports', ['view_crm_reports', 'manage_pipeline']],
+  ['/crm/chat', ['use_team_chat', 'use_live_chat']],
   ['/crm/deals', 'manage_deals'],
-  ['/crm/contracts', 'manage_deals'],
+  ['/crm/contracts', ['view_contracts', 'manage_contracts', 'manage_pipeline']],
+  ['/crm/tasks/allocation', ['manage_task_allocation', 'assign_task', 'manage_pipeline']],
   ['/crm/tasks', ['view_task', 'manage_task_allocation']],
+  ['/crm/calendar', ['view_crm_calendar', 'view_meetings', 'view_task', 'view_all_crm_tasks', 'view_own_crm_tasks', 'manage_task_allocation']],
   ['/crm/tasks/calling-pools', ['manage_calling_pool', 'manage_pipeline', 'assign_task', 'manage_task_allocation']],
   ['/crm/tasks/calling-report', ['view_calling_report', 'assign_task', 'manage_task_allocation']],
-  ['/crm/leads/forms', ['manage_pipeline', 'create_lead']],
-  ['/crm/leads/form-builder', 'manage_pipeline'],
-  ['/crm/leads/create-form', 'manage_pipeline'],
-  ['/crm/leads/tasks-master', 'view_task'],
-  ['/crm/leads/stage-tasks', 'view_task'],
+  ['/crm/leads/forms', ['manage_lead_forms', 'manage_pipeline']],
+  ['/crm/leads/form-builder', ['manage_lead_forms', 'manage_pipeline']],
+  ['/crm/leads/create-form', ['manage_lead_forms', 'manage_pipeline']],
+  ['/crm/leads/tasks-master', ['manage_pipeline', 'manage_task_allocation']],
+  ['/crm/leads/stage-tasks', ['manage_pipeline', 'manage_task_allocation']],
   ['/crm/leads', 'view_lead'],
+  ['/crm/user-allocation', ['view_user_locations', 'edit_user_locations', 'manage_user_allocations', 'view_staff', 'menu_crm']],
+  ['/crm/integrations', ['manage_integrations', 'manage_pipeline']],
+  ['/crm/greetings', ['view_greetings', 'manage_greetings', 'manage_pipeline']],
   ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],
-  ['/crm/projects', ['manage_deals', 'view_lead']],
+  ['/crm/projects', ['manage_crm_projects', 'manage_deals', 'view_lead']],
   ['/crm', ['view_lead', 'show_crm_dashboard', 'manage_deals', 'view_task']],
 
   // PMS (Projects)
@@ -96,10 +103,10 @@ const ROUTE_PERMISSIONS = [
   ['/expenses', ['view_purchase', 'create_bill', 'record_payment_out']],
 
   // Parties
-  ['/parties', ['manage_parties', 'view_parties', 'view_masters', 'manage_deals', 'view_lead']],
+  ['/parties', ['manage_parties', 'view_parties', 'view_masters']],
 
   // Product Inventory
-  ['/products', ['view_masters', 'manage_items', 'manage_masters', 'view_lead']],
+  ['/products', ['view_masters', 'manage_items', 'manage_masters', 'view_inventory', 'edit_inventory']],
 
   // Inventory
   ['/inventory/raw-materials', ['view_inventory', 'manage_items']],
@@ -132,9 +139,11 @@ const ROUTE_PERMISSIONS = [
 
   // HRMS
   ['/hrms/dashboard', 'show_hrm_dashboard'],
+  ['/hrms/attendance/daily', ['mark_attendance', 'view_team_attendance']],
+  ['/hrms/attendance/report', ['view_attendance_report', 'view_team_attendance']],
   ['/hrms/attendance/mark', 'mark_attendance'],
-  ['/hrms/attendance', 'view_team_attendance'],
-  ['/hrms/leave', ['apply_leave', 'approve_leave']],
+  ['/hrms/attendance', ['mark_attendance', 'view_team_attendance']],
+  ['/hrms/leave', ['apply_leave', 'approve_leave', 'manage_leave_types']],
   ['/hrms/payroll', ['view_own_payslip', 'generate_payroll', 'approve_payroll']],
   ['/hrms/recruitment', ['create_staff', 'manage_roles']],
   ['/hrms/performance', ['approve_payroll', 'manage_roles', 'edit_salary_structure']],
@@ -158,11 +167,12 @@ const ROUTE_PERMISSIONS = [
   // Administration
   ['/administration/users', 'menu_admin'],
   ['/administration/roles', 'menu_admin'],
+  ['/administration/custom-fields', ['view_custom_fields', 'manage_custom_fields', 'menu_admin']],
   ['/administration/settings', 'menu_admin'],
-  ['/administration/support-tickets', 'manage_support_tickets'],
+  ['/administration/support-tickets', ['view_support_tickets', 'manage_support_tickets']],
   ['/administration', 'menu_admin'],
   // Outgoing webhooks: admin data (the API answers 403 to anyone else).
-  ['/settings/webhooks', ['manage_company_profile', 'menu_admin']],
+  ['/settings/webhooks', ['manage_webhooks', 'manage_company_profile', 'menu_admin']],
   ['/settings', 'menu_admin'],
 ];
 
@@ -213,6 +223,90 @@ const SELF_SERVICE_ROUTES = new Set([
   '/customer/projects',
   '/customer/estimates',
 ]);
+
+// SaaS subscription plan feature gating (longest matching prefix wins).
+const ROUTE_FEATURES = [
+  ['/crm/dashboard', 'leads_deals'],
+  ['/crm/reports', 'reports_export'],
+  ['/crm/leads/forms', 'public_forms'],
+  ['/crm/leads/form-builder', 'public_forms'],
+  ['/crm/leads/create-form', 'public_forms'],
+  ['/crm/leads/tasks-master', 'stage_tasks'],
+  ['/crm/leads/stage-tasks', 'stage_tasks'],
+  ['/crm/stage-tasks', 'stage_tasks'],
+  ['/crm/leads', 'leads_deals'],
+  ['/crm/tasks/calling-pools', 'calling_pools'],
+  ['/crm/tasks/calling-report', 'calling_pools'],
+  ['/crm/tasks/allocation', 'team_allocations'],
+  ['/crm/tasks', 'tasks_reminders'],
+  ['/crm/calendar', 'calendar_meetings'],
+  ['/crm/chat', 'live_chat'],
+  ['/crm/user-allocation', 'user_locations'],
+  ['/crm/deals', 'leads_deals'],
+  ['/crm/contracts', 'contracts'],
+  ['/crm/projects', 'projects'],
+  ['/crm/system-setup', 'crm_setup'],
+  ['/crm/greetings', 'greeting_templates'],
+  ['/crm/integrations', 'webhooks'],
+  ['/parties', 'parties_products'],
+  ['/products', 'parties_products'],
+  ['/staff', 'administration'],
+  ['/administration/users', 'administration'],
+  ['/administration/roles', 'administration'],
+  ['/administration/clients', 'administration'],
+  ['/administration/custom-fields', 'custom_fields'],
+  ['/administration/settings', 'administration'],
+  ['/administration/support-tickets', 'support_tickets'],
+  ['/administration', 'administration'],
+  ['/hrms/attendance', 'hrms_attendance'],
+  ['/hrms/leave', 'hrms_leave'],
+  ['/hrms', 'hrms_attendance'],
+  ['/settings/webhooks', 'webhooks'],
+];
+
+const ADMIN_ONLY_PREFIXES = ['/administration', '/settings'];
+
+export function isTenantAdmin(currentUser) {
+  if (!currentUser) return false;
+  if (currentUser.isSuperuser || currentUser.isAdmin) return true;
+  const roleCode = String(currentUser?.role?.code || '').toUpperCase();
+  const roleName = String(currentUser?.role?.name || currentUser?.role || '').toLowerCase();
+  return (
+    roleCode === 'AD' ||
+    roleCode === 'FC' ||
+    roleName === 'admin' ||
+    roleName === 'administrator' ||
+    roleName.includes('founder') ||
+    roleName.includes('chairman')
+  );
+}
+
+function isAdminOnlyPath(path) {
+  if (!path) return false;
+  return ADMIN_ONLY_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+export function routeFeature(path) {
+  if (!path) return null;
+  let best = null;
+  for (const [prefix, featureKey] of ROUTE_FEATURES) {
+    const matches = path === prefix || path.startsWith(`${prefix}/`);
+    if (matches && (!best || prefix.length > best[0].length)) best = [prefix, featureKey];
+  }
+  return best ? best[1] : null;
+}
+
+export function hasPlanFeature(featureKey, planFeatures = null) {
+  if (!featureKey || !planFeatures || typeof planFeatures !== 'object') return true;
+  return Boolean(planFeatures[featureKey]);
+}
+
+export function isFeatureEnabled(path, planFeatures = null) {
+  if (!planFeatures || typeof planFeatures !== 'object') return true;
+  const featureKey = routeFeature(path);
+  if (!featureKey) return true;
+  return hasPlanFeature(featureKey, planFeatures);
+}
 
 export function routePermission(path) {
   if (!path) return null;
@@ -320,10 +414,29 @@ export function canUseDashboard(currentUser, granted = []) {
  * the page's own permission, plus its module's `menu_*` unless it is a
  * self-service page.
  */
-export function canOpenPath(path, granted = [], currentUser = null) {
-  if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
-  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
+export function canOpenPath(path, granted = [], currentUser = null, planFeatures = null, allowedIntegrations = null) {
   const clean = String(path || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  const list = Array.isArray(granted) ? granted : (granted ? [granted] : []);
+  const isCustomer = Boolean(
+    currentUser?.isCustomer ||
+    currentUser?.role?.code === 'CU' ||
+    String(currentUser?.role?.name || currentUser?.role || '').toLowerCase() === 'customer'
+  );
+  if (clean === '/crm/chat' && isCustomer) {
+    return false;
+  }
+  if (
+    (clean === '/crm/integrations' || clean.startsWith('/crm/integrations/')) &&
+    Array.isArray(allowedIntegrations) &&
+    allowedIntegrations.length === 0 &&
+    !currentUser?.isSuperuser &&
+    !canUse(['manage_integrations', 'manage_pipeline'], list)
+  ) {
+    return false;
+  }
+  if (!isFeatureEnabled(clean, planFeatures)) return false;
+  if (isAdminOnlyPath(clean) && !isTenantAdmin(currentUser)) return false;
+  if (currentUser?.isSuperuser || currentUser?.isAdmin) return true;
   if (clean === '/dashboard' && currentUser && !canUseDashboard(currentUser, list)) {
     return false;
   }
@@ -336,15 +449,33 @@ export function canOpenPath(path, granted = [], currentUser = null) {
   return !menu || canUse(menu, list);
 }
 
-/** NAV filtered to what `granted` (the /auth/me permission ids) allows. */
-export function filterNavByPermission(items, granted, currentUser) {
-  if (currentUser?.isSuperuser || currentUser?.isAdmin) return items;
+/** NAV filtered to what `granted` (the /auth/me permission ids) and `planFeatures` allow. */
+export function filterNavByPermission(items, granted, currentUser, planFeatures = null, allowedIntegrations = null) {
+  const isAdmin = isTenantAdmin(currentUser);
+  const isPrivileged = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin);
   function visit(item, inMenu) {
     if (item.children) {
+      if (item.menu === 'menu_admin' && !isAdmin) return null;
       const children = item.children.map((child) => visit(child, true)).filter(Boolean);
       if (!children.length) return null;
       return { ...item, children };
     }
+    if (
+      item.to === '/crm/integrations' &&
+      Array.isArray(allowedIntegrations) &&
+      allowedIntegrations.length === 0 &&
+      !currentUser?.isSuperuser &&
+      !canUse(['manage_integrations', 'manage_pipeline'], granted)
+    ) {
+      return null;
+    }
+    if (!isFeatureEnabled(item.to, planFeatures)) return null;
+    if (item.to === '/staff' && isAdmin) {
+      // Admins already have Administration -> Users; non-admin staff need view_staff.
+      return null;
+    }
+    if (isAdminOnlyPath(item.to) && !isAdmin) return null;
+    if (isPrivileged) return item;
     if (item.to === '/dashboard' && currentUser && !canUseDashboard(currentUser, granted)) {
       return null;
     }

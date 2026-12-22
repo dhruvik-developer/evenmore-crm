@@ -8,6 +8,11 @@ function escapeHtml(value) {
 }
 
 function buildContractHtml(contract, deal) {
+  const clientSig = contract.clientSignature || contract.client_signature;
+  const clientSigner = contract.clientSignedBy || contract.client_signed_by || contract.customer || 'Client Signatory';
+  const companySig = contract.companySignature || contract.company_signature;
+  const companySigner = contract.companySignedBy || contract.company_signed_by || 'Authorized Signatory';
+
   const rows = [
     ['Contract Number', contract.contractNumber],
     ['Contract Type', contract.contractType],
@@ -22,6 +27,30 @@ function buildContractHtml(contract, deal) {
     ['Description', contract.description],
   ];
 
+  const signaturesHtml = `
+    <h2 style="font-size: 14px; margin: 24px 0 10px; font-weight: 700; text-transform: uppercase;">Signatures &amp; Authorization</h2>
+    <table style="border-collapse: collapse; width: 100%; max-width: 720px; font-size: 12px;">
+      <tr>
+        <td style="width: 50%; border: 1px solid #dbe2ea; padding: 12px; vertical-align: top;">
+          <div style="font-weight: 700; color: #334155; margin-bottom: 8px;">Client Signatory</div>
+          ${clientSig
+            ? `<div style="height: 64px; display: flex; align-items: center; margin-bottom: 8px;"><img src="${escapeHtml(clientSig)}" alt="Client Signature" style="max-height: 60px; max-width: 100%; object-fit: contain;" /></div>`
+            : `<div style="height: 64px; border-bottom: 1px dashed #cbd5e1; margin-bottom: 8px;"></div>`}
+          <div style="color: #475569; font-size: 11px;">Name: <strong>${escapeHtml(clientSigner)}</strong></div>
+          <div style="color: #64748b; font-size: 11px; margin-top: 2px;">Status: ${clientSig ? 'Signed' : 'Pending Signature'}</div>
+        </td>
+        <td style="width: 50%; border: 1px solid #dbe2ea; padding: 12px; vertical-align: top;">
+          <div style="font-weight: 700; color: #334155; margin-bottom: 8px;">Company Authorization</div>
+          ${companySig
+            ? `<div style="height: 64px; display: flex; align-items: center; margin-bottom: 8px;"><img src="${escapeHtml(companySig)}" alt="Company Signature" style="max-height: 60px; max-width: 100%; object-fit: contain;" /></div>`
+            : `<div style="height: 64px; border-bottom: 1px dashed #cbd5e1; margin-bottom: 8px;"></div>`}
+          <div style="color: #475569; font-size: 11px;">Name: <strong>${escapeHtml(companySigner)}</strong></div>
+          <div style="color: #64748b; font-size: 11px; margin-top: 2px;">Status: ${companySig ? 'Signed' : 'Pending Authorization'}</div>
+        </td>
+      </tr>
+    </table>
+  `;
+
   const bodyHtml = `
     <div style="font-family: Arial, sans-serif; color: #172033; padding: 32px; background: #ffffff;">
       <h1 style="margin: 0 0 4px; font-size: 22px; font-weight: 800; text-transform: uppercase;">Contract ${escapeHtml(contract.contractNumber)}</h1>
@@ -31,15 +60,16 @@ function buildContractHtml(contract, deal) {
       </table>
       <h2 style="font-size: 14px; margin: 24px 0 8px; font-weight: 700; text-transform: uppercase;">Terms &amp; Conditions</h2>
       <div style="font-size: 12px; line-height: 1.7; white-space: pre-wrap; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px;">${escapeHtml(contract.terms || 'No terms recorded.')}</div>
+      ${signaturesHtml}
     </div>
   `;
 
-  return { rows, bodyHtml };
+  return { rows, bodyHtml, signaturesHtml };
 }
 
 export function printContract(contract, deal) {
-  const { rows } = buildContractHtml(contract, deal);
-  const html = `<!doctype html><html><head><title>${escapeHtml(contract.contractNumber)} - Contract</title><style>body{font-family:Arial,sans-serif;color:#172033;padding:40px}h1{margin:0 0 4px;font-size:24px}p.sub{color:#64748b;margin:0 0 24px}table{border-collapse:collapse;width:100%;max-width:720px}th,td{border:1px solid #dbe2ea;padding:10px;text-align:left;font-size:13px;vertical-align:top}th{background:#f1f5f9;width:32%}h2{font-size:15px;margin:28px 0 8px}p.terms{font-size:13px;line-height:1.8;white-space:pre-wrap}</style></head><body><h1>Contract ${escapeHtml(contract.contractNumber)}</h1><p class="sub">${escapeHtml(contract.contractType || '')} — ${escapeHtml(contract.customer || '')}</p><table>${rows.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value || '—')}</td></tr>`).join('')}</table><h2>Terms & Conditions</h2><p class="terms">${escapeHtml(contract.terms || 'No terms recorded.')}</p></body></html>`;
+  const { rows, signaturesHtml } = buildContractHtml(contract, deal);
+  const html = `<!doctype html><html><head><title>${escapeHtml(contract.contractNumber)} - Contract</title><style>body{font-family:Arial,sans-serif;color:#172033;padding:40px}h1{margin:0 0 4px;font-size:24px}p.sub{color:#64748b;margin:0 0 24px}table{border-collapse:collapse;width:100%;max-width:720px}th,td{border:1px solid #dbe2ea;padding:10px;text-align:left;font-size:13px;vertical-align:top}th{background:#f1f5f9;width:32%}h2{font-size:15px;margin:28px 0 8px}p.terms{font-size:13px;line-height:1.8;white-space:pre-wrap}</style></head><body><h1>Contract ${escapeHtml(contract.contractNumber)}</h1><p class="sub">${escapeHtml(contract.contractType || '')} — ${escapeHtml(contract.customer || '')}</p><table>${rows.map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value || '—')}</td></tr>`).join('')}</table><h2>Terms & Conditions</h2><p class="terms">${escapeHtml(contract.terms || 'No terms recorded.')}</p>${signaturesHtml}</body></html>`;
 
   const iframe = document.createElement('iframe');
   iframe.style.position = 'fixed';

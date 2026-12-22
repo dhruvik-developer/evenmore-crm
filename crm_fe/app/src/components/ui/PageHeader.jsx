@@ -18,14 +18,6 @@ function crumbLabel(part) {
 }
 // Routes whose address differs from the menu name, so the trail matches the sidebar.
 const PATH_LABELS = {
-  '/sales/estimates': 'Quotations',
-  '/sales/orders': 'Sales Orders',
-  '/sales/proforma': 'Proforma Invoices',
-  '/sales/invoices': 'Sales Invoices',
-  '/sales/delivery': 'Delivery Challans',
-  '/sales/returns': 'Sales Returns',
-  '/sales/payments': 'Payment In',
-  '/sales/whatsapp-templates': 'WhatsApp Templates',
   '/crm/quotations': 'Quotations',
   '/crm/customers': 'Customers',
 };
@@ -39,15 +31,18 @@ export function PageHeader({ title, subtitle, breadcrumb, guide, actions }) {
     pathParts.length === 0 ||
     (pathParts.length === 1 && pathParts[0].toLowerCase() === 'dashboard');
 
+  const dashboardPath = pathname.startsWith('/superadmin') ? '/superadmin/dashboard' : '/crm/dashboard';
+  const NON_LINK_PATHS = new Set(['/hrms', '/crm/projects']);
+
   const defaultBreadcrumbs = isDashboardOnly
-    ? [{ label: 'Dashboard', path: '/dashboard', isCurrent: true }]
+    ? [{ label: 'Dashboard', path: dashboardPath, isCurrent: true }]
     : [
-        { label: 'Dashboard', path: '/' },
+        { label: 'Dashboard', path: dashboardPath },
         ...(pathParts[0]?.toLowerCase() === 'dashboard' ? pathParts.slice(1) : pathParts).map((part, index, arr) => {
           const path = `/${pathParts.slice(0, (pathParts[0]?.toLowerCase() === 'dashboard' ? index + 2 : index + 1)).join('/')}`;
           return {
             label: PATH_LABELS[path] || crumbLabel(part),
-            path,
+            path: NON_LINK_PATHS.has(path) ? null : path,
             isCurrent: index === arr.length - 1,
           };
         }),
@@ -69,13 +64,15 @@ export function PageHeader({ title, subtitle, breadcrumb, guide, actions }) {
                 {idx > 0 && <ChevronRight size={12} className="text-muted shrink-0 lg:shrink" aria-hidden="true" />}
                 {isLast ? (
                   <span className="text-text-secondary font-semibold" aria-current="page">{label}</span>
-                ) : (
+                ) : targetPath && targetPath !== '#' ? (
                   <Link
                     to={targetPath}
                     className="text-primary hover:underline transition-colors"
                   >
                     {label}
                   </Link>
+                ) : (
+                  <span>{label}</span>
                 )}
               </React.Fragment>
             );

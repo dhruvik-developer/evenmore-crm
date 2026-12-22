@@ -12,17 +12,24 @@ from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.exceptions import NotAuthenticated, PermissionDenied, ValidationFailed
+from apps.core.exceptions import NotAuthenticated, NotFound, PermissionDenied, ValidationFailed
 from apps.core.pagination import envelope
 from apps.core.tenancy import bypass_rls_context, tenant_context
 from apps.core.tenant_setup import bootstrap_configuration
+from apps.core.validators import validate_email_format, validate_phone_number
 from apps.crm.models import Lead
 
 from .authentication import build_tokens
-from .models import Client, Permission, Plan, Role, Subscription, User, UserSession
-from .permission_catalogue import seed_roles, sync_permissions
-from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans
-from .serializers import ClientSerializer, UserSerializer
+from .models import Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
+from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
+from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans, get_subscription_state, serialize_renewal_request
+from .serializers import ClientSerializer, DUPLICATE_EMAIL_MESSAGE, RoleSerializer, UserSerializer
+
+
+FREE_PLAN_ERROR = (
+    "Free subscription plans (price_monthly and price_yearly both zero) are not "
+    "allowed. Set a positive price or contact the platform team to configure a complimentary plan."
+)
 
 
 class IsPlatformSuperAdmin(BasePermission):
@@ -49,9 +56,15 @@ class PlanSerializer(serializers.ModelSerializer):
     priceMonthly = serializers.DecimalField(source="price_monthly", max_digits=12, decimal_places=2)
     priceYearly = serializers.DecimalField(source="price_yearly", max_digits=12, decimal_places=2)
     maxUsers = serializers.IntegerField(source="max_users")
+    pricePerExtraUser = serializers.DecimalField(
+        source="price_per_extra_user", max_digits=12, decimal_places=2, required=False
+    )
     maxLeads = serializers.IntegerField(source="max_leads")
     maxStorageMb = serializers.IntegerField(source="max_storage_mb")
     featurePrices = serializers.JSONField(source="feature_prices", required=False)
+    allowedIntegrations = serializers.ListField(
+        child=serializers.CharField(), source="allowed_integrations", required=False
+    )
     isActive = serializers.BooleanField(source="is_active", required=False)
     sortOrder = serializers.IntegerField(source="sort_order", required=False)
     tenantCount = serializers.SerializerMethodField()
@@ -69,16 +82,39 @@ class PlanSerializer(serializers.ModelSerializer):
             "priceYearly",
             "currency",
             "maxUsers",
+            "pricePerExtraUser",
             "maxLeads",
             "maxStorageMb",
             "features",
             "featurePrices",
+            "allowedIntegrations",
             "isActive",
             "sortOrder",
             "tenantCount",
             "createdAt",
             "updatedAt",
         ]
+
+    def validate(self, attrs):
+        price_monthly = attrs.get(
+            "price_monthly",
+            self.instance.price_monthly if self.instance is not None else None,
+        )
+        price_yearly = attrs.get(
+            "price_yearly",
+            self.instance.price_yearly if self.instance is not None else None,
+        )
+        if price_monthly is not None and price_monthly < 0:
+            raise serializers.ValidationError(
+                {"priceMonthly": "Monthly price cannot be negative."}
+            )
+        if price_yearly is not None and price_yearly < 0:
+            raise serializers.ValidationError(
+                {"priceYearly": "Yearly price cannot be negative."}
+            )
+        if price_monthly == 0 and price_yearly == 0:
+            raise serializers.ValidationError(FREE_PLAN_ERROR)
+        return attrs
 
     def get_tenantCount(self, plan):
         return plan.subscriptions.filter(client__deleted_at__isnull=True).count()
@@ -96,6 +132,22 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     trialEndsAt = serializers.DateTimeField(source="trial_ends_at", allow_null=True, required=False)
     currentPeriodStart = serializers.DateTimeField(source="current_period_start", required=False)
     currentPeriodEnd = serializers.DateTimeField(source="current_period_end", allow_null=True, required=False)
+    extraTimeUntil = serializers.DateTimeField(source="extra_time_until", allow_null=True, required=False)
+    extraTimeNote = serializers.CharField(source="extra_time_note", allow_blank=True, required=False)
+    extraUsers = serializers.IntegerField(source="extra_users", required=False)
+    maxUsers = serializers.SerializerMethodField()
+    totalAllowedUsers = serializers.SerializerMethodField()
+    pricePerExtraUser = serializers.SerializerMethodField()
+    extraUsersMonthlyCost = serializers.SerializerMethodField()
+    extraFeatures = serializers.JSONField(source="extra_features", required=False)
+    remainingDays = serializers.SerializerMethodField()
+    isExpired = serializers.SerializerMethodField()
+    isInExtraTime = serializers.SerializerMethodField()
+    effectiveEnd = serializers.SerializerMethodField()
+    effectiveStatus = serializers.SerializerMethodField()
+    allowedIntegrations = serializers.ListField(
+        child=serializers.CharField(), source="allowed_integrations", required=False
+    )
 
     class Meta:
         model = Subscription
@@ -105,21 +157,90 @@ class SubscriptionSerializer(serializers.ModelSerializer):
             "planCode",
             "planName",
             "status",
+            "effectiveStatus",
             "billingCycle",
             "customPrice",
             "effectiveMonthlyPrice",
             "trialEndsAt",
             "currentPeriodStart",
             "currentPeriodEnd",
+            "extraTimeUntil",
+            "extraTimeNote",
+            "effectiveEnd",
+            "remainingDays",
+            "isExpired",
+            "isInExtraTime",
+            "extraUsers",
+            "maxUsers",
+            "totalAllowedUsers",
+            "pricePerExtraUser",
+            "extraUsersMonthlyCost",
+            "extraFeatures",
+            "allowedIntegrations",
             "notes",
         ]
+
+    def _state(self, sub):
+        cached = getattr(sub, "_cached_state", None)
+        if cached is None:
+            cached = get_subscription_state(sub.client_id, include_requests=False)
+            sub._cached_state = cached
+        return cached
+
+    def get_remainingDays(self, sub):
+        return self._state(sub)["remainingDays"]
+
+    def get_isExpired(self, sub):
+        return self._state(sub)["isExpired"]
+
+    def get_isInExtraTime(self, sub):
+        return self._state(sub)["isInExtraTime"]
+
+    def get_effectiveEnd(self, sub):
+        return self._state(sub)["effectiveEnd"]
+
+    def get_effectiveStatus(self, sub):
+        return self._state(sub)["status"]
+
+    def get_maxUsers(self, sub):
+        return int(getattr(sub.plan, "max_users", 0) or 0) if sub.plan_id else 0
+
+    def get_totalAllowedUsers(self, sub):
+        max_u = self.get_maxUsers(sub)
+        if max_u <= 0:
+            return 0
+        return max_u + int(getattr(sub, "extra_users", 0) or 0)
+
+    def get_pricePerExtraUser(self, sub):
+        return float(getattr(sub.plan, "price_per_extra_user", 0) or 0) if sub.plan_id else 0.0
+
+    def get_extraUsersMonthlyCost(self, sub):
+        if self.get_maxUsers(sub) <= 0:
+            return 0.0
+        extra_u = int(getattr(sub, "extra_users", 0) or 0)
+        return round(extra_u * self.get_pricePerExtraUser(sub), 2)
 
     def get_effectiveMonthlyPrice(self, sub):
         if sub.custom_price is not None:
             return float(sub.custom_price)
-        if sub.billing_cycle == "yearly":
-            return round(float(sub.plan.price_yearly) / 12.0, 2)
-        return float(sub.plan.price_monthly)
+        base = (
+            round(float(sub.plan.price_yearly) / 12.0, 2)
+            if sub.billing_cycle == "yearly"
+            else float(sub.plan.price_monthly)
+        )
+        extra_features = getattr(sub, "extra_features", None) or {}
+        plan_features = getattr(sub.plan, "features", None) or {}
+        plan_prices = getattr(sub.plan, "feature_prices", None) or {}
+        addon_total = 0.0
+        if isinstance(extra_features, dict):
+            from .plans import DEFAULT_FEATURE_PRICES
+            for key, enabled in extra_features.items():
+                if enabled and not plan_features.get(key):
+                    addon_total += float(
+                        plan_prices.get(key, DEFAULT_FEATURE_PRICES.get(key, 0))
+                    )
+        seat_addon = self.get_extraUsersMonthlyCost(sub)
+        return round(base + addon_total + seat_addon, 2)
 
 
 class SuperAdminClientDetailSerializer(ClientSerializer):
@@ -152,6 +273,7 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
     custom_price = serializers.DecimalField(
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
+    extra_users = serializers.IntegerField(min_value=0, required=False, default=0)
     status = serializers.ChoiceField(choices=Client.STATUSES, required=False, default="Active")
     timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
     currency = serializers.CharField(max_length=3, required=False, default="INR")
@@ -167,15 +289,62 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
     admin_name = serializers.CharField(max_length=150, required=False, default="Administrator")
     admin_email = serializers.EmailField()
     admin_password = serializers.CharField(write_only=True, min_length=8)
+    allowed_integrations = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+
+    def validate_name(self, value):
+        cleaned = (value or "").strip()
+        if not cleaned:
+            raise serializers.ValidationError("Company / Tenant Name is required.")
+        with bypass_rls_context():
+            if Client.objects.filter(name__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError("A tenant with this name already exists.")
+        return cleaned
 
     def validate_slug(self, value):
         cleaned = slugify(value or "")
-        if cleaned and Client.objects.filter(slug=cleaned).exists():
-            raise serializers.ValidationError("A company with this slug already exists.")
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(slug=cleaned).exists():
+                    raise serializers.ValidationError("A company with this slug already exists.")
+        return cleaned
+
+    def validate_contact_email(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        try:
+            cleaned = validate_email_format(value, "contact_email", required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+        with bypass_rls_context():
+            if Client.objects.filter(contact_email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError("This contact email is already used by another tenant.")
+        return cleaned
+
+    def validate_contact_phone(self, value):
+        if value is None or not str(value).strip():
+            return "" if value is not None else None
+        try:
+            cleaned = validate_phone_number(value, "contact_phone", required=False)
+        except serializers.ValidationError as exc:
+            detail = exc.detail
+            msg = next(iter(detail.values())) if isinstance(detail, dict) else detail
+            raise serializers.ValidationError(msg[0] if isinstance(msg, list) else str(msg))
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(contact_phone=cleaned, deleted_at__isnull=True).exists():
+                    raise serializers.ValidationError("This contact phone number is already used by another tenant.")
         return cleaned
 
     def validate_admin_email(self, value):
-        return value.strip().lower()
+        cleaned = value.strip().lower()
+        with bypass_rls_context():
+            if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
+        return cleaned
 
 
 class AssignPlanSerializer(serializers.Serializer):
@@ -190,14 +359,21 @@ class AssignPlanSerializer(serializers.Serializer):
     custom_price = serializers.DecimalField(
         max_digits=12, decimal_places=2, required=False, allow_null=True
     )
+    extra_users = serializers.IntegerField(min_value=0, required=False, default=0)
     notes = serializers.CharField(required=False, allow_blank=True, default="")
+    extra_features = serializers.DictField(
+        child=serializers.BooleanField(), required=False, default=dict
+    )
+    allowed_integrations = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
 
 
 def _unique_slug(name, explicit_slug=""):
     base = slugify(explicit_slug or name) or "tenant"
     candidate = base[:120]
     counter = 1
-    while Client.objects.filter(slug=candidate).exists():
+    while Client.objects.filter(slug=candidate, deleted_at__isnull=True).exists():
         suffix = f"-{counter}"
         candidate = f"{base[: 120 - len(suffix)]}{suffix}"
         counter += 1
@@ -252,15 +428,21 @@ def provision_tenant(validated_data):
             )
 
             if plan:
+                raw_allowed = validated_data.get("allowed_integrations") or []
+                allowed_integrations = [
+                    str(k).strip().lower() for k in raw_allowed if str(k).strip()
+                ]
                 Subscription.objects.create(
                     client=client,
                     plan=plan,
                     status=sub_status,
                     billing_cycle=billing_cycle,
                     custom_price=validated_data.get("custom_price"),
+                    extra_users=int(validated_data.get("extra_users") or 0),
                     trial_ends_at=period_end if sub_status == "trialing" else None,
                     current_period_start=now,
                     current_period_end=period_end,
+                    allowed_integrations=allowed_integrations,
                 )
 
             with tenant_context(client.id, push_to_db=True):
@@ -331,10 +513,13 @@ class SuperAdminDashboardView(APIView):
                         active_subs += 1
                         if sub.custom_price is not None:
                             mrr += sub.custom_price
-                        elif sub.billing_cycle == "yearly":
-                            mrr += sub.plan.price_yearly / Decimal("12")
                         else:
-                            mrr += sub.plan.price_monthly
+                            if sub.billing_cycle == "yearly":
+                                mrr += sub.plan.price_yearly / Decimal("12")
+                            else:
+                                mrr += sub.plan.price_monthly
+                            if sub.plan.max_users and sub.plan.max_users > 0 and sub.extra_users:
+                                mrr += Decimal(sub.extra_users) * (sub.plan.price_per_extra_user or Decimal("0"))
                     elif eff_status == "trialing":
                         trialing_subs += 1
 
@@ -386,6 +571,7 @@ class SuperAdminDashboardView(APIView):
                 role__code__in=["AD", "CEO"],
             ).count()
             plans_available = Plan.objects.filter(is_active=True).count()
+            pending_renewals = PlanRenewalRequest.objects.filter(status="pending").count()
 
             expiring_and_expired.sort(key=lambda item: item["daysDelta"])
 
@@ -410,6 +596,7 @@ class SuperAdminDashboardView(APIView):
                     "needAttention": need_attention,
                     "tenantAdmins": tenant_admins,
                     "plansAvailable": plans_available,
+                    "pendingRenewalRequests": pending_renewals,
                 },
                 "expiringAndExpired": expiring_and_expired[:20],
                 "planDistribution": plan_distribution,
@@ -425,7 +612,6 @@ class SuperAdminPlanViewSet(viewsets.ModelViewSet):
 
     def dispatch(self, request, *args, **kwargs):
         with bypass_rls_context():
-            ensure_default_plans()
             return super().dispatch(request, *args, **kwargs)
 
     def list(self, request, *args, **kwargs):
@@ -491,7 +677,17 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                 | Q(contact_email__icontains=search)
             )
         status_filter = (self.request.query_params.get("status") or "").strip()
-        if status_filter:
+        if status_filter == "attention":
+            now = timezone.now()
+            qs = qs.filter(
+                Q(status__in=["Suspended", "Cancelled"])
+                | Q(subscription__status__in=["expired", "past_due", "suspended", "cancelled"])
+                | Q(
+                    subscription__current_period_end__lte=now,
+                    subscription__extra_time_until__isnull=True,
+                )
+            ).distinct()
+        elif status_filter:
             qs = qs.filter(status=status_filter)
         plan_filter = (self.request.query_params.get("plan") or "").strip()
         if plan_filter:
@@ -500,6 +696,31 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         qs = self.get_queryset()
+        page_param = request.query_params.get("page")
+        page_size_param = request.query_params.get("page_size")
+
+        if page_param is not None or page_size_param is not None:
+            total_count = qs.count()
+            try:
+                page = max(1, int(page_param or 1))
+            except (TypeError, ValueError):
+                page = 1
+            try:
+                page_size = min(200, max(1, int(page_size_param or 25)))
+            except (TypeError, ValueError):
+                page_size = 25
+            offset = (page - 1) * page_size
+            page_qs = qs[offset : offset + page_size]
+            data = SuperAdminClientDetailSerializer(page_qs, many=True).data
+            return Response(
+                envelope(
+                    data,
+                    count=total_count,
+                    page=page,
+                    page_size=page_size,
+                )
+            )
+
         data = SuperAdminClientDetailSerializer(qs, many=True).data
         return Response(envelope(data))
 
@@ -531,6 +752,15 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         client.deleted_at = timezone.now()
         client.status = "Cancelled"
         client.save(update_fields=["deleted_at", "status", "updated_at"])
+        # Deactivate subscription and revoke all active user sessions for this tenant.
+        sub = getattr(client, "subscription", None)
+        if sub:
+            sub.status = "cancelled"
+            sub.save(update_fields=["status", "updated_at"])
+        UserSession.objects.filter(client=client, revoked_at__isnull=True).update(
+            revoked_at=timezone.now(),
+            revoked_reason="tenant_cancelled",
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], url_path="assign-plan")
@@ -553,18 +783,34 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         now = timezone.now()
         period_end = now + timedelta(days=duration_days)
 
+        sub_defaults = {
+            "plan": plan,
+            "status": sub_status,
+            "billing_cycle": billing_cycle,
+            "custom_price": data.get("custom_price"),
+            "trial_ends_at": period_end if sub_status == "trialing" else None,
+            "current_period_start": now,
+            "current_period_end": period_end,
+            "extra_time_until": None,
+            "extra_time_note": "",
+            "notes": data.get("notes", ""),
+        }
+        if "extra_users" in request.data:
+            sub_defaults["extra_users"] = int(data.get("extra_users") or 0)
+        if "extra_features" in request.data:
+            valid_keys = {item["key"] for item in SAAS_FEATURE_CATALOGUE}
+            raw_extra = data.get("extra_features") or {}
+            sub_defaults["extra_features"] = {
+                k: True for k, v in raw_extra.items() if v and k in valid_keys
+            }
+        if "allowed_integrations" in request.data:
+            raw_allowed = data.get("allowed_integrations") or []
+            sub_defaults["allowed_integrations"] = [
+                str(k).strip().lower() for k in raw_allowed if str(k).strip()
+            ]
         sub, _ = Subscription.objects.update_or_create(
             client=client,
-            defaults={
-                "plan": plan,
-                "status": sub_status,
-                "billing_cycle": billing_cycle,
-                "custom_price": data.get("custom_price"),
-                "trial_ends_at": period_end if sub_status == "trialing" else None,
-                "current_period_start": now,
-                "current_period_end": period_end,
-                "notes": data.get("notes", ""),
-            },
+            defaults=sub_defaults,
         )
         client.plan = plan.name
         if sub_status in ("active", "trialing"):
@@ -597,27 +843,262 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             client.subscription.save(update_fields=["status", "updated_at"])
         return Response(SuperAdminClientDetailSerializer(client).data)
 
-    @action(detail=True, methods=["get"])
+    @action(detail=True, methods=["post"], url_path="grant-extra-time")
+    def grant_extra_time(self, request, pk=None):
+        """Grant (or clear) temporary extra time / grace days for a tenant.
+
+        Only SuperAdmin can grant extra time so an expired tenant can continue
+        working while renewal is pending.
+        """
+        client = self.get_object()
+        sub = getattr(client, "subscription", None)
+        if not sub:
+            raise ValidationFailed(
+                "This tenant does not have a subscription yet. Please assign a plan first."
+            )
+
+        clear_extra = bool(request.data.get("clear", False))
+        raw_days = request.data.get("extra_days")
+        if raw_days is None:
+            raw_days = request.data.get("extraDays")
+        note = str(request.data.get("notes") or request.data.get("note") or "").strip()
+
+        if clear_extra or raw_days in (0, "0"):
+            sub.extra_time_until = None
+            sub.extra_time_note = ""
+            sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+        else:
+            try:
+                extra_days = int(raw_days)
+                if extra_days < 1 or extra_days > 365:
+                    raise ValueError()
+            except (TypeError, ValueError):
+                raise ValidationFailed("extra_days must be an integer between 1 and 365.")
+
+            now = timezone.now()
+            candidates = [d for d in (now, sub.current_period_end, sub.extra_time_until) if d is not None]
+            base = max(candidates)
+            sub.extra_time_until = base + timedelta(days=extra_days)
+            sub.extra_time_note = note or f"Granted {extra_days} extra day(s) by SuperAdmin"
+            sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+
+            if client.status != "Active":
+                client.status = "Active"
+                client.save(update_fields=["status", "updated_at"])
+
+        client.refresh_from_db()
+        return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["get", "post"])
     def users(self, request, pk=None):
         client = self.get_object()
-        users = (
-            User.objects.filter(client=client, deleted_at__isnull=True)
-            .select_related("role")
-            .order_by("name")
-        )
-        data = UserSerializer(users, many=True).data
-        return Response(envelope(data))
+        if request.method == "GET":
+            users = (
+                User.objects.filter(client=client, deleted_at__isnull=True)
+                .select_related("role")
+                .order_by("name")
+            )
+            data = UserSerializer(users, many=True).data
+            return Response(envelope(data))
+
+        from .plans import check_user_seat_limit
+
+        add_extra_seat = str(
+            request.data.get("add_extra_seat") or request.data.get("addExtraSeat") or ""
+        ).lower() in ("true", "1", "yes") or request.data.get("add_extra_seat") is True or request.data.get("addExtraSeat") is True
+
+        allowed, reason = check_user_seat_limit(client)
+        if not allowed and not add_extra_seat:
+            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
+
+        with tenant_context(client.id, push_to_db=True):
+            data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data or {})
+            if not data.get("roleId"):
+                default_role = (
+                    Role.objects.filter(client=client, code="ST", is_active=True, deleted_at__isnull=True).first()
+                    or Role.objects.filter(client=client, is_active=True, deleted_at__isnull=True).exclude(code="CU").first()
+                )
+                if default_role is not None:
+                    data["roleId"] = str(default_role.id)
+            serializer = UserSerializer(data=data, context={"request": request, "client_id": client.id})
+            serializer.is_valid(raise_exception=True)
+            with transaction.atomic():
+                if not allowed and add_extra_seat:
+                    with bypass_rls_context():
+                        sub = Subscription.objects.filter(client=client).select_related("plan").first()
+                        if sub and sub.plan and sub.plan.max_users > 0:
+                            sub.extra_users = int(sub.extra_users or 0) + 1
+                            sub.save(update_fields=["extra_users", "updated_at"])
+                        else:
+                            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
+                user = serializer.save(client=client, created_by=request.user)
+                try:
+                    from apps.hrms import user_link
+                except ImportError:
+                    user_link = None
+                if user_link is not None and not user.is_customer:
+                    employee = user_link.linked_employee(user)
+                    if employee is not None:
+                        user_link.reconcile(user, employee)
+                    elif data.get("createEmployee", True) not in (False, "false", "0", 0):
+                        employee = user_link.create_employee_for(user, actor=request.user)
+                        user.employee = employee
+                        user.save(update_fields=["employee", "updated_at"])
+            return Response(
+                UserSerializer(user, context={"request": request, "client_id": client.id}).data,
+                status=status.HTTP_201_CREATED,
+            )
+
+    @action(detail=True, methods=["post"], url_path="change-password")
+    def change_password(self, request, pk=None):
+        """Allow platform superadmin to reset/change a tenant user's password."""
+        client = self.get_object()
+        data = request.data or {}
+        new_password = data.get("new_password") or data.get("newPassword") or ""
+        user_id = data.get("user_id") or data.get("userId")
+
+        if not isinstance(new_password, str) or len(new_password) < 8:
+            raise ValidationFailed(
+                "Password must be at least 8 characters.",
+                field_errors={"new_password": ["Password must be at least 8 characters."]},
+            )
+
+        with tenant_context(client.id, push_to_db=True):
+            if user_id:
+                user = User.objects.filter(
+                    pk=user_id, client=client, deleted_at__isnull=True
+                ).first()
+                if user is None:
+                    raise NotFound("Tenant user not found.")
+            else:
+                user = (
+                    User.objects.filter(
+                        client=client, deleted_at__isnull=True, role__code="AD"
+                    )
+                    .order_by("created_at")
+                    .first()
+                    or User.objects.filter(client=client, deleted_at__isnull=True)
+                    .order_by("created_at")
+                    .first()
+                )
+                if user is None:
+                    raise NotFound("No active user found for this tenant.")
+
+            user.set_password(new_password)
+            user.save(update_fields=["password", "updated_at"])
+            UserSession.objects.filter(user=user, revoked_at__isnull=True).update(
+                revoked_at=timezone.now(),
+                revoked_reason="password_changed_by_superadmin",
+            )
+            return Response(
+                {
+                    "detail": f"Password updated for {user.email}.",
+                    "userId": str(user.id),
+                    "email": user.email,
+                }
+            )
+
+    @action(detail=False, methods=["get"], url_path="permission-catalogue")
+    def permission_catalogue(self, request):
+        """Return the grouped permission catalogue for role configuration."""
+        sync_permissions()
+        return Response({"modules": grouped_catalogue()})
+
+    @action(detail=True, methods=["get", "post"])
+    def roles(self, request, pk=None):
+        client = self.get_object()
+        with tenant_context(client.id, push_to_db=True):
+            if request.method == "POST":
+                sync_permissions()
+                serializer = RoleSerializer(
+                    data=request.data, context={"client_id": client.id}
+                )
+                serializer.is_valid(raise_exception=True)
+                role = serializer.save(client=client)
+                return Response(
+                    RoleSerializer(role, context={"client_id": client.id}).data,
+                    status=status.HTTP_201_CREATED,
+                )
+
+            roles = (
+                Role.objects.filter(client=client, deleted_at__isnull=True)
+                .exclude(code="CU")
+                .annotate(
+                    user_count=Count("users", filter=Q(users__deleted_at__isnull=True))
+                )
+                .order_by("name")
+            )
+            data = RoleSerializer(
+                roles, many=True, context={"client_id": client.id}
+            ).data
+            return Response(envelope(data))
+
+    @action(
+        detail=True,
+        methods=["patch", "delete"],
+        url_path=r"roles/(?P<role_id>[^/.]+)",
+    )
+    def role_detail(self, request, pk=None, role_id=None):
+        client = self.get_object()
+        with tenant_context(client.id, push_to_db=True):
+            role = (
+                Role.objects.filter(
+                    pk=role_id, client=client, deleted_at__isnull=True
+                )
+                .annotate(
+                    user_count=Count("users", filter=Q(users__deleted_at__isnull=True))
+                )
+                .first()
+            )
+            if role is None:
+                raise NotFound("Role not found for this tenant.")
+
+            if request.method == "DELETE":
+                if role.is_system:
+                    raise ValidationFailed("System roles cannot be deleted.")
+                if role.users.filter(deleted_at__isnull=True).exists():
+                    raise ValidationFailed(
+                        "Reassign users from this role before deleting it."
+                    )
+                role.deleted_at = timezone.now()
+                role.is_active = False
+                role.save(update_fields=["deleted_at", "is_active", "updated_at"])
+                return Response(status=status.HTTP_204_NO_CONTENT)
+
+            sync_permissions()
+            serializer = RoleSerializer(
+                role,
+                data=request.data,
+                partial=True,
+                context={"client_id": client.id},
+            )
+            serializer.is_valid(raise_exception=True)
+            updated = serializer.save()
+            return Response(
+                RoleSerializer(updated, context={"client_id": client.id}).data
+            )
 
     @action(detail=True, methods=["post"], url_path="switch-token")
     def switch_token(self, request, pk=None):
         """Mint a JWT pair scoped to the target tenant for this superuser."""
+        import hashlib
+        from django.conf import settings as django_settings
+        from apps.core.audit import request_ip
+
         client = self.get_object()
-        session = UserSession.objects.filter(
-            pk=getattr(request.user, "session_id", None),
-            user=request.user,
-            revoked_at__isnull=True,
-        ).first()
-        tokens = build_tokens(request.user, session=session, client_id=client.id)
+        with bypass_rls_context():
+            session = UserSession.objects.create(
+                user=request.user,
+                client=client,
+                refresh_token_hash=hashlib.sha256(f"pending:{request.user.id}:{timezone.now().timestamp()}".encode()).hexdigest(),
+                user_agent=request.META.get("HTTP_USER_AGENT", "")[:500],
+                ip=request_ip(request),
+                device_label="SuperAdmin Workspace Switch",
+                expires_at=timezone.now() + django_settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"],
+            )
+            tokens = build_tokens(request.user, session=session, client_id=client.id)
+            session.refresh_token_hash = hashlib.sha256(tokens["refresh"].encode()).hexdigest()
+            session.save(update_fields=["refresh_token_hash"])
         return Response(
             {
                 **tokens,
@@ -643,11 +1124,30 @@ class SuperAdminUserListView(APIView):
                 qs = qs.filter(
                     Q(name__icontains=search)
                     | Q(email__icontains=search)
-                    | Q(client__name__icontains=search)
                 )
             client_id = (request.query_params.get("clientId") or "").strip()
             if client_id:
                 qs = qs.filter(client_id=client_id)
+
+            total_count = qs.count()
+            page_param = request.query_params.get("page")
+            page_size_param = request.query_params.get("page_size")
+
+            if page_param is not None or page_size_param is not None:
+                try:
+                    page = max(1, int(page_param or 1))
+                except (TypeError, ValueError):
+                    page = 1
+                try:
+                    page_size = min(200, max(1, int(page_size_param or 25)))
+                except (TypeError, ValueError):
+                    page_size = 25
+                offset = (page - 1) * page_size
+                page_qs = qs[offset : offset + page_size]
+            else:
+                page = 1
+                page_size = 200
+                page_qs = qs[:200]
 
             results = [
                 {
@@ -664,9 +1164,16 @@ class SuperAdminUserListView(APIView):
                     "lastLogin": u.last_login_at.isoformat() if u.last_login_at else None,
                     "createdAt": u.created_at.isoformat() if u.created_at else None,
                 }
-                for u in qs[:200]
+                for u in page_qs
             ]
-            return Response(envelope(results))
+            return Response(
+                envelope(
+                    results,
+                    count=total_count,
+                    page=page,
+                    page_size=page_size,
+                )
+            )
 
 
 class SuperAdminLeadListView(APIView):
@@ -693,6 +1200,42 @@ class SuperAdminLeadListView(APIView):
             if client_id:
                 qs = qs.filter(client_id=client_id)
 
+            total_count = qs.count()
+            page_param = request.query_params.get("page")
+            page_size_param = request.query_params.get("page_size")
+
+            if page_param is not None or page_size_param is not None:
+                try:
+                    page = max(1, int(page_param or 1))
+                except (TypeError, ValueError):
+                    page = 1
+                try:
+                    page_size = min(200, max(1, int(page_size_param or 25)))
+                except (TypeError, ValueError):
+                    page_size = 25
+                offset = (page - 1) * page_size
+                page_qs = qs[offset : offset + page_size]
+            else:
+                page = 1
+                page_size = 200
+                page_qs = qs[:200]
+
+            from django.db.models import Sum
+
+            tenant_summary = [
+                {
+                    "clientId": str(row["client_id"]),
+                    "clientName": row["client__name"] or "Unknown Tenant",
+                    "totalCount": row["total_count"],
+                    "totalAmount": float(row["total_amount"] or 0),
+                }
+                for row in (
+                    qs.values("client_id", "client__name")
+                    .annotate(total_count=Count("id"), total_amount=Sum("amount"))
+                    .order_by("client__name")
+                )
+            ]
+
             results = [
                 {
                     "id": str(lead.id),
@@ -708,9 +1251,16 @@ class SuperAdminLeadListView(APIView):
                     "clientName": lead.client.name if lead.client else "",
                     "createdAt": lead.created_at.isoformat() if lead.created_at else None,
                 }
-                for lead in qs[:200]
+                for lead in page_qs
             ]
-            return Response(envelope(results))
+            payload = envelope(
+                results,
+                count=total_count,
+                page=page,
+                page_size=page_size,
+            )
+            payload["tenantSummary"] = tenant_summary
+            return Response(payload)
 
 
 class SuperAdminAccessControlView(APIView):
@@ -750,3 +1300,608 @@ class SuperAdminAccessControlView(APIView):
                 "permissions": permissions,
                 "roleSummary": role_summary,
             })
+
+
+# ---------------------------------------------------------------------------
+# SuperAdmin cross-tenant integration management
+# ---------------------------------------------------------------------------
+class SuperAdminIntegrationCatalogView(APIView):
+    """Global integration catalogue for the SuperAdmin portal."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        from apps.crm.integrations.catalog import get_categories
+        return Response({"categories": get_categories()})
+
+
+class SuperAdminTenantIntegrationsView(APIView):
+    """
+    List or provision integrations for a specific tenant (SuperAdmin view).
+    GET  /api/v1/superadmin/clients/{client_id}/integrations/
+    POST /api/v1/superadmin/clients/{client_id}/integrations/
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request, client_id):
+        from .plans import get_allowed_integrations_for_client
+
+        with bypass_rls_context():
+            from apps.crm.models import LeadSourceIntegration
+
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+
+            qs = (
+                LeadSourceIntegration.objects.filter(
+                    client_id=client_id, deleted_at__isnull=True
+                )
+                .order_by("provider", "name")
+            )
+            data = [
+                {
+                    "id": str(item.id),
+                    "provider": item.provider,
+                    "name": item.name,
+                    "external_account_id": item.external_account_id,
+                    "is_active": item.is_active,
+                    "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                    "settings": item.settings if isinstance(item.settings, dict) else {},
+                    "has_credentials": bool(item.encrypted_credentials),
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in qs
+            ]
+            allowed_integrations = get_allowed_integrations_for_client(client)
+        payload = envelope(data)
+        payload["allowedIntegrations"] = allowed_integrations
+        return Response(payload)
+
+    def post(self, request, client_id):
+        from apps.crm.integrations.catalog import get_integration_by_key
+        from apps.crm.integrations.crypto import encrypt_credentials
+        from apps.crm.integrations.registry import get_provider
+        from apps.crm.models import LeadSourceIntegration
+
+        provider = str(request.data.get("provider") or "").strip().lower()
+        if not provider:
+            raise ValidationFailed("provider is required.")
+        if not get_provider(provider):
+            raise ValidationFailed(f"Provider '{provider}' is not supported.")
+
+        cat_entry = get_integration_by_key(provider) or {}
+        name = str(request.data.get("name") or cat_entry.get("label") or provider).strip()
+        external_account_id = str(request.data.get("external_account_id") or "").strip()
+        credentials = request.data.get("credentials") or {}
+        if not isinstance(credentials, dict):
+            raise ValidationFailed("credentials must be a JSON object.")
+
+        # Convenience: allow page_id / pixel_id inside credentials to populate external_account_id
+        if not external_account_id:
+            external_account_id = str(
+                credentials.get("page_id")
+                or credentials.get("pixel_id")
+                or credentials.get("form_id")
+                or credentials.get("shop_domain")
+                or ""
+            ).strip()
+
+        settings_dict = request.data.get("settings") or {}
+        if not isinstance(settings_dict, dict):
+            raise ValidationFailed("settings must be a JSON object.")
+        is_active = bool(request.data.get("is_active", True))
+        subscribe_tenant = bool(request.data.get("subscribe_tenant", True))
+
+        encrypted = encrypt_credentials(credentials) if credentials else ""
+
+        with bypass_rls_context():
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+
+            with transaction.atomic():
+                from apps.crm.integrations.services import ensure_account_not_claimed
+
+                ensure_account_not_claimed(provider, external_account_id, client_id)
+                existing = LeadSourceIntegration.objects.filter(
+                    client_id=client_id,
+                    provider=provider,
+                    external_account_id=external_account_id,
+                    deleted_at__isnull=True,
+                ).first()
+                if existing:
+                    existing.name = name
+                    if encrypted:
+                        existing.encrypted_credentials = encrypted
+                    existing.settings = settings_dict
+                    existing.is_active = is_active
+                    existing.save(
+                        update_fields=[
+                            "name",
+                            "encrypted_credentials",
+                            "settings",
+                            "is_active",
+                            "updated_at",
+                        ]
+                    )
+                    item = existing
+                else:
+                    item = LeadSourceIntegration.objects.create(
+                        client_id=client_id,
+                        provider=provider,
+                        name=name,
+                        external_account_id=external_account_id,
+                        encrypted_credentials=encrypted,
+                        settings=settings_dict,
+                        is_active=is_active,
+                    )
+
+                if subscribe_tenant:
+                    sub = Subscription.objects.filter(client_id=client_id).select_related("plan").first()
+                    if sub:
+                        current = [str(k).strip().lower() for k in (sub.allowed_integrations or []) if str(k).strip()]
+                        if "*" not in current and provider not in current:
+                            if "none" in current:
+                                current = [k for k in current if k != "none"]
+                            current.append(provider)
+                            sub.allowed_integrations = current
+                            sub.save(update_fields=["allowed_integrations", "updated_at"])
+
+        return Response(
+            {
+                "id": str(item.id),
+                "provider": item.provider,
+                "name": item.name,
+                "external_account_id": item.external_account_id,
+                "is_active": item.is_active,
+                "has_credentials": bool(item.encrypted_credentials),
+                "settings": item.settings if isinstance(item.settings, dict) else {},
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class SuperAdminTenantIntegrationSubscriptionsView(APIView):
+    """
+    Set the allowed/subscribed integration keys for a tenant's subscription.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/subscriptions/
+    Body: { "allowed_integrations": ["meta", "facebook_lead"] }  (or ["*"] or ["none"])
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id):
+        raw_allowed = request.data.get("allowed_integrations")
+        if not isinstance(raw_allowed, list):
+            raise ValidationFailed("allowed_integrations must be a list of provider keys.")
+        cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+
+        with bypass_rls_context():
+            client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
+            if not client:
+                raise NotFound("Tenant not found.")
+            sub = Subscription.objects.filter(client_id=client_id).first()
+            if not sub:
+                plan = _resolve_plan(None, client.plan)
+                if not plan:
+                    raise ValidationFailed("Tenant has no subscription or plan.")
+                sub = Subscription.objects.create(
+                    client=client,
+                    plan=plan,
+                    status="active",
+                    allowed_integrations=cleaned,
+                )
+            else:
+                sub.allowed_integrations = cleaned
+                sub.save(update_fields=["allowed_integrations", "updated_at"])
+
+            from .plans import get_allowed_integrations_for_client
+            effective = get_allowed_integrations_for_client(client)
+
+        return Response(
+            {
+                "clientId": str(client_id),
+                "allowedIntegrations": sub.allowed_integrations,
+                "effectiveIntegrations": effective,
+            }
+        )
+
+
+class SuperAdminSetIntegrationCredentialsView(APIView):
+    """
+    Set / update API keys, external_account_id, and settings for a tenant's integration.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/credentials/
+    Body: { "credentials": { "access_token": "...", ... }, "external_account_id": "...", "name": "..." }
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        credentials = request.data.get("credentials")
+        if credentials is not None and not isinstance(credentials, dict):
+            raise ValidationFailed("credentials must be a JSON object.")
+
+        from apps.crm.models import LeadSourceIntegration
+        from apps.crm.integrations.crypto import encrypt_credentials
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+
+            update_fields = ["is_active", "updated_at"]
+            if isinstance(credentials, dict) and credentials:
+                item.encrypted_credentials = encrypt_credentials(credentials)
+                update_fields.append("encrypted_credentials")
+                if not request.data.get("external_account_id") and not item.external_account_id:
+                    inferred_account = str(
+                        credentials.get("page_id")
+                        or credentials.get("pixel_id")
+                        or credentials.get("form_id")
+                        or credentials.get("shop_domain")
+                        or ""
+                    ).strip()
+                    if inferred_account:
+                        item.external_account_id = inferred_account
+                        update_fields.append("external_account_id")
+
+            if "external_account_id" in request.data:
+                item.external_account_id = str(request.data.get("external_account_id") or "").strip()
+                if "external_account_id" not in update_fields:
+                    update_fields.append("external_account_id")
+            if "name" in request.data and str(request.data.get("name") or "").strip():
+                item.name = str(request.data["name"]).strip()
+                update_fields.append("name")
+            if "settings" in request.data and isinstance(request.data["settings"], dict):
+                item.settings = request.data["settings"]
+                update_fields.append("settings")
+
+            item.is_active = bool(request.data.get("is_active", True))
+            with transaction.atomic():
+                if item.is_active or "external_account_id" in update_fields:
+                    from apps.crm.integrations.services import ensure_account_not_claimed
+
+                    ensure_account_not_claimed(item.provider, item.external_account_id, client_id)
+                item.save(update_fields=update_fields)
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "external_account_id": item.external_account_id,
+            "has_credentials": bool(item.encrypted_credentials),
+            "is_active": item.is_active,
+        })
+
+
+class SuperAdminToggleIntegrationView(APIView):
+    """
+    Activate / deactivate an integration for a tenant.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/toggle/
+    Body: { "is_active": true/false }
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        is_active = bool(request.data.get("is_active", True))
+
+        from apps.crm.models import LeadSourceIntegration
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+
+            item.is_active = is_active
+            with transaction.atomic():
+                if is_active:
+                    from apps.crm.integrations.services import ensure_account_not_claimed
+
+                    ensure_account_not_claimed(item.provider, item.external_account_id, client_id)
+                item.save(update_fields=["is_active", "updated_at"])
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            "name": item.name,
+            "is_active": item.is_active,
+        })
+
+
+class SuperAdminSyncIntegrationView(APIView):
+    """
+    Trigger an immediate API poll/backfill for a tenant's integration.
+    POST /api/v1/superadmin/clients/{client_id}/integrations/{integration_id}/sync/
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, client_id, integration_id):
+        from datetime import timedelta
+        from apps.crm.integrations.services import sync_integration_leads
+        from apps.crm.models import LeadSourceIntegration
+
+        with bypass_rls_context():
+            item = LeadSourceIntegration.objects.filter(
+                id=integration_id, client_id=client_id, deleted_at__isnull=True
+            ).first()
+            if not item:
+                raise NotFound("Integration not found for this tenant.")
+            if not item.is_active:
+                raise ValidationFailed("Integration must be active before syncing.")
+
+            days = request.data.get("days")
+            if days is not None:
+                try:
+                    since = timezone.now() - timedelta(days=max(1, int(days)))
+                except (TypeError, ValueError):
+                    raise ValidationFailed("days must be an integer.")
+            elif item.last_synced_at:
+                since = item.last_synced_at
+            else:
+                since = timezone.now() - timedelta(days=7)
+
+            try:
+                stats = sync_integration_leads(item, since=since)
+            except Exception as exc:
+                raise ValidationFailed(str(exc))
+
+        return Response({
+            "id": str(item.id),
+            "provider": item.provider,
+            **stats,
+        })
+
+
+class SuperAdminAllIntegrationsView(APIView):
+    """
+    Platform-wide list of all tenant integrations (SuperAdmin overview).
+    GET /api/v1/superadmin/integrations/
+    Query params: search, provider, clientId, is_active
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            from apps.crm.models import LeadSourceIntegration
+            qs = (
+                LeadSourceIntegration.objects.filter(deleted_at__isnull=True)
+                .select_related("client")
+                .order_by("-created_at")
+            )
+            search = (request.query_params.get("search") or "").strip()
+            if search:
+                qs = qs.filter(
+                    Q(name__icontains=search)
+                    | Q(provider__icontains=search)
+                    | Q(external_account_id__icontains=search)
+                    | Q(client__name__icontains=search)
+                )
+            provider_filter = (request.query_params.get("provider") or "").strip()
+            if provider_filter:
+                qs = qs.filter(provider=provider_filter)
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+            is_active = (request.query_params.get("is_active") or "").strip()
+            if is_active:
+                qs = qs.filter(is_active=(is_active.lower() == "true"))
+
+            data = [
+                {
+                    "id": str(item.id),
+                    "provider": item.provider,
+                    "name": item.name,
+                    "external_account_id": item.external_account_id,
+                    "is_active": item.is_active,
+                    "has_credentials": bool(item.encrypted_credentials),
+                    "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
+                    "clientId": str(item.client_id),
+                    "clientName": item.client.name if item.client else "",
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                }
+                for item in qs[:200]
+            ]
+        return Response(envelope(data))
+
+
+class SuperAdminRenewalRequestListView(APIView):
+    """List tenant plan renewal requests for SuperAdmin confirmation."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            qs = (
+                PlanRenewalRequest.objects.select_related(
+                    "client", "plan", "subscription", "requested_by", "reviewed_by"
+                )
+                .order_by("-created_at")
+            )
+            status_filter = (request.query_params.get("status") or "").strip().lower()
+            if status_filter and status_filter != "all":
+                qs = qs.filter(status=status_filter)
+
+            client_id = (request.query_params.get("clientId") or "").strip()
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+
+            pending_count = PlanRenewalRequest.objects.filter(status="pending").count()
+            results = [serialize_renewal_request(req) for req in qs[:200]]
+
+        return Response({"results": results, "pendingCount": pending_count})
+
+
+class SuperAdminRenewalRequestApproveView(APIView):
+    """Confirm & renew a tenant's subscription plan from a renewal request."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, pk):
+        with bypass_rls_context():
+            req = (
+                PlanRenewalRequest.objects.select_related(
+                    "client", "plan", "subscription", "requested_by"
+                )
+                .filter(pk=pk)
+                .first()
+            )
+            if not req:
+                raise NotFound("Renewal request not found.")
+            if req.status != "pending":
+                raise ValidationFailed(
+                    f"This renewal request has already been {req.status}."
+                )
+
+            plan_id = request.data.get("plan_id") or request.data.get("planId")
+            plan = req.plan
+            if plan_id:
+                plan = Plan.objects.filter(pk=plan_id).first()
+                if not plan:
+                    raise ValidationFailed("Selected plan does not exist.")
+
+            billing_cycle = (
+                request.data.get("billing_cycle")
+                or request.data.get("billingCycle")
+                or req.billing_cycle
+                or "monthly"
+            )
+            if billing_cycle not in ("monthly", "yearly"):
+                raise ValidationFailed("Billing cycle must be 'monthly' or 'yearly'.")
+
+            raw_days = request.data.get("duration_days") or request.data.get("durationDays")
+            if raw_days is not None and raw_days != "":
+                try:
+                    duration_days = int(raw_days)
+                    if duration_days < 1:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationFailed("duration_days must be a positive integer.")
+            else:
+                duration_days = req.duration_days or (365 if billing_cycle == "yearly" else 30)
+
+            admin_notes = str(
+                request.data.get("admin_notes")
+                or request.data.get("adminNotes")
+                or request.data.get("notes")
+                or ""
+            ).strip()
+
+            custom_price = request.data.get("custom_price")
+            if custom_price == "":
+                custom_price = None
+
+            now = timezone.now()
+            with transaction.atomic():
+                sub = Subscription.objects.filter(client=req.client).first()
+                base_start = (
+                    sub.current_period_end
+                    if (sub and sub.current_period_end and sub.current_period_end > now)
+                    else now
+                )
+                period_end = base_start + timedelta(days=duration_days)
+
+                sub_defaults = {
+                    "plan": plan,
+                    "status": "active",
+                    "billing_cycle": billing_cycle,
+                    "trial_ends_at": None,
+                    "current_period_start": now,
+                    "current_period_end": period_end,
+                    "extra_time_until": None,
+                    "extra_time_note": "",
+                }
+                if custom_price is not None:
+                    sub_defaults["custom_price"] = Decimal(str(custom_price))
+
+                sub, _ = Subscription.objects.update_or_create(
+                    client=req.client,
+                    defaults=sub_defaults,
+                )
+
+                req.client.plan = plan.name
+                req.client.status = "Active"
+                req.client.save(update_fields=["plan", "status", "updated_at"])
+
+                req.subscription = sub
+                req.plan = plan
+                req.billing_cycle = billing_cycle
+                req.duration_days = duration_days
+                req.status = "approved"
+                req.admin_notes = admin_notes
+                req.reviewed_by = request.user
+                req.reviewed_at = now
+                req.save(
+                    update_fields=[
+                        "subscription",
+                        "plan",
+                        "billing_cycle",
+                        "duration_days",
+                        "status",
+                        "admin_notes",
+                        "reviewed_by",
+                        "reviewed_at",
+                        "updated_at",
+                    ]
+                )
+
+            req.refresh_from_db()
+            client = Client.objects.select_related("subscription", "subscription__plan").get(
+                pk=req.client_id
+            )
+            return Response(
+                {
+                    "renewalRequest": serialize_renewal_request(req),
+                    "tenant": SuperAdminClientDetailSerializer(client).data,
+                }
+            )
+
+
+class SuperAdminRenewalRequestRejectView(APIView):
+    """Reject a pending tenant plan renewal request."""
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def post(self, request, pk):
+        with bypass_rls_context():
+            req = (
+                PlanRenewalRequest.objects.select_related("client", "plan", "requested_by")
+                .filter(pk=pk)
+                .first()
+            )
+            if not req:
+                raise NotFound("Renewal request not found.")
+            if req.status != "pending":
+                raise ValidationFailed(
+                    f"This renewal request has already been {req.status}."
+                )
+
+            admin_notes = str(
+                request.data.get("admin_notes")
+                or request.data.get("adminNotes")
+                or request.data.get("notes")
+                or ""
+            ).strip()
+
+            req.status = "rejected"
+            req.admin_notes = admin_notes
+            req.reviewed_by = request.user
+            req.reviewed_at = timezone.now()
+            req.save(
+                update_fields=[
+                    "status",
+                    "admin_notes",
+                    "reviewed_by",
+                    "reviewed_at",
+                    "updated_at",
+                ]
+            )
+            return Response({"renewalRequest": serialize_renewal_request(req)})

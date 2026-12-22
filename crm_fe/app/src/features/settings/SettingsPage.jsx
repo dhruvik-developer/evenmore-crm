@@ -2,13 +2,14 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useERP } from '../../context/ERPContext';
 import { Button } from '../../components/ui/Button';
-import { Building, ImagePlus, Trash2, Bell, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
-import { validatePhone, validateGSTIN, validatePAN } from '../../utils/validators';
+import { Building, ImagePlus, Trash2, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
+import { validatePhone, validateGSTIN, validatePAN, validateEmail } from '../../utils/validators';
 import { api } from '../../services/api';
 import { uploadFileToBackend } from '../../services/fileUploadService';
 import { CompanyAvatar } from '../../components/common/CompanyBrand';
 import { useAppStore } from '../../stores/appStore';
 import { canOpenPath } from '../../utils/navAccess';
+import { currencyDisplayLabel } from '../../utils/currencyUtils';
 
 /** Fiscal-year spans a company can pick; India's statutory year is April to March. */
 const FISCAL_YEAR_OPTIONS = [
@@ -34,7 +35,8 @@ export const SettingsPage = () => {
     const hasPermissionFn = useAppStore((st) => st.hasPermission);
     const currentUser = useAppStore((st) => st.currentUser);
     const permissions = useAppStore((st) => st.permissions) || [];
-    const canOpenSupportTickets = canOpenPath('/administration/support-tickets', permissions, currentUser);
+    const planFeatures = useAppStore((st) => st.planFeatures);
+    const canOpenSupportTickets = canOpenPath('/administration/support-tickets', permissions, currentUser, planFeatures);
     const canSeeTds = ['view_tds', 'manage_tds_settings', 'manage_financial_year'].some((code) => hasPermissionFn?.(code));
     const [settingsTab, setSettingsTab] = useState('general');
     const {
@@ -57,25 +59,10 @@ export const SettingsPage = () => {
     const [pan, setPan] = useState(companyProfile?.pan || '');
     const [address, setAddress] = useState(companyProfile?.address || '');
     const [phone, setPhone] = useState(companyProfile?.phone || '');
+    const [companyEmail, setCompanyEmail] = useState(companyProfile?.email || '');
     const [companyState, setCompanyState] = useState(companyProfile?.state || '');
     const [currency, setCurrency] = useState(globalCurrency || 'INR (₹)');
     const [fiscalYear, setFiscalYear] = useState('Apr - Mar');
-    const [autoReorder, setAutoReorder] = useState(() => {
-        try {
-            const stored = localStorage.getItem('evenmore_auto_reorder');
-            return stored !== null ? JSON.parse(stored) : true;
-        } catch (e) {
-            return true;
-        }
-    });
-    const [emailAlerts, setEmailAlerts] = useState(() => {
-        try {
-            const stored = localStorage.getItem('evenmore_email_alerts');
-            return stored !== null ? JSON.parse(stored) : true;
-        } catch (e) {
-            return true;
-        }
-    });
 
     // Dynamic IT Helpdesk & Floating Support info configured from System Settings
     const [helpdeskTitle, setHelpdeskTitle] = useState(() => {
@@ -137,6 +124,7 @@ export const SettingsPage = () => {
         gstin: useRef(null),
         pan: useRef(null),
         phone: useRef(null),
+        email: useRef(null),
         address: useRef(null),
     };
 
@@ -151,9 +139,11 @@ export const SettingsPage = () => {
             setPan(companyProfile.pan || (currentGstin.length >= 12 ? currentGstin.substring(2, 12) : ''));
             setAddress(companyProfile.address || '');
             setPhone(companyProfile.phone || '');
+            setCompanyEmail(companyProfile.email || '');
             setCompanyState(companyProfile.state || '');
             if (companyProfile.currency) {
-                setCurrency('INR (₹)');
+                // Keep the tenant's currency; saving settings writes it back.
+                setCurrency(currencyDisplayLabel(companyProfile.currency));
             }
         }
     }, [companyProfile]);
@@ -234,6 +224,15 @@ export const SettingsPage = () => {
             }
         }
 
+        // 6. Company Email (Optional, used as sender / reply-to for outgoing emails)
+        const cleanEmail = values.email ? values.email.trim() : '';
+        if (cleanEmail) {
+            const emailRes = validateEmail(cleanEmail, false);
+            if (!emailRes.isValid) {
+                errs.email = emailRes.message;
+            }
+        }
+
         return errs;
     };
 
@@ -258,7 +257,7 @@ export const SettingsPage = () => {
     const handleSave = async (e) => {
         e.preventDefault();
         setSubmitAttempted(true);
-        const formErrors = validateForm({ companyName, fiscalYear, gstin, pan, phone, state: companyState });
+        const formErrors = validateForm({ companyName, fiscalYear, gstin, pan, phone, email: companyEmail, state: companyState });
         setErrors(formErrors);
         if (Object.keys(formErrors).length > 0) {
             showToast(Object.values(formErrors)[0], 'error');
@@ -281,8 +280,6 @@ export const SettingsPage = () => {
             slaNote: helpdeskSlaNote.trim() || 'Evenmore Cloud SLA',
         };
         try {
-            localStorage.setItem('evenmore_auto_reorder', JSON.stringify(autoReorder));
-            localStorage.setItem('evenmore_email_alerts', JSON.stringify(emailAlerts));
             localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(helpdeskPayload));
             window.dispatchEvent(new Event('helpdesk_settings_updated'));
         } catch (err) {}
@@ -299,6 +296,7 @@ export const SettingsPage = () => {
                     state: companyState,
                     address: address.trim(),
                     phone: phone.trim(),
+                    email: companyEmail.trim(),
                     currency,
                 });
             } catch (err) {
@@ -363,7 +361,7 @@ export const SettingsPage = () => {
         setShowConfirmReset(false);
     };
 
-    return (<div className={`space-y-6 ${settingsTab === 'tds' ? '' : 'max-w-4xl'}`}>
+    return (<div className="w-full space-y-4">
       {/* Breadcrumb Navigation */}
       <div className="flex items-center gap-1.5 text-xs text-muted">
         <Link to="/crm/dashboard" className="hover:text-blue-600 transition-colors">
@@ -379,7 +377,7 @@ export const SettingsPage = () => {
         <div>
           <h2 className="text-2xl font-bold text-text tracking-tight">System & Organization Settings</h2>
           <p className="text-xs text-muted mt-1">
-            Configure company legal entity parameters, fiscal calendars, threshold alerts, and inventory rules.
+            Configure company legal entity parameters, fiscal calendars, and help &amp; support desk settings.
           </p>
         </div>
       </div>
@@ -444,7 +442,7 @@ export const SettingsPage = () => {
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={companyName || 'e.g. Sweven Fabricators'}
+                placeholder={companyName || 'e.g. Company Name'}
                 maxLength={60}
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
@@ -461,7 +459,7 @@ export const SettingsPage = () => {
                   setCompanyName(e.target.value);
                   if (errors.companyName) setErrors((prev) => ({ ...prev, companyName: undefined }));
                 }}
-                placeholder="e.g. Sweven Fabricators Pvt. Ltd."
+                placeholder="e.g. Company Legal Name Pvt. Ltd."
                 className={`w-full h-9 px-3 border rounded-lg text-[13px] transition-colors ${
                   errors.companyName
                     ? 'border-rose-400 bg-rose-50/30 text-slate-900 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-400'
@@ -620,6 +618,34 @@ export const SettingsPage = () => {
                 </p>
               )}
             </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1.5">Company Email (Sender Email)</label>
+              <input
+                ref={inputRefs.email}
+                type="email"
+                value={companyEmail}
+                onChange={(e) => {
+                  setCompanyEmail(e.target.value);
+                  if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
+                }}
+                placeholder="e.g. info@yourcompany.com"
+                className={`w-full h-9 px-3 border rounded-lg text-[13px] transition-colors ${
+                  errors.email
+                    ? 'border-rose-400 bg-rose-50/30 text-slate-900 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-400'
+                    : 'border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card'
+                }`}
+              />
+              {errors.email ? (
+                <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                  <AlertCircle size={12} className="shrink-0" />
+                  {errors.email}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted mt-1">
+                  Outgoing company emails are sent from this address (with Reply-To set to it).
+                </p>
+              )}
+            </div>
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-text mb-1.5">Registered Address</label>
               <textarea
@@ -646,34 +672,6 @@ export const SettingsPage = () => {
             </div>
           </div>
         </div>
-
-        <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
-          <div className="flex items-center gap-2 pb-3 border-b border-border mb-4">
-            <Bell className="text-primary" size={18}/>
-            <h3 className="font-bold text-sm text-primary">Inventory Automation & Alerts</h3>
-          </div>
-          <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between gap-3 lg:gap-0">
-              <div>
-                <p className="font-semibold text-slate-800">Automated Reorder Triggering</p>
-                <p className="text-slate-500 text-[11px]">
-                  Trigger low-stock reorder alerts automatically when stock levels breach SKU minimum safety points.
-                </p>
-              </div>
-              <input type="checkbox" checked={autoReorder} onChange={(e) => setAutoReorder(e.target.checked)} className="w-4 h-4 shrink-0 lg:shrink accent-[var(--primary)]"/>
-            </div>
-            <div className="flex items-center justify-between gap-3 lg:gap-0">
-              <div>
-                <p className="font-semibold text-slate-800">Low Stock Email Notifications</p>
-                <p className="text-slate-500 text-[11px]">
-                  Send daily briefing notifications to inventory managers.
-                </p>
-              </div>
-              <input type="checkbox" checked={emailAlerts} onChange={(e) => setEmailAlerts(e.target.checked)} className="w-4 h-4 shrink-0 lg:shrink accent-[var(--primary)]"/>
-            </div>
-          </div>
-        </div>
-
 
         {/* Helpdesk & Support Desk Configuration Section */}
         <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
@@ -714,7 +712,7 @@ export const SettingsPage = () => {
                 type="email"
                 value={helpdeskEmail}
                 onChange={(e) => setHelpdeskEmail(e.target.value)}
-                placeholder="e.g. support@evenmore.io"
+                placeholder="e.g. support@company.com"
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
             </div>
@@ -754,7 +752,7 @@ export const SettingsPage = () => {
                 type="text"
                 value={helpdeskSlaNote}
                 onChange={(e) => setHelpdeskSlaNote(e.target.value)}
-                placeholder="e.g. Evenmore Cloud SLA"
+                placeholder="e.g. Standard Support SLA"
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
             </div>

@@ -177,13 +177,13 @@ def _tasks(client_id, query, limit, wanted, user):
 
     from .task_events import _crm_task_link
 
-    rows = Task.objects.filter(
-        Q(title__icontains=query) | Q(task_number__icontains=query),
-        client_id=client_id, deleted_at__isnull=True,
-    ).select_related("lead")
-    # ``TaskViewSet``'s rule: the assignee and the creator; managers see all.
-    if not access.sees_all(user):
-        rows = rows.filter(access.task_q(user))
+    rows = access.filter_visible_tasks(
+        Task.objects.filter(
+            Q(title__icontains=query) | Q(task_number__icontains=query),
+            client_id=client_id, deleted_at__isnull=True,
+        ).select_related("lead"),
+        user,
+    )
     return [
         _row(
             "task", r.id, r.title,

@@ -30,6 +30,7 @@ export default function LeadsTabs({
   onChange,
   isFilterOpen,
   onToggleFilter,
+  activeFilterCount = 0,
   isSortOpen,
   sortDraft,
   sortApplied,
@@ -87,11 +88,14 @@ export default function LeadsTabs({
         <div className="list-toolbar-left">
           <button
             type="button"
-            className={`toolbar-pill${isFilterOpen ? " active" : ""}`}
+            className={`toolbar-pill${isFilterOpen || activeFilterCount > 0 ? " active" : ""}`}
             onClick={onToggleFilter}
           >
             <Filter size={18} />
             Filter
+            {activeFilterCount > 0 && (
+              <span className="filter-badge">{activeFilterCount}</span>
+            )}
           </button>
           <SortPopover
             isOpen={isSortOpen}
@@ -104,7 +108,7 @@ export default function LeadsTabs({
             onCancel={onCancelSort}
             onClear={onClearSort}
           />
-          <button type="button" className="toolbar-icon" aria-label="Sort settings">
+          <button type="button" className="toolbar-icon" aria-label="Sort settings" onClick={onToggleSort}>
             <ChevronsUpDown size={16} />
           </button>
           {Boolean(onPrint) && (

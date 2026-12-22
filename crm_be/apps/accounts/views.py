@@ -11,7 +11,7 @@ from django.contrib.auth import authenticate
 from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -53,6 +53,7 @@ from django.conf import settings
 from .authentication import build_tokens
 from .models import (
     Client,
+    Department,
     PasswordResetOTP,
     PasswordResetToken,
     Permission,
@@ -61,6 +62,7 @@ from .models import (
     User,
     UserPermission,
     UserSession,
+    ensure_department,
 )
 from .permission_catalogue import grouped_catalogue
 
@@ -71,12 +73,14 @@ except ImportError:  # hrms removed in the CRM-only build: no employee sync
 from .serializers import (
     ChangePasswordSerializer,
     ClientSerializer,
+    DUPLICATE_EMAIL_MESSAGE,
     ForgotPasswordSerializer,
     LoginSerializer,
     MeUserSerializer,
     PermissionSerializer,
     RefreshSerializer,
     ResetPasswordSerializer,
+    DepartmentSerializer,
     RoleSerializer,
     TenantSerializer,
     UpdateMeSerializer,
@@ -100,23 +104,131 @@ def _hash_otp(user_id, otp):
 def _me_payload(user, request=None):
     """The ``/auth/me/`` body (api.md §2).
 
-    A superuser or administrator passes every server check, so the UI is told they hold the
-    whole catalogue -- otherwise client-side gating would hide the app from
-    the one account that can do everything.
+    A superuser passes every server check; a tenant administrator or founder
+    receives every permission included in their tenant's active plan.
     """
-    if user.is_superuser or (user.role and user.role.code in ("AD", "FC")):
+    from .plans import plan_allowed_permission_ids
+
+    client = getattr(request, "client", None)
+    if client is None and request is not None:
+        req_client_id = getattr(request, "client_id", None)
+        if req_client_id and str(req_client_id) != str(user.client_id):
+            with bypass_rls_context():
+                client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+    client = client or user.client
+
+    if user.is_superuser:
         permissions = sorted(Permission.objects.values_list("id", flat=True))
+    elif user.role and user.role.code in ("AD", "FC"):
+        permissions = sorted(
+            plan_allowed_permission_ids(client.id if client else user.client_id)
+        )
     else:
         permissions = sorted(user.effective_permissions())
     return {
         "user": MeUserSerializer(user).data,
         "permissions": permissions,
-        "tenant": TenantSerializer(user.client).data,
+        "tenant": TenantSerializer(client).data,
     }
 
 # ---------------------------------------------------------------------------
 # api.md §2 -- Authentication
 # ---------------------------------------------------------------------------
+class TenantSignupSerializer(serializers.Serializer):
+    """Public self-serve tenant signup payload."""
+    company_name = serializers.CharField(max_length=200)
+    slug = serializers.SlugField(max_length=120, required=False, allow_blank=True)
+    full_name = serializers.CharField(max_length=150, default="Administrator")
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, min_length=8)
+    timezone = serializers.CharField(max_length=80, required=False, default="Asia/Kolkata")
+    currency = serializers.CharField(max_length=3, required=False, default="INR")
+
+    def validate_email(self, value):
+        cleaned = value.strip().lower()
+        with bypass_rls_context():
+            if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
+        return cleaned
+
+    def validate_slug(self, value):
+        from django.utils.text import slugify
+        cleaned = slugify(value or "")
+        if cleaned:
+            with bypass_rls_context():
+                if Client.objects.filter(slug=cleaned, deleted_at__isnull=True).exists():
+                    raise serializers.ValidationError("A company with this slug already exists.")
+        return cleaned
+
+
+class TenantSignupView(APIView):
+    """Public self-serve tenant signup: POST /api/v1/auth/signup/.
+
+    Disabled by default (set ALLOW_PUBLIC_SIGNUP = True to enable). When
+    enabled, always provisions on the Starter 14-day trial plan regardless of
+    any client-supplied plan field.
+    """
+
+    authentication_classes = []
+    permission_classes = [AllowPublic]
+    throttle_classes = [LoginThrottle, FailedLoginThrottle]
+
+    def post(self, request):
+        from django.conf import settings as _settings
+        if not getattr(_settings, "ALLOW_PUBLIC_SIGNUP", False):
+            raise PermissionDenied("Public self-signup is disabled. Please contact your administrator.")
+
+        serializer = TenantSignupSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        from apps.accounts.superadmin import provision_tenant
+
+        with bypass_rls_context():
+            client, admin_user = provision_tenant({
+                "name": data["company_name"].strip(),
+                "slug": data.get("slug") or "",
+                "plan": "Starter",
+                "admin_email": data["email"],
+                "admin_password": data["password"],
+                "admin_name": data.get("full_name") or "Administrator",
+                "timezone": data.get("timezone") or "Asia/Kolkata",
+                "currency": data.get("currency") or "INR",
+                "subscription_status": "trialing",
+                "duration_days": 14,
+            })
+
+        # Mark the subscription as trialing so the tenant gets a 14-day trial.
+        sub = client.subscription
+        sub.status = "trialing"
+        from django.utils import timezone as _tz
+        from datetime import timedelta as _td
+        now = _tz.now()
+        sub.trial_ends_at = now + _td(days=14)
+        sub.current_period_start = now
+        sub.current_period_end = now + _td(days=14)
+        sub.save(update_fields=["status", "trial_ends_at", "current_period_start", "current_period_end", "updated_at"])
+
+        tokens = build_tokens(admin_user, client_id=client.id)
+        return Response({
+            "access": tokens["access"],
+            "refresh": tokens["refresh"],
+            "client": {
+                "id": str(client.id),
+                "name": client.name,
+                "slug": client.slug,
+                "plan": client.plan,
+                "status": client.status,
+            },
+            "user": {
+                "id": str(admin_user.id),
+                "email": admin_user.email,
+                "name": admin_user.name,
+                "role": admin_user.role.name if admin_user.role else None,
+            },
+        }, status=status.HTTP_201_CREATED)
+
+
 class LoginView(APIView):
     authentication_classes = []
     permission_classes = [AllowPublic]
@@ -347,15 +459,19 @@ class RefreshView(APIView):
             ).first()
         if user is None or user.status != "Active":
             raise NotAuthenticated("This account is not active.", code="ACCOUNT_INACTIVE")
+        if user.client.status != "Active" and not user.is_superuser:
+            raise NotAuthenticated("This workspace is not active.", code="TENANT_INACTIVE")
 
-        set_current_client_id(user.client_id)
+        effective_client_id = token.get("client_id") or user.client_id
+        set_current_client_id(effective_client_id)
         session.last_seen_at = timezone.now()
         session.save(update_fields=["last_seen_at"])
-        return Response({"access": build_tokens(user, session=session)["access"]})
+        return Response({"access": build_tokens(user, session=session, client_id=effective_client_id)["access"]})
 
 class LogoutView(APIView):
     #: The caller's own account: open to customer-portal logins too.
     customer_portal = True
+    allow_expired_subscription = True
 
     def post(self, request):
         raw = request.data.get("refresh")
@@ -371,6 +487,7 @@ class LogoutView(APIView):
 class MeView(APIView):
     #: The caller's own account: open to customer-portal logins too.
     customer_portal = True
+    allow_expired_subscription = frozenset({"get"})
 
     def get(self, request):
         return Response(_me_payload(request.user, request))
@@ -427,13 +544,16 @@ class ChangePasswordView(APIView):
 class ImpersonateCustomerView(APIView):
     """Secure client impersonation for staff override mode (Dev Spec §2.1.2)."""
 
+    permission_classes = [HasModulePermission]
+    required_permissions = ["impersonate_customer"]
+
     def post(self, request):
         from apps.masters.models import Party
         from apps.core.exceptions import PermissionDenied, NotFound
 
         user = request.user
         role_code = getattr(getattr(user, "role", None), "code", "")
-        if not (user.is_superuser or role_code in ("AD", "OM")):
+        if not (user.is_superuser or role_code in ("AD", "OM") or has_permission(user, "impersonate_customer")):
             raise PermissionDenied("Only administrative staff can impersonate customer accounts.")
 
         customer_id = request.data.get("customerId") or request.data.get("customer_id")
@@ -822,6 +942,7 @@ class SessionDetailView(APIView):
 # api.md §3.1 -- Users
 # ---------------------------------------------------------------------------
 class UserViewSet(TenantModelViewSet):
+    required_feature = "administration"
     queryset = User.objects.select_related("role", "reporting_manager", "party").all()
     serializer_class = UserSerializer
     audit_entity_type = "User"
@@ -908,10 +1029,50 @@ class UserViewSet(TenantModelViewSet):
             return
         require_permission(self.request.user, "reset_staff_password")
 
+    def _guard_email(self, target, validated_data):
+        """Prevent non-admins from hijacking a colleague's login email."""
+        new_email = validated_data.get("email")
+        if not new_email or new_email.strip().lower() == (target.email or "").strip().lower():
+            return
+        if target.pk == self.request.user.pk:
+            return
+        actor = self.request.user
+        if actor.is_superuser or has_permission(actor, "manage_roles"):
+            return
+        raise PermissionDenied(
+            "Only an administrator can change another user's login email.",
+            code="manage_roles",
+        )
+
+    def create(self, request, *args, **kwargs):
+        # A tenant admin (``create_staff``, checked by ``permission_map``) adds
+        # their own employees; the plan's seat limit is the ceiling. Checked
+        # here to fail fast, and again under a lock in ``perform_create``.
+        self._check_seat_limit()
+        return super().create(request, *args, **kwargs)
+
+    def _check_seat_limit(self, *, lock=False):
+        from .models import Client
+        from .plans import check_user_seat_limit
+
+        clients = Client.objects.filter(pk=self.get_client_id())
+        if lock:
+            # Serialise concurrent creates in one tenant so two requests
+            # cannot both take the last free seat.
+            clients = clients.select_for_update()
+        client = clients.first()
+        if client is None:
+            raise NotFound()
+        allowed, reason = check_user_seat_limit(client)
+        if not allowed:
+            raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
+
     @transaction.atomic
     def perform_create(self, serializer):
+        self._check_seat_limit(lock=True)
         self._guard_role(serializer.validated_data.get("role"))
         user = super().perform_create(serializer)
+        ensure_department(user.client_id, user.department, self.request.user)
         self._link_employee(user, created=True)
         return user
 
@@ -924,9 +1085,18 @@ class UserViewSet(TenantModelViewSet):
             if (new_role.pk if new_role else None) != instance.role_id:
                 self._guard_role(new_role)
         self._guard_password(instance, serializer.validated_data)
+        self._guard_email(instance, serializer.validated_data)
+        if (
+            serializer.validated_data.get("status") == "Active"
+            and instance.status != "Active"
+        ):
+            # Reactivating takes a seat, like creating does.
+            self._check_seat_limit(lock=True)
         before = user_link.capture(instance, user_link.USER_FIELDS) if user_link else None
         previous_employee = instance.employee_id
         user = super().perform_update(serializer)
+        if "department" in serializer.validated_data:
+            ensure_department(user.client_id, user.department, self.request.user)
         if not user_link:
             return user
         if user.employee_id != previous_employee:
@@ -993,9 +1163,12 @@ class UserViewSet(TenantModelViewSet):
     def activate(self, request, pk=None):
         user = self.get_object()
         self._guard_target(user)
-        user.status = "Active"
-        user.is_active = True
-        user.save(update_fields=["status", "is_active"])
+        with transaction.atomic():
+            if user.status != "Active":
+                self._check_seat_limit(lock=True)
+            user.status = "Active"
+            user.is_active = True
+            user.save(update_fields=["status", "is_active"])
         self.write_audit("activate", user, description="Account activated")
         return Response(self.get_serializer(user).data)
 
@@ -1062,13 +1235,25 @@ class UserViewSet(TenantModelViewSet):
     @action(detail=True, methods=["get", "post"], url_path="permissions")
     def permissions(self, request, pk=None):
         """Per-user overrides on top of the role (api.md §3.1)."""
+        from .plans import plan_allowed_permission_ids
+
         user = self.get_object()
+        plan_allowed = (
+            plan_allowed_permission_ids(user.client_id)
+            if user.client_id
+            else set(Permission.objects.values_list("id", flat=True))
+        )
         if request.method == "GET":
             overrides = UserPermission.objects.filter(user=user)
+            role_perms = (
+                sorted(user.role.permission_ids() & plan_allowed)
+                if user.role_id and user.role.is_active
+                else []
+            )
             return Response(
                 {
                     "effective": sorted(user.effective_permissions()),
-                    "role": sorted(user.role.permission_ids()) if user.role_id else [],
+                    "role": role_perms,
                     "grant": sorted(
                         o.permission_id for o in overrides if o.effect == "grant"
                     ),
@@ -1081,7 +1266,15 @@ class UserViewSet(TenantModelViewSet):
         serializer.is_valid(raise_exception=True)
         actor = request.user
         if not actor.is_superuser:
-            beyond = sorted(set(serializer.validated_data.get("grant", [])) - granted_permissions(actor))
+            grant_ids = set(serializer.validated_data.get("grant", []))
+            outside_plan = sorted(grant_ids - plan_allowed)
+            if outside_plan:
+                raise PermissionDenied(
+                    "Some permissions are not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Not in your plan: {', '.join(outside_plan)}.",
+                )
+            beyond = sorted(grant_ids - granted_permissions(actor))
             if beyond:
                 raise PermissionDenied(
                     "You cannot grant permissions you don't hold.",
@@ -1110,6 +1303,7 @@ class UserViewSet(TenantModelViewSet):
 # api.md §3.2 -- Roles and permissions
 # ---------------------------------------------------------------------------
 class RoleViewSet(TenantModelViewSet):
+    required_feature = "administration"
     queryset = Role.objects.all()
     serializer_class = RoleSerializer
     audit_entity_type = "Role"
@@ -1138,7 +1332,18 @@ class RoleViewSet(TenantModelViewSet):
     # can only be given what its editor holds, and a role that grants more
     # than its editor holds is out of their reach.
     def _guard_role_change(self, role, requested):
+        from .plans import plan_allowed_permission_ids
+
         actor = self.request.user
+        client_id = getattr(self.request, "client_id", None)
+        if not actor.is_superuser and client_id and requested is not None:
+            outside_plan = sorted(set(requested) - plan_allowed_permission_ids(client_id))
+            if outside_plan:
+                raise PermissionDenied(
+                    "Some permissions are not included in your current subscription plan.",
+                    code="PLAN_FEATURE_DISABLED",
+                    detail=f"Not in your plan: {', '.join(outside_plan)}.",
+                )
         if (
             role is not None
             and role.pk == actor.role_id
@@ -1180,8 +1385,17 @@ class RoleViewSet(TenantModelViewSet):
         return super().perform_create(serializer)
 
     def perform_update(self, serializer):
+        instance = serializer.instance
+        # An inactive role is read-only until it is activated again; a PATCH
+        # that itself sets ``isActive: true`` is the activation, so it passes.
+        if instance.is_active is False and serializer.validated_data.get("is_active") is not True:
+            raise ValidationFailed(
+                "Activate this role before editing it.",
+                code="ROLE_INACTIVE",
+                field_errors={"isActive": ["This role is inactive. Activate it to edit."]},
+            )
         self._guard_role_change(
-            serializer.instance, serializer.validated_data.get("selectedPermissions")
+            instance, serializer.validated_data.get("selectedPermissions")
         )
         return super().perform_update(serializer)
 
@@ -1280,6 +1494,79 @@ class RoleViewSet(TenantModelViewSet):
         self.write_audit("deactivate", role, description=f"Role '{role.name}' deactivated")
         return Response(self.get_serializer(role).data)
 
+class DepartmentViewSet(TenantModelViewSet):
+    """Administration -> Departments (``/api/v1/admin/departments/``).
+
+    Any tenant user with a role may list departments -- the user form, task
+    masters, stage tasks and task allocation all offer them as a picker. Those
+    who maintain staff or the CRM pipeline may add / rename / deactivate /
+    delete one, so a department can be created inline where it is needed.
+    """
+
+    queryset = Department.objects.all()
+    serializer_class = DepartmentSerializer
+    audit_entity_type = "Department"
+    audit_label_field = "name"
+    search_fields = ["name", "description"]
+    ordering_fields = ["name", "created_at", "updated_at"]
+    ordering = ["name"]
+    filter_map = {"isActive": "is_active"}
+    status_field = None
+    permission_map = {
+        "write": [("manage_roles", "create_staff", "edit_staff", "manage_pipeline")],
+    }
+
+    #: Free-text ``department`` columns that hold a department *name*; a
+    #: rename is carried over to them so nothing is orphaned.
+    _NAME_REFERENCES = (
+        ("accounts", "User"),
+        ("crm", "MasterTask"),
+        ("crm", "StageTask"),
+    )
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        status_param = (self.request.query_params.get("status") or "").strip().lower()
+        if status_param == "active":
+            queryset = queryset.filter(is_active=True)
+        elif status_param == "inactive":
+            queryset = queryset.filter(is_active=False)
+        return queryset
+
+    def _referencing_querysets(self, client_id, name):
+        from django.apps import apps as django_apps
+
+        for app_label, model_name in self._NAME_REFERENCES:
+            try:
+                model = django_apps.get_model(app_label, model_name)
+            except LookupError:
+                continue
+            rows = model.objects.filter(client_id=client_id, department__iexact=name)
+            if hasattr(model, "deleted_at"):
+                rows = rows.filter(deleted_at__isnull=True)
+            yield model, rows
+
+    def after_update(self, instance, before):
+        old_name = (before or {}).get("name")
+        if old_name and old_name != instance.name:
+            for _model, rows in self._referencing_querysets(instance.client_id, old_name):
+                rows.update(department=instance.name)
+
+    def check_delete_allowed(self, department):
+        in_use = User.objects.filter(
+            client_id=department.client_id,
+            department__iexact=department.name,
+            deleted_at__isnull=True,
+        ).count()
+        if in_use:
+            raise Conflict(
+                f"{in_use} user{'s' if in_use != 1 else ''} still belong to this department.",
+                code=Codes.IN_USE,
+                detail="Move them to another department (or deactivate this one) first.",
+                payload={"userCount": in_use},
+            )
+
+
 class PermissionCatalogueView(APIView):
     """``GET /admin/permissions/`` -- modules -> groups -> permissions."""
 
@@ -1287,11 +1574,28 @@ class PermissionCatalogueView(APIView):
     required_permissions = ["manage_roles"]
 
     def get(self, request):
+        from .permission_catalogue import is_permission_allowed_for_features
+        from .plans import resolve_client_features_by_id
+
+        allowed_features = None
+        if not getattr(request.user, "is_superuser", False) and getattr(
+            request, "client_id", None
+        ):
+            allowed_features = resolve_client_features_by_id(request.client_id)
+
         flat = request.query_params.get("flat") == "true"
         if flat:
-            rows = PermissionSerializer(Permission.objects.all(), many=True).data
+            qs = Permission.objects.all()
+            if allowed_features is not None:
+                allowed_ids = [
+                    p.id
+                    for p in qs
+                    if is_permission_allowed_for_features(p.id, allowed_features)
+                ]
+                qs = Permission.objects.filter(id__in=allowed_ids)
+            rows = PermissionSerializer(qs, many=True).data
             return Response(envelope(rows))
-        return Response({"modules": grouped_catalogue()})
+        return Response({"modules": grouped_catalogue(allowed_features=allowed_features)})
 
 # ---------------------------------------------------------------------------
 # api.md §3.3 -- Clients (tenants)
@@ -1304,6 +1608,7 @@ class ClientViewSet(TenantModelViewSet):
     outside this tenant-scoped API.
     """
 
+    required_feature = "administration"
     queryset = Client.objects.all()
     serializer_class = ClientSerializer
     audit_entity_type = "Client"
@@ -1345,3 +1650,171 @@ class ClientViewSet(TenantModelViewSet):
         """api.md §3.3 -- PMS removed."""
         self.get_object()
         return Response(envelope([]))
+
+
+class TenantSubscriptionRenewRequestView(APIView):
+    """Tenant-facing subscription status and renewal request endpoint.
+
+    Accessible even when the tenant's subscription has expired so that the
+    tenant can view remaining days (0) and submit a renewal request to SuperAdmin.
+    """
+
+    customer_portal = False
+    allow_expired_subscription = True
+
+    def get(self, request):
+        from .models import Plan
+        from .plans import ensure_default_plans, get_subscription_state
+
+        client = getattr(request, "client", None)
+        if client is None:
+            req_client_id = getattr(request, "client_id", None)
+            if req_client_id and str(req_client_id) != str(getattr(request.user, "client_id", "")):
+                with bypass_rls_context():
+                    client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+        client = client or request.user.client
+        with bypass_rls_context():
+            ensure_default_plans()
+            plans = list(
+                Plan.objects.filter(is_active=True)
+                .exclude(code__istartswith="qa-")
+                .exclude(name__istartswith="QA")
+                .order_by("sort_order", "price_monthly", "name")
+                .values(
+                    "id",
+                    "code",
+                    "name",
+                    "description",
+                    "price_monthly",
+                    "price_yearly",
+                    "currency",
+                    "max_users",
+                    "price_per_extra_user",
+                )
+            )
+        formatted_plans = [
+            {
+                "id": str(p["id"]),
+                "code": p["code"],
+                "name": p["name"],
+                "description": p["description"],
+                "priceMonthly": float(p["price_monthly"]),
+                "priceYearly": float(p["price_yearly"]),
+                "currency": p["currency"],
+                "maxUsers": p["max_users"],
+                "pricePerExtraUser": float(p["price_per_extra_user"] or 0),
+            }
+            for p in plans
+        ]
+        return Response(
+            {
+                "subscription": get_subscription_state(client),
+                "plans": formatted_plans,
+            }
+        )
+
+    def post(self, request):
+        from .models import Plan, PlanRenewalRequest, Subscription
+        from .plans import ensure_default_plans, get_subscription_state, serialize_renewal_request
+
+        client = getattr(request, "client", None)
+        if client is None:
+            req_client_id = getattr(request, "client_id", None)
+            if req_client_id and str(req_client_id) != str(getattr(request.user, "client_id", "")):
+                with bypass_rls_context():
+                    client = Client.objects.filter(pk=req_client_id, deleted_at__isnull=True).first()
+        client = client or request.user.client
+        if client is None:
+            raise ValidationFailed("No tenant workspace associated with this account.")
+
+        with bypass_rls_context():
+            ensure_default_plans()
+            existing = PlanRenewalRequest.objects.filter(
+                client=client, status="pending"
+            ).first()
+            if existing:
+                raise ValidationFailed(
+                    "A plan renewal request is already pending SuperAdmin confirmation.",
+                    code="RENEWAL_ALREADY_PENDING",
+                )
+
+            sub = (
+                Subscription.objects.filter(client=client)
+                .select_related("plan")
+                .first()
+            )
+
+            plan_id = request.data.get("plan_id") or request.data.get("planId")
+            plan = None
+            if plan_id:
+                plan = Plan.objects.filter(pk=plan_id, is_active=True).first()
+                if not plan:
+                    raise ValidationFailed("Selected plan was not found or is inactive.")
+            elif sub and sub.plan:
+                plan = sub.plan
+            else:
+                plan = Plan.objects.filter(is_active=True).order_by("sort_order").first()
+
+            if not plan:
+                raise ValidationFailed("No active subscription plan is available.")
+
+            billing_cycle = (
+                request.data.get("billing_cycle")
+                or request.data.get("billingCycle")
+                or (sub.billing_cycle if sub else "monthly")
+            )
+            if billing_cycle not in ("monthly", "yearly"):
+                raise ValidationFailed("Billing cycle must be 'monthly' or 'yearly'.")
+
+            raw_days = request.data.get("duration_days") or request.data.get("durationDays")
+            if raw_days is not None and raw_days != "":
+                try:
+                    duration_days = int(raw_days)
+                    if duration_days < 1:
+                        raise ValueError()
+                except (TypeError, ValueError):
+                    raise ValidationFailed("duration_days must be a positive integer.")
+            else:
+                duration_days = 365 if billing_cycle == "yearly" else 30
+
+            tenant_notes = str(
+                request.data.get("notes")
+                or request.data.get("tenantNotes")
+                or request.data.get("tenant_notes")
+                or ""
+            ).strip()
+
+            req = PlanRenewalRequest.objects.create(
+                client=client,
+                subscription=sub,
+                plan=plan,
+                requested_by=request.user,
+                billing_cycle=billing_cycle,
+                duration_days=duration_days,
+                status="pending",
+                tenant_notes=tenant_notes,
+            )
+
+        record_audit(
+            client=client.id,
+            actor=request.user,
+            action="plan_renewal_requested",
+            entity_type="PlanRenewalRequest",
+            entity_id=req.id,
+            entity_label=f"{plan.name} ({billing_cycle})",
+            description=f"Requested plan renewal for {plan.name} ({billing_cycle}, {duration_days} days)",
+            ip=request_ip(request),
+        )
+
+        with bypass_rls_context():
+            req = PlanRenewalRequest.objects.select_related(
+                "client", "plan", "requested_by", "reviewed_by"
+            ).get(pk=req.pk)
+
+        return Response(
+            {
+                "renewalRequest": serialize_renewal_request(req),
+                "subscription": get_subscription_state(client),
+            },
+            status=status.HTTP_201_CREATED,
+        )

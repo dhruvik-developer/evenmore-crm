@@ -151,6 +151,10 @@ function dealFromApi(row) {
     date: displayIn(row.expectedCloseDate || row.expected_close_date || row.created_at),
     // Contracts of this (open) deal that have already expired — BUG-034.
     expiredContracts: Array.isArray(row.expiredContracts) ? row.expiredContracts : [],
+    // Kanban / list summary: line items, else the source lead's products.
+    productNames: Array.isArray(row.productNames) ? row.productNames : [],
+    productCount: num(row.productCount),
+    quotationCount: num(row.quotationCount),
     _synced: true,
   };
 }
@@ -375,6 +379,7 @@ export const CRM_RESOURCES = {
       isWon: s.isWon ?? undefined,
       isLost: s.isLost ?? undefined,
       isActive: activeFlag(s),
+      dealStage: s.dealStage ?? s.deal_stage ?? undefined,
     }),
     fromApi: (row) => ({ ...row, _synced: true }),
   },
@@ -398,7 +403,8 @@ export const CRM_RESOURCES = {
   masterTasks: {
     path: '/crm/master-tasks/',
     toApi: (t) => compact({
-      title: t.title || t.name,
+      // `name` is what the page edits; `title` may be a stale copy from the server.
+      title: t.name || t.title,
       description: t.description || undefined,
       role: t.role || t.assigneeRole || undefined,
       department: t.department || undefined,
@@ -498,6 +504,25 @@ export const CRM_RESOURCES = {
   projects: { path: '/crm/projects/', toApi: projectToApi, fromApi: projectFromApi },
 
   contracts: { path: '/crm/contracts/', toApi: contractToApi, fromApi: contractFromApi },
+
+  contractTemplates: {
+    path: '/crm/contract-templates/',
+    toApi: (t) => compact({
+      name: t.name,
+      contractType: t.contractType ?? '',
+      description: t.description ?? '',
+      terms: t.terms ?? '',
+      isActive: activeFlag(t),
+    }),
+    fromApi: (row) => ({
+      ...row,
+      contractType: row.contractType || row.contract_type || '',
+      description: row.description || '',
+      terms: row.terms || '',
+      isActive: row.isActive ?? row.is_active ?? true,
+      _synced: true,
+    }),
+  },
 };
 
 export const crmSync = createSync(CRM_RESOURCES, { label: 'crmSync' });
@@ -507,6 +532,7 @@ export const CRM_PULL_ORDER = [
   'stages', 'dealStages', 'sources', 'industries', 'lostReasons',
   'leads', 'deals', 'tasks', 'masterTasks', 'stageTasks',
   'taskAllocations', 'userAllocations', 'forms', 'projects', 'contracts',
+  'contractTemplates',
 ];
 
 // ── endpoints that are not plain collections ────────────────────────────────
@@ -643,6 +669,11 @@ export async function createDealProject(dealId, project) {
  */
 export async function markLeadsLost(ids, lostReasonId = null) {
   return api.post('/crm/leads/mark-lost/', { ids, lostReasonId: lostReasonId || undefined });
+}
+
+/** `POST /crm/leads/{id}/reopen/` — reopen a lost lead back to In Progress. */
+export async function reopenLead(leadId) {
+  return crmSync.act('leads', leadId, 'reopen', {}, { raw: true });
 }
 
 /** `POST /crm/leads/{id}/convert/` — the lead becomes a party and/or a deal. */

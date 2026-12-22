@@ -1,7 +1,7 @@
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ShieldOff } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
-import { canOpenPath, canUseDashboard } from '../../utils/navAccess';
+import { canOpenPath, isFeatureEnabled } from '../../utils/navAccess';
 import { logout } from '../../services/authService';
 
 /**
@@ -19,6 +19,7 @@ export default function RouteAccessGuard({ children }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
   const currentUser = useAppStore((s) => s.currentUser);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
@@ -27,9 +28,10 @@ export default function RouteAccessGuard({ children }) {
   );
   const customerOk = !isCustomer || CUSTOMER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-  if (customerOk && canOpenPath(pathname, permissions, currentUser)) return children;
+  if (customerOk && canOpenPath(pathname, permissions, currentUser, planFeatures)) return children;
 
   const roleName = currentUser?.role?.name || currentUser?.role || '';
+  const planBlocked = !isFeatureEnabled(pathname, planFeatures);
   const homeLink = '/crm/dashboard';
   const homeLabel = 'Back to CRM Dashboard';
 
@@ -39,12 +41,20 @@ export default function RouteAccessGuard({ children }) {
         <div className="mx-auto w-12 h-12 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mb-3">
           <ShieldOff size={22} />
         </div>
-        <h1 className="text-lg font-bold text-text">You don't have access to this page</h1>
+        <h1 className="text-lg font-bold text-text">
+          {planBlocked ? 'Module not included in your plan' : "You don't have access to this page"}
+        </h1>
         <p className="text-sm text-muted mt-1.5">
-          {roleName ? `Your role (${roleName}) does not include this section.` : 'Your role does not include this section.'}{' '}
-          Ask an administrator if you need it.
+          {planBlocked
+            ? 'This module is not enabled in your current subscription plan. Contact your administrator to upgrade.'
+            : (
+              <>
+                {roleName ? `Your role (${roleName}) does not include this section.` : 'Your role does not include this section.'}{' '}
+                Ask an administrator if you need it.
+              </>
+            )}
         </p>
-        {pathname !== homeLink && canOpenPath(homeLink, permissions, currentUser) ? (
+        {pathname !== homeLink && canOpenPath(homeLink, permissions, currentUser, planFeatures) ? (
           <Link
             to={homeLink}
             className="inline-flex items-center justify-center mt-5 h-9 px-4 rounded-xl bg-primary hover:bg-primary-dark text-white text-xs font-semibold"

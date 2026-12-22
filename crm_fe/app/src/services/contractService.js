@@ -24,7 +24,7 @@ export const CONTRACT_TYPES = [
   'Other',
 ];
 
-export const CONTRACT_STATUSES = ['Draft', 'Active', 'Closed', 'Cancelled'];
+export const CONTRACT_STATUSES = ['Draft', 'Pending', 'Accepted', 'Declined', 'Active', 'Closed', 'Cancelled'];
 
 export const CONTRACT_TEMPLATES = [
   'Standard Supply Agreement',
@@ -64,13 +64,19 @@ export function assertContractDates(startDate, endDate) {
   if (startDate && endDate && startDate >= endDate) throw new Error('End date must be after the start date.');
 }
 
+const titleCase = (value) => value.charAt(0).toUpperCase() + value.slice(1).toLowerCase();
+
 export function getContractDisplayStatus(contract, today = new Date()) {
-  const stored = contract.status || 'Draft';
-  if (/^(cancelled|closed)$/i.test(stored)) return stored.charAt(0).toUpperCase() + stored.slice(1).toLowerCase();
+  const stored = String(contract.status || 'Draft');
+  // Terminal workflow outcomes are shown as-is, whatever the end date.
+  if (/^(cancelled|closed|declined)$/i.test(stored)) return titleCase(stored);
   const end = toDay(contract.endDate);
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (end && end < base) return 'Expired';
+  // Accepted / Pending are workflow states the user set explicitly: keep
+  // them visible instead of collapsing them to "Active" / "Expiring Soon".
+  if (/^(accepted|pending)$/i.test(stored)) return titleCase(stored);
   if (end) {
-    const base = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-    if (end < base) return 'Expired';
     const daysLeft = Math.round((end - base) / 86400000);
     if (daysLeft <= 30) return 'Expiring Soon';
   }
@@ -151,8 +157,14 @@ export async function createContract(input = {}) {
 export async function updateContract(dealId, contractId, patch = {}) {
   const current = useCrmStore.getState().contracts.find((item) => sameId(item.id, contractId));
   if (!current) throw new Error('Contract was not found.');
+  if (patch.customerId !== undefined && !sameId(patch.customerId, current.customerId)) {
+    throw new Error('Customer cannot be changed after a contract is created. Create a new contract for this lead instead.');
+  }
+  if (patch.customer !== undefined && String(patch.customer ?? '').trim() !== String(current.customer || '').trim()) {
+    throw new Error('Customer cannot be changed after a contract is created. Create a new contract for this lead instead.');
+  }
   const updates = {};
-  for (const field of ['customer', 'contractType', 'description', 'terms', 'template', 'status']) {
+  for (const field of ['contractType', 'description', 'terms', 'template', 'status']) {
     if (patch[field] !== undefined) updates[field] = typeof patch[field] === 'string' ? patch[field].trim() : patch[field];
   }
   if (patch.amount !== undefined) updates.amount = cleanAmount(patch.amount);
@@ -161,9 +173,10 @@ export async function updateContract(dealId, contractId, patch = {}) {
   if (patch.attachments !== undefined) updates.attachments = patch.attachments;
   if (patch.notifyCustomer !== undefined) updates.notifyCustomer = Boolean(patch.notifyCustomer);
   const next = { ...current, ...updates };
-  if (!next.customer) throw new Error('Customer is required.');
-  if (!next.contractType) throw new Error('Select a contract type.');
-  assertContractDates(next.startDate, next.endDate);
+  // Validate only what this patch edits: a status-only transition such as
+  // { status: 'Closed' } must not fail on unrelated (possibly legacy) fields.
+  if ('contractType' in updates && !next.contractType) throw new Error('Select a contract type.');
+  if ('startDate' in updates || 'endDate' in updates) assertContractDates(next.startDate, next.endDate);
   const saved = await useCrmStore.getState().updateRecord('contracts', contractId, updates);
   const updated = enrich(saved || next);
   if (current.status !== 'Active' && updated.status === 'Active') {
@@ -211,4 +224,56 @@ export async function addDealActivity(dealId, entry = {}) {
     title: entry.title || '',
     description: entry.description || '',
   });
+}
+
+export function loadContractTemplates() {
+  const templates = useCrmStore.getState().contractTemplates || [];
+  return [...templates]
+    .filter((t) => t.isActive !== false)
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+export async function createContractTemplate(input = {}) {
+  const name = String(input.name ?? '').trim();
+  if (!name) throw new Error('Template name is required.');
+  const saved = await useCrmStore.getState().createRecord('contractTemplates', {
+    name,
+    contractType: String(input.contractType ?? '').trim(),
+    description: String(input.description ?? '').trim(),
+    terms: String(input.terms ?? '').trim(),
+    isActive: true,
+  });
+  if (!saved) throw new Error('Sign in to save contract templates.');
+  notifyUpdated();
+  return saved;
+}
+
+export async function updateContractTemplate(templateId, patch = {}) {
+  const name = String(patch.name ?? '').trim();
+  if (!name) throw new Error('Template name is required.');
+  const saved = await useCrmStore.getState().updateRecord('contractTemplates', templateId, {
+    name,
+    contractType: String(patch.contractType ?? '').trim(),
+    description: String(patch.description ?? '').trim(),
+    terms: String(patch.terms ?? '').trim(),
+  });
+  notifyUpdated();
+  return saved;
+}
+
+export async function deleteContractTemplate(templateId) {
+  await useCrmStore.getState().deleteRecord('contractTemplates', templateId);
+  notifyUpdated();
+}
+
+export function applyContractTemplate(templateName, current = {}, customTemplates = loadContractTemplates()) {
+  const matched = customTemplates.find((t) => t.name === templateName);
+  if (!matched) return { ...current, template: templateName };
+  return {
+    ...current,
+    template: matched.name,
+    ...(matched.contractType ? { contractType: matched.contractType } : {}),
+    ...(matched.description ? { description: matched.description } : {}),
+    ...(matched.terms ? { terms: matched.terms } : {}),
+  };
 }

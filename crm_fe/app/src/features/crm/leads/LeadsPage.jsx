@@ -1,5 +1,5 @@
 import CrmKpiCard from '../common/CrmKpiCard';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import PageHeader from '../../../components/ui/PageHeader';
 import LeadsTabs from './LeadsTabs';
 import FilterPanel from './FilterPanel';
@@ -17,10 +17,12 @@ import BulkAssignModal from './components/BulkAssignModal';
 import InfoBanner from '../common/InfoBanner';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
-import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee } from 'lucide-react';
-import { computeCrmKpis } from '../common/crmKpis';
+import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee, Layers } from 'lucide-react';
+import { computeCrmKpis, isLeadNew } from '../common/crmKpis';
+import { isTaskOpen, taskDueISO } from '../common/crmTaskStatus';
+import { toISODate, getCurrentISODate } from '../../../utils/dateUtils';
 import { useCrmStore } from '../../../stores/crmStore';
-import { formatCurrency } from '../../../utils/currencyUtils';
+import { formatCurrency, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 import { describeError } from '../../../services/crmSync';
 import { exportToCSV } from '../../../services/exportUtils';
 import { runLeadStageAutomation } from '../../../services/leadStageAutomation';
@@ -30,12 +32,16 @@ import { attachLeadSubResources } from './leadSubResources';
 import { activeLeadForm } from '../../../services/leadFormFields';
 import { setActiveFormId } from '../../../services/crmForms';
 import { getLeadOrigin } from '../../../utils/leadOrigin';
+import { uploadFileToBackend } from '../../../services/fileUploadService';
+import api from '../../../services/api';
 
-const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], search: '' };
-const INITIAL_SORT = { field: '', direction: 'ascending' };
+const INITIAL_FILTERS = { statuses: [], sources: [], origins: [], systemDefined: [], provider: '', search: '' };
+const INITIAL_SORT = { field: 'dueDate', direction: 'ascending' };
 
 const SORT_OPTIONS = [
   { value: '', label: 'None' },
+  { value: 'dueDate', label: 'Due Date' },
+  { value: 'leadNumber', label: 'Lead ID' },
   { value: 'name', label: 'Lead Name' },
   { value: 'company', label: 'Company' },
   { value: 'email', label: 'Email' },
@@ -128,13 +134,17 @@ const leadsGuide = {
 };
 
 function getSortValue(lead, field) {
-  if (field === 'createdOn') return new Date(lead.createdOn).getTime();
+  if (field === 'createdOn') {
+    const ts = new Date(lead.createdOn).getTime();
+    return Number.isNaN(ts) ? 0 : ts;
+  }
   return String(lead[field] ?? '').toLowerCase();
 }
 
 export default function LeadsPage() {
   const navigate = useNavigate();
   const leadRows = useCrmStore((s) => s.leads);
+  const stages = useCrmStore((s) => s.stages);
   const crmTasks = useCrmStore((s) => s.tasks);
   const crmDeals = useCrmStore((s) => s.deals);
   const leadKpis = useMemo(() => {
@@ -142,6 +152,7 @@ export default function LeadsPage() {
     // Same selector as the CRM Dashboard and CRM Reports (BUG-030).
     const k = computeCrmKpis({ leads: leadRows, tasks: crmTasks, deals: crmDeals });
     return {
+      total: k.totalLeads,
       active: k.activeLeads,
       fresh: k.newLeads,
       pendingTasks: k.pendingTasks,
@@ -157,6 +168,7 @@ export default function LeadsPage() {
   const createLeadRecord = useCrmStore((s) => s.createLead);
   const updateLeadRecord = useCrmStore((s) => s.updateLead);
   const markLeadsLost = useCrmStore((s) => s.markLeadsLost);
+  const reopenLeadRecord = useCrmStore((s) => s.reopenLead);
   const toggleLeadPin = useCrmStore((s) => s.toggleLeadPin);
   const convertLeadRecord = useCrmStore((s) => s.convertLead);
   const [convertTarget, setConvertTarget] = useState(null);
@@ -177,6 +189,13 @@ export default function LeadsPage() {
   const canCreateLead = Boolean(isSuperOrAdmin || permissions.includes('create_lead') || permissions.includes('*'));
   const canDeleteLead = Boolean(isSuperOrAdmin || permissions.includes('delete_lead') || permissions.includes('*'));
   const canEditLead = Boolean(isSuperOrAdmin || permissions.includes('edit_lead') || permissions.includes('*'));
+  const canMoveLead = Boolean(isSuperOrAdmin || permissions.includes('move_lead') || permissions.includes('*'));
+  // Matches backend is_crm_admin: only admins may reopen a lost lead.
+  const canReopenLead = Boolean(isSuperOrAdmin || permissions.includes('menu_admin') || permissions.includes('*'));
+  // Same rule as the server: only these roles may hand a lead to someone else.
+  const canReassignLead = canEditLead && Boolean(
+    isSuperOrAdmin || ['reassign_crm_task', 'assign_task', 'manage_task_allocation', '*'].some((p) => permissions.includes(p))
+  );
   const canExportLead = Boolean(isSuperOrAdmin || permissions.includes('export_excel') || permissions.includes('*'));
 
   const [isSortOpen, setIsSortOpen] = useState(false);
@@ -184,6 +203,20 @@ export default function LeadsPage() {
   const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const refresh = useCrmStore((s) => s.refresh);
   const [searchParams, setSearchParams] = useSearchParams();
+
+  // Leads also arrive without anyone here creating them -- from the lead
+  // integrations' webhooks and public forms -- and nothing pushes those to the
+  // browser. Re-read on opening the page and when the tab comes back into
+  // view, so they show without a full reload.
+  useEffect(() => {
+    if (!refresh) return undefined;
+    refresh('leads');
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh('leads');
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [refresh]);
 
   useEffect(() => {
     if (searchParams.get('openCreate') === 'true') {
@@ -196,6 +229,11 @@ export default function LeadsPage() {
     if (originParam && ['manual_form', 'meta_ads', 'other'].includes(originParam)) {
       setAppliedFilters((prev) => ({ ...prev, origins: [originParam] }));
       setDraftFilters((prev) => ({ ...prev, origins: [originParam] }));
+    }
+    const providerParam = searchParams.get('provider');
+    if (providerParam) {
+      setAppliedFilters((prev) => ({ ...prev, provider: providerParam }));
+      setDraftFilters((prev) => ({ ...prev, provider: providerParam }));
     }
   }, [searchParams, setSearchParams]);
 
@@ -219,12 +257,35 @@ export default function LeadsPage() {
   );
   const selectedLead = selectedLeads[0] ?? null;
 
+  const activeStageId = useMemo(
+    () => (activeTab === 'All Leads' ? null : stages.find((st) => st.name === activeTab)?.id ?? null),
+    [activeTab, stages],
+  );
+
+  const leadDueMap = useMemo(() => {
+    const map = new Map();
+    for (const task of crmTasks) {
+      if (!isTaskOpen(task)) continue;
+      const lid = String(task.leadId ?? '').trim();
+      if (!lid) continue;
+      const dueIso = taskDueISO(task);
+      const existing = map.get(lid);
+      if (!existing) {
+        map.set(lid, { hasOpenTask: true, earliestDue: dueIso });
+      } else if (dueIso && (!existing.earliestDue || dueIso < existing.earliestDue)) {
+        existing.earliestDue = dueIso;
+      }
+    }
+    return map;
+  }, [crmTasks]);
+
   const rows = useMemo(() => {
     const filtered = leadRows.filter((l) => {
-      if (activeTab !== 'All Leads' && l.status !== activeTab) return false;
+      if (activeTab !== 'All Leads' && l.status !== activeTab && (!activeStageId || l.stageId !== activeStageId)) return false;
       if (appliedFilters.statuses.length > 0 && !appliedFilters.statuses.includes(l.status)) return false;
       if (appliedFilters.sources.length > 0 && !appliedFilters.sources.includes(l.source)) return false;
       if (appliedFilters.origins.length > 0 && !appliedFilters.origins.includes(getLeadOrigin(l).key)) return false;
+      if (appliedFilters.provider && String(l.sourceProvider || '').trim().toLowerCase() !== String(appliedFilters.provider).trim().toLowerCase()) return false;
       if (appliedFilters.search) {
         const h = `${l.name} ${l.company} ${l.email} ${l.phone}`.toLowerCase();
         if (!h.includes(String(appliedFilters.search ?? '').toLowerCase())) return false;
@@ -232,16 +293,60 @@ export default function LeadsPage() {
       return true;
     });
 
-    if (!appliedSort.field) return filtered;
+    const todayISO = getCurrentISODate();
+    const isFreshNewLead = (lead) => {
+      if (!isLeadNew(lead)) return false;
+      const createdISO = toISODate(lead.created_at || lead.createdOn);
+      return Boolean(createdISO) && createdISO >= todayISO;
+    };
+    const createdTimestamp = (lead) => {
+      const ts = new Date(lead.created_at || lead.createdOn || 0).getTime();
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+
     const dir = appliedSort.direction === 'descending' ? -1 : 1;
     return [...filtered].sort((a, b) => {
+      // 1. Pinned leads always appear at the very top of the list.
+      const pinA = Boolean(a.isPinned);
+      const pinB = Boolean(b.isPinned);
+      if (pinA !== pinB) return pinA ? -1 : 1;
+
+      // 2. Newly arrived leads (New stage created today) appear right after pinned leads.
+      if (!appliedSort.field || appliedSort.field === 'dueDate') {
+        const newA = isFreshNewLead(a);
+        const newB = isFreshNewLead(b);
+        if (newA !== newB) return newA ? -1 : 1;
+        if (newA && newB) {
+          const tsDiff = createdTimestamp(b) - createdTimestamp(a);
+          if (tsDiff !== 0) return tsDiff;
+          return String(b.leadNumber || b.id).localeCompare(String(a.leadNumber || a.id));
+        }
+      }
+
+      if (!appliedSort.field) return 0;
+
+      if (appliedSort.field === 'dueDate') {
+        const infoA = leadDueMap.get(String(a.id));
+        const infoB = leadDueMap.get(String(b.id));
+        const dueA = infoA?.earliestDue || '';
+        const dueB = infoB?.earliestDue || '';
+        // Leads with a due task always appear before leads without one.
+        if (Boolean(dueA) !== Boolean(dueB)) return dueA ? -1 : 1;
+        if (dueA && dueB && dueA !== dueB) {
+          return dueA.localeCompare(dueB) * dir;
+        }
+        const openA = Boolean(infoA?.hasOpenTask);
+        const openB = Boolean(infoB?.hasOpenTask);
+        if (openA !== openB) return openA ? -1 : 1;
+        return String(a.leadNumber || a.id).localeCompare(String(b.leadNumber || b.id));
+      }
       const av = getSortValue(a, appliedSort.field);
       const bv = getSortValue(b, appliedSort.field);
       if (av < bv) return -1 * dir;
       if (av > bv) return 1 * dir;
       return String(a.id).localeCompare(String(b.id));
     });
-  }, [activeTab, appliedFilters, appliedSort, leadRows]);
+  }, [activeStageId, activeTab, appliedFilters, appliedSort, leadDueMap, leadRows]);
 
   useEffect(() => {
     // Other CRM views listen for this to re-read what the server now holds.
@@ -270,12 +375,25 @@ export default function LeadsPage() {
 
   async function updateLead(id, updates) {
     const oldLead = leadRows.find((l) => l.id === id);
+    const payload = { ...(updates || {}) };
+    if (payload.source !== undefined && payload.sourceId === undefined) {
+      const matchedSource = (useCrmStore.getState().sources || []).find(
+        (s) => s && String(s.name || '').trim().toLowerCase() === String(payload.source || '').trim().toLowerCase()
+      );
+      if (matchedSource?.id) payload.sourceId = matchedSource.id;
+    }
+    if (payload.owner !== undefined && payload.ownerId === undefined) {
+      const matchedOwner = (teamMembers || []).find(
+        (u) => u && String(u.name || '').trim().toLowerCase() === String(payload.owner || '').trim().toLowerCase()
+      );
+      if (matchedOwner?.id) payload.ownerId = matchedOwner.id;
+    }
     try {
-      const saved = await updateLeadRecord(id, updates);
-      const updatedLead = { ...(oldLead || {}), ...updates, ...(saved || {}) };
+      const saved = await updateLeadRecord(id, payload);
+      const updatedLead = { ...(oldLead || {}), ...payload, ...(saved || {}) };
       if (oldLead && updates?.status && updates.status !== oldLead.status) {
         try {
-          runLeadStageAutomation(updatedLead, updates.status, { previousStage: oldLead.status });
+          await runLeadStageAutomation(updatedLead, updates.status, { previousStage: oldLead.status });
         } catch (e) {
           console.error('[CRM Automation] Error in updateLead automation:', e);
         }
@@ -304,16 +422,26 @@ export default function LeadsPage() {
     setNoteTarget(null);
   }
 
-  function openLeadDetails(lead) {
+  function openLeadDetails(lead, tab) {
     const target = lead ?? selectedLead;
     if (!target) return;
-    navigate(`/crm/leads/${target.id}`);
+    navigate(`/crm/leads/${target.id}${tab ? `?tab=${encodeURIComponent(tab)}` : ''}`);
   }
 
   /** Opens the lead's own Edit Lead Information dialog. */
   function editLeadDetails(lead) {
     if (!lead) return;
     navigate(`/crm/leads/${lead.id}?edit=1`);
+  }
+
+  async function handleReopenLead(lead) {
+    if (!lead) return;
+    try {
+      await reopenLeadRecord(lead.id);
+      showToast?.(`${lead.name} reopened and moved to In Progress.`);
+    } catch (err) {
+      showToast?.(`Lead not reopened — ${describeError(err)}`);
+    }
   }
 
   async function convertLeadToCustomer(lead) {
@@ -368,6 +496,7 @@ export default function LeadsPage() {
 
   function clearDraftFilters() {
     setDraftFilters(INITIAL_FILTERS);
+    setAppliedFilters(INITIAL_FILTERS);
   }
 
   function applyFilters() {
@@ -381,9 +510,18 @@ export default function LeadsPage() {
   }
 
   function clearSort() {
-    setAppliedSort(INITIAL_SORT);
-    setDraftSort(INITIAL_SORT);
+    const cleared = { field: '', direction: 'ascending' };
+    setAppliedSort(cleared);
+    setDraftSort(cleared);
     setIsSortOpen(false);
+  }
+
+  function handleColumnSort(field) {
+    const nextSort = appliedSort.field === field
+      ? { field, direction: appliedSort.direction === 'ascending' ? 'descending' : 'ascending' }
+      : { field, direction: 'ascending' };
+    setAppliedSort(nextSort);
+    setDraftSort(nextSort);
   }
 
   async function exportLeads(format) {
@@ -407,7 +545,11 @@ export default function LeadsPage() {
     return String(value);
   }
 
+  const creatingLeadRef = useRef(false);
+
   async function handleCreateLead(formData) {
+    if (creatingLeadRef.current) return;
+    creatingLeadRef.current = true;
     const data = formData ?? {};
     // The server owns the id, the lead number and the stage defaults, so the
     // payload carries only what the user actually typed.
@@ -432,9 +574,11 @@ export default function LeadsPage() {
         country: 'India',
       });
     } catch (err) {
+      creatingLeadRef.current = false;
       showToast?.(`Lead not created — ${describeError(err)}`);
       return;
     }
+    try {
 
     if (createdLead) {
       if ((data.products && data.products.length > 0) || (data.leadUsers && data.leadUsers.length > 0)) {
@@ -447,6 +591,32 @@ export default function LeadsPage() {
           });
         } catch (err) {
           console.error('[CRM] Error attaching sub-resources to new lead:', err);
+        }
+      }
+      if (data.taskDate) {
+        try {
+          await useCrmStore.getState().createTask?.({
+            leadId: createdLead.id,
+            title: `Follow up with ${createdLead.name || 'Lead'}`,
+            dueDate: data.taskDate,
+            dueTime: data.taskTime || undefined,
+            assigneeId: data.ownerId || undefined,
+            status: 'Pending',
+            priority: 'Medium',
+          });
+        } catch (err) {
+          console.warn('[CRM] Failed to create initial task for new lead:', err);
+        }
+      }
+      if (data.photoPreview && String(data.photoPreview).startsWith('data:')) {
+        try {
+          const blob = await fetch(data.photoPreview).then((r) => r.blob());
+          const fileId = await uploadFileToBackend(blob, 'lead-photo.png', 'lead_file');
+          if (fileId) {
+            await api.post(`/crm/leads/${createdLead.id}/files/`, { fileId });
+          }
+        } catch (err) {
+          console.warn('[CRM] Failed to upload lead photo:', err);
         }
       }
 
@@ -472,6 +642,9 @@ export default function LeadsPage() {
     setDraftSort(INITIAL_SORT);
     setLeadView('list');
     setPage(1);
+    } finally {
+      creatingLeadRef.current = false;
+    }
   }
 
   function openLeadFormBuilder() {
@@ -513,18 +686,6 @@ export default function LeadsPage() {
     setSelected((current) => current.filter((id) => !ids.includes(id)));
     closeDeleteLead();
     showToast?.(`${ids.length} ${ids.length === 1 ? 'lead' : 'leads'} marked as lost.`);
-  }
-
-  async function pinLead(lead) {
-    if (!lead || lead.isPinned) return;
-    try {
-      await toggleLeadPin(lead.id);
-    } catch (err) {
-      showToast?.(`Pin not saved — ${describeError(err)}`);
-      return;
-    }
-    setSelected((current) => current.filter((id) => id !== lead.id));
-    closeDeleteLead();
   }
 
   const pinnedLeadIds = useMemo(
@@ -590,7 +751,11 @@ export default function LeadsPage() {
         text="These are potential customers tracked across stages. You capture a lead once, then calls, tasks, quotations and deals stay linked to it."
       />
 
-      <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+      <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
+        <CrmKpiCard label="Total Leads" value={leadKpis.total} icon={Layers} tone="teal">
+          <div className="text-[11px] mt-0.5 text-muted">{leadKpis.active} active</div>
+        </CrmKpiCard>
+
         <CrmKpiCard label="Active Leads" value={leadKpis.active} icon={Users} tone="blue">
           <div className="text-[11px] mt-0.5 text-muted">{leadRows.length} total leads</div>
         </CrmKpiCard>
@@ -607,7 +772,7 @@ export default function LeadsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{leadKpis.pipelineValue}</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Expected Revenue" value={leadKpis.expected} icon={IndianRupee} tone="rose">
+        <CrmKpiCard label="Expected Revenue" value={leadKpis.expected} symbol={tenantCurrencySymbol()} tone="rose">
           <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
         </CrmKpiCard>
       </div>
@@ -617,6 +782,12 @@ export default function LeadsPage() {
         onChange={setActiveTab}
         isFilterOpen={isFilterOpen}
         onToggleFilter={() => (isFilterOpen ? closeFilterPanel() : openFilterPanel())}
+        activeFilterCount={
+          appliedFilters.statuses.length +
+          appliedFilters.sources.length +
+          appliedFilters.origins.length +
+          appliedFilters.systemDefined.length
+        }
         isSortOpen={isSortOpen}
         sortDraft={draftSort}
         sortApplied={appliedSort}
@@ -634,7 +805,7 @@ export default function LeadsPage() {
         onCloseRecordAction={clearSelected}
         onDeleteRecord={canDeleteLead ? requestDeleteSelection : undefined}
         onPrint={canExportLead ? () => setIsPrintOpen(true) : undefined}
-        onBulkAssign={canEditLead ? () => setIsBulkAssignOpen(true) : undefined}
+        onBulkAssign={canReassignLead ? () => setIsBulkAssignOpen(true) : undefined}
       />
 
       {isPrintOpen && (
@@ -694,7 +865,7 @@ export default function LeadsPage() {
                 onAddNote={openNotes}
                 onOpenLead={openLeadDetails}
               />
-              <div className="table-card pager-wrap" style={{ marginTop: 10 }}>
+              <div className="table-card pager-wrap px-3" style={{ marginTop: 10 }}>
                 <Pagination
                   total={rows.length}
                   page={page}
@@ -721,6 +892,10 @@ export default function LeadsPage() {
                 emptyText={leadsEmptyText}
                 selected={selected}
                 pinnedLeadIds={pinnedLeadIds}
+                stages={stages}
+                sortField={appliedSort.field}
+                sortDirection={appliedSort.direction}
+                onSort={handleColumnSort}
                 onTogglePin={canEditLead ? togglePinLead : undefined}
                 onToggleOne={toggleOne}
                 onRequestDelete={canDeleteLead ? requestDeleteLead : undefined}
@@ -729,20 +904,22 @@ export default function LeadsPage() {
                 onOpenLead={openLeadDetails}
                 onEditLead={canEditLead ? editLeadDetails : undefined}
                 onConvertLead={canEditLead ? setConvertTarget : undefined}
+                onMarkLost={canMoveLead ? requestDeleteLead : undefined}
+                onReopenLead={canReopenLead ? handleReopenLead : undefined}
                 onUpdateLead={canEditLead ? updateLead : undefined}
                 canEditLead={canEditLead}
                 canDeleteLead={canDeleteLead}
+                footer={(
+                  <Pagination
+                    total={rows.length}
+                    page={page}
+                    pageSize={pageSize}
+                    onChange={setPage}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    onPageSizeChange={handlePageSizeChange}
+                  />
+                )}
               />
-              <div className="table-card pager-wrap" style={{ marginTop: 10 }}>
-                <Pagination
-                  total={rows.length}
-                  page={page}
-                  pageSize={pageSize}
-                  onChange={setPage}
-                  pageSizeOptions={[10, 20, 50, 100]}
-                  onPageSizeChange={handlePageSizeChange}
-                />
-              </div>
             </>
           )}
         </div>
@@ -787,7 +964,7 @@ export default function LeadsPage() {
         selectedLeads={selectedLeads}
         onSuccess={async () => {
           clearSelected();
-          await refresh?.('leads');
+          await Promise.all([refresh?.('leads'), refresh?.('tasks')]);
         }}
       />
     </>

@@ -1,4 +1,6 @@
 import { Inbox } from 'lucide-react';
+import { motion } from 'motion/react';
+import { cardVariants } from './motionPresets';
 
 /**
  * EmptyState — CRM-styled empty placeholder with icon, title, description, and action.
@@ -11,8 +13,11 @@ export function EmptyState({
   className = '',
 }) {
   return (
-    <div
+    <motion.div
       className={`empty-state ${className}`}
+      variants={cardVariants}
+      initial="hidden"
+      animate="visible"
       style={{
         padding: '40px 20px',
         textAlign: 'center',
@@ -45,7 +50,7 @@ export function EmptyState({
         </p>
       )}
       {action && <div style={{ marginTop: 18 }}>{action}</div>}
-    </div>
+    </motion.div>
   );
 }
 

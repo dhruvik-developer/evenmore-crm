@@ -79,7 +79,10 @@ def build_storage_key(client_id, scope, file_name):
 
 
 def local_path(storage_key):
-    path = storage_root() / storage_key
+    root = storage_root().resolve()
+    path = (root / storage_key).resolve()
+    if path == root or not path.is_relative_to(root):
+        raise ValueError("Invalid storage key: path escapes MEDIA_ROOT.")
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -119,10 +122,41 @@ def verify_download(token, max_age=None):
         raise NotFound("Invalid link.")
 
 
+BLOCKED_EXTENSIONS = {
+    ".html", ".htm", ".xhtml", ".shtml",
+    ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx",
+    ".php", ".phtml", ".asp", ".aspx", ".jsp",
+    ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".sh", ".scr", ".com", ".msi",
+}
+
+
+MAGIC_BYTE_PREFIXES = {
+    "application/pdf": (b"%PDF-",),
+    "image/png": (b"\x89PNG\r\n\x1a\n",),
+    "image/jpeg": (b"\xff\xd8\xff",),
+    "image/gif": (b"GIF87a", b"GIF89a"),
+}
+
+
+def verify_magic_bytes(content_type, data):
+    """Reject spoofed binary uploads whose header bytes do not match their MIME type."""
+    prefixes = MAGIC_BYTE_PREFIXES.get(content_type)
+    if prefixes and not any(data.startswith(p) for p in prefixes):
+        raise ValidationFailed(
+            "File content does not match the declared file type.",
+            code="FILE_CONTENT_MISMATCH",
+            field_errors={"file": [f"Expected valid {content_type} content."]},
+        )
+
+
 def validate_upload_request(*, file_name, content_type, size, scope):
     errors = {}
     if not file_name:
         errors["fileName"] = ["Required."]
+    else:
+        ext = Path(file_name).suffix.lower()
+        if ext in BLOCKED_EXTENSIONS:
+            errors["fileName"] = [f"'{ext}' files are not allowed for security reasons."]
     if not content_type:
         content_type = mimetypes.guess_type(file_name or "")[0] or "application/octet-stream"
     if content_type not in ALLOWED_CONTENT_TYPES:

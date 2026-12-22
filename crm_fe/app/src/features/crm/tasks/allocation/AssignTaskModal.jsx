@@ -1,19 +1,28 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { useDialogA11y } from '../../../../hooks/useDialogA11y';
-import { DEPARTMENTS, EMPLOYEES, PRIORITIES } from './taskAllocationStore';
+import { useCrmStore } from '../../../../stores/crmStore';
+import { EMPLOYEES, PRIORITIES, useDepartmentOptions } from './taskAllocationStore';
 
-export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) {
+const TASK_LIST_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
+const TASK_LIST_STATUSES = ['Open', 'In Progress', 'Waiting', 'Completed'];
+
+export default function AssignTaskModal({ isOpen, initial, showTaskFields = false, onClose, onSubmit }) {
+  const leads = useCrmStore((s) => s.leads) || [];
   const [form, setForm] = useState(() => ({
     title: initial?.title ?? '',
+    leadId: initial?.leadId ?? '',
     department: initial?.department ?? 'Any',
     assigneeId: initial?.assigneeId ?? '',
     priority: initial?.priority ?? 'Medium',
+    status: initial?.status ?? 'Open',
     deadline: initial?.deadline ? toInputValue(initial.deadline) : '',
     description: initial?.description ?? '',
     fileName: initial?.fileName ?? '',
   }));
   const [error, setError] = useState('');
+  const departments = useDepartmentOptions();
+  const priorityOptions = showTaskFields ? TASK_LIST_PRIORITIES : PRIORITIES;
 
   const assigneeOptions = useMemo(() => {
     if (!form.department || form.department === 'Any') return EMPLOYEES;
@@ -42,6 +51,10 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
       setError('Task title is required.');
       return;
     }
+    if (showTaskFields && !form.leadId) {
+      setError('Please select a related lead.');
+      return;
+    }
     if (!form.assigneeId) {
       setError('Please select an employee.');
       return;
@@ -49,6 +62,7 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
     setError('');
     onSubmit({
       title: form.title.trim(),
+      ...(showTaskFields ? { leadId: form.leadId, status: form.status } : {}),
       department: form.department === 'Any' ? assigneeDept(form.assigneeId) : form.department,
       assigneeId: form.assigneeId,
       priority: form.priority,
@@ -88,6 +102,39 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
             />
           </div>
 
+          {showTaskFields && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Related Lead<span className="text-rose-500">*</span></label>
+                <select
+                  value={form.leadId}
+                  onChange={(e) => update('leadId', e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
+                >
+                  <option value="">Select lead</option>
+                  {leads.map((lead) => (
+                    <option key={lead.id} value={lead.id}>
+                      {lead.leadNumber ? `${lead.leadNumber} — ` : ''}{lead.name || lead.company || 'Unnamed Lead'}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[11px] text-slate-400 mt-1">Required — link to a lead for Lead ID.</p>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1.5">Status</label>
+                <select
+                  value={form.status}
+                  onChange={(e) => update('status', e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
+                >
+                  {TASK_LIST_STATUSES.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1.5">Department</label>
@@ -97,7 +144,10 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
               >
                 <option value="Any">Any</option>
-                {DEPARTMENTS.map((d) => (
+                {(form.department && form.department !== 'Any' && !departments.includes(form.department)
+                  ? [...departments, form.department]
+                  : departments
+                ).map((d) => (
                   <option key={d} value={d}>{d}</option>
                 ))}
               </select>
@@ -126,13 +176,13 @@ export default function AssignTaskModal({ isOpen, initial, onClose, onSubmit }) 
                 onChange={(e) => update('priority', e.target.value)}
                 className="w-full px-3.5 py-2.5 bg-white border border-slate-200 rounded-lg text-[13px] text-slate-800 focus:outline-none focus:border-blue-500"
               >
-                {PRIORITIES.map((p) => (
+                {priorityOptions.map((p) => (
                   <option key={p} value={p}>{p}</option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1.5">Deadline</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">{showTaskFields ? 'Due Date & Time' : 'Deadline'}</label>
               <input
                 type="datetime-local"
                 value={form.deadline}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Activity, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, UserCheck } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, RotateCcw, UserCheck, XCircle } from "lucide-react";
 import LeadAvatar from "./LeadAvatar";
 import { getLeadOrigin } from "../../../utils/leadOrigin";
 import "./LeadsTable.css";
@@ -17,6 +17,10 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
 
   function save() {
     const nextValue = value.trim();
+    if (field === "name" && !nextValue) {
+      setEditing(false);
+      return;
+    }
     if (nextValue !== String(row[field] ?? "")) {
       onUpdate?.(row.id, { [field]: nextValue });
     }
@@ -51,7 +55,77 @@ function EditableCell({ row, field, className = "", onUpdate, renderValue, canEd
   );
 }
 
-export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters." }) {
+function getLeadStatusBadge(lead, stages = []) {
+  const statusRaw = String(lead?.status || "").trim();
+  const statusLower = statusRaw.toLowerCase();
+  const matchedStage = stages.find(
+    (st) =>
+      (lead?.stageId !== undefined && lead?.stageId !== null && String(st.id) === String(lead.stageId)) ||
+      (statusLower && String(st.name || "").trim().toLowerCase() === statusLower)
+  );
+  const dealStage = String(matchedStage?.dealStage || matchedStage?.deal_stage || "").trim().toLowerCase();
+
+  const isConverted = Boolean(
+    lead?.party ||
+    lead?.convertedDealId ||
+    lead?.isWon ||
+    lead?.is_won ||
+    statusLower === "converted" ||
+    statusLower === "won" ||
+    matchedStage?.isWon ||
+    matchedStage?.is_won ||
+    dealStage === "won"
+  );
+  if (isConverted) {
+    return {
+      label: "Converted",
+      badgeClass: "bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30",
+      dotClass: "bg-emerald-500 dark:bg-emerald-400",
+      title: statusRaw && statusLower !== "converted" ? `Converted (${statusRaw})` : "Converted",
+    };
+  }
+
+  const isLost = Boolean(
+    lead?.isLost ||
+    lead?.is_lost ||
+    statusLower === "lost" ||
+    matchedStage?.isLost ||
+    matchedStage?.is_lost ||
+    dealStage === "lost"
+  );
+  if (isLost) {
+    return {
+      label: "Lost",
+      badgeClass: "bg-rose-50 text-rose-700 border border-rose-200 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-500/30",
+      dotClass: "bg-rose-500 dark:bg-rose-400",
+      title: statusRaw && statusLower !== "lost" ? `Lost (${statusRaw})` : "Lost",
+    };
+  }
+
+  const isDraft =
+    dealStage === "draft" ||
+    statusLower === "" ||
+    statusLower === "draft" ||
+    statusLower === "new lead" ||
+    statusLower === "new";
+  if (isDraft) {
+    return {
+      label: "Draft",
+      badgeClass: "bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-500/15 dark:text-slate-300 dark:border-slate-500/30",
+      dotClass: "bg-slate-400 dark:bg-slate-300",
+      title: statusRaw && statusLower !== "draft" ? `Draft (${statusRaw})` : "Draft",
+    };
+  }
+
+  return {
+    label: "In Progress",
+    badgeClass: "bg-blue-50 text-blue-700 border border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30",
+    dotClass: "bg-blue-500 dark:bg-blue-400",
+    title: statusRaw && statusLower !== "in progress" ? `In Progress (${statusRaw})` : "In Progress",
+  };
+}
+
+export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onReopenLead, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters.", footer = null }) {
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const [openMenuId, setOpenMenuId] = useState(null);
   // The menu is fixed to the viewport: inside the table's scroll box an
@@ -90,39 +164,40 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
     };
   }, [openMenuId]);
 
+  function renderSortableHeader(label, field) {
+    if (!onSort) return label;
+    const isActive = sortField === field;
+    const Icon = !isActive ? ArrowUpDown : sortDirection === 'descending' ? ArrowDown : ArrowUp;
+    return (
+      <button
+        type="button"
+        onClick={() => onSort(field)}
+        className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary font-inherit"
+      >
+        <span>{label}</span>
+        <Icon size={12} className={isActive ? "text-primary" : "opacity-50"} />
+      </button>
+    );
+  }
+
   return (
     <div className={`table-card screenshot-table-card${variant === "grid" ? " grid-table-card" : ""}`}>
       <div className="table-scroll">
         <table className="leads-table screenshot-table crm-leads-list">
           <thead>
             <tr>
-              <th className="col-check">
-                <input
-                  type="checkbox"
-                  className="row-check"
-                  checked={allChecked}
-                  // Replaced: also called onRequestDeleteAll(rows), which opened the
-                  // delete dialog on every tick. Selecting only selects now; Delete
-                  // lives in the selection bar above the table.
-                  onChange={() => onToggleAll?.()}
-                  aria-label="Select all"
-                />
-              </th>
-              <th>Lead ID</th>
-              <th>
-                <span className="th-inner">Lead Name <ArrowUpDown size={13} className="sort-ico" /></span>
-              </th>
-              <th>Company</th>
-              <th>Email</th>
-              <th>Phone</th>
+              <th>{renderSortableHeader("Lead ID", "leadNumber")}</th>
+              <th>{renderSortableHeader("Lead Name", "name")}</th>
+              <th>{renderSortableHeader("Status", "status")}</th>
+              <th>{renderSortableHeader("Company", "company")}</th>
+              <th>{renderSortableHeader("Email", "email")}</th>
+              <th>{renderSortableHeader("Phone", "phone")}</th>
               <th>Lead Origin</th>
-              <th>Lead Source</th>
+              <th>{renderSortableHeader("Lead Source", "source")}</th>
               <th>Title</th>
               <th>Industry</th>
-              <th>Lead Owner</th>
-              <th>
-                <span className="th-inner">Created On <ArrowUpDown size={13} className="sort-ico" /></span>
-              </th>
+              <th>{renderSortableHeader("Lead Owner", "owner")}</th>
+              <th>{renderSortableHeader("Created On", "createdOn")}</th>
               <th className="col-more"><MoreVertical size={15} /></th>
             </tr>
           </thead>
@@ -130,15 +205,6 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
             {rows.map((row) => {
               return (
                 <tr key={row.id}>
-                  <td className="lead-row-actions">
-                    <input
-                      type="checkbox"
-                      className="row-check"
-                      checked={selected.includes(row.id)}
-                      onChange={() => onToggleOne?.(row.id)}
-                      aria-label={`Select ${row.name}`}
-                    />
-                  </td>
                   <td className="nowrap">
                     {row.leadNumber ? (
                       <button
@@ -182,6 +248,20 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                       </div>
                     )}
                   />
+                  <td>
+                    {(() => {
+                      const statusBadge = getLeadStatusBadge(row, stages);
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusBadge.badgeClass}`}
+                          title={statusBadge.title}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${statusBadge.dotClass}`} />
+                          {statusBadge.label}
+                        </span>
+                      );
+                    })()}
+                  </td>
                   <EditableCell row={row} field="company" className="muted" onUpdate={onUpdateLead} canEdit={canEditLead} />
                   <EditableCell row={row} field="email" className="mail-link" onUpdate={onUpdateLead} canEdit={canEditLead} />
                   <EditableCell
@@ -236,42 +316,91 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                             Edit Lead Information
                           </button>
                           )}
-                          {/* A lead with a customer party is converted already. */}
-                          {Boolean(onConvertLead) && (
-                          <button
-                            type="button"
-                            disabled={Boolean(row.party)}
-                            title={row.party ? "Already converted to a customer" : undefined}
-                            style={row.party ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onConvertLead?.(row);
-                            }}
-                          >
-                            <UserCheck size={16} />
-                            {row.party ? "Converted to Customer" : "Convert to Customer"}
-                          </button>
+                          {/* Hide Convert once converted or lost; hide Lost Deal once lost, converted, or won. */}
+                          {(() => {
+                            const statusLower = String(row.status || "").trim().toLowerCase();
+                            const isAlreadyConverted = Boolean(row.party || statusLower === "converted");
+                            const isConvertedOrWon = Boolean(
+                              isAlreadyConverted ||
+                              row.convertedDealId ||
+                              row.isWon ||
+                              statusLower === "won" ||
+                              stages.some((st) => st.isWon && (String(st.id) === String(row.stageId) || String(st.name || "").trim().toLowerCase() === statusLower))
+                            );
+                            const isAlreadyLost = Boolean(
+                              row.isLost ||
+                              statusLower === "lost" ||
+                              stages.some((st) => st.isLost && (String(st.id) === String(row.stageId) || String(st.name || "").trim().toLowerCase() === statusLower))
+                            );
+                            return (
+                              <>
+                                {Boolean(onConvertLead) && !isAlreadyConverted && !isAlreadyLost && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onConvertLead?.(row);
+                                    }}
+                                  >
+                                    <UserCheck size={16} />
+                                    Convert to Customer
+                                  </button>
+                                )}
+                                {Boolean(onReopenLead) && isAlreadyLost && !isConvertedOrWon && (
+                                  <button
+                                    type="button"
+                                    title="Reopen lead (moves lead back to In Progress)"
+                                    style={{ color: "#2563eb" }}
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onReopenLead?.(row);
+                                    }}
+                                  >
+                                    <RotateCcw size={16} />
+                                    Reopen Lead
+                                  </button>
+                                )}
+                                {Boolean(onMarkLost) && !isConvertedOrWon && !isAlreadyLost && (
+                                  <button
+                                    type="button"
+                                    title="Mark deal as lost (moves lead to Lost)"
+                                    style={{ color: "#dc2626" }}
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onMarkLost?.(row);
+                                    }}
+                                  >
+                                    <XCircle size={16} />
+                                    Lost Deal
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
+                          {canEditLead && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  onAddNote?.(row);
+                                }}
+                              >
+                                <NotebookPen size={16} />
+                                Add Note
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  onOpenLead?.(row, 'Activity');
+                                }}
+                              >
+                                <Activity size={16} />
+                                Add Activity
+                              </button>
+                            </>
                           )}
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onAddNote?.(row);
-                            }}
-                          >
-                            <NotebookPen size={16} />
-                            Add Note
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setOpenMenuId(null);
-                              onOpenLead?.(row);
-                            }}
-                          >
-                            <Activity size={16} />
-                            Add Activity
-                          </button>
                         </div>,
                         document.body
                       )}
@@ -282,7 +411,7 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={12} className="empty-row py-12 px-4 text-center">
+                <td colSpan={13} className="empty-row py-12 px-4 text-center">
                   {/* Pinned to the visible part of the scroll box, so on a phone
                       the message is not cut off by a table wider than the screen. */}
                   <div className="sticky left-4 flex flex-col items-center justify-center w-[min(calc(100vw-72px),100%)] lg:w-auto lg:mx-auto">
@@ -295,6 +424,11 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
         </table>
       </div>
       <p className="table-scroll-hint">Scroll sideways to see every column.</p>
+      {footer && (
+        <div className="border-t border-border-subtle px-3">
+          {footer}
+        </div>
+      )}
     </div>
   );
 }

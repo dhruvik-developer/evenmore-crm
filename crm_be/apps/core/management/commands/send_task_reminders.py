@@ -43,29 +43,6 @@ SOURCES = [
         "watchers": ("assigned_by_id",),
         "link_fields": {},
     },
-    {
-        "entity_type": "PmsTask",
-        "model": ("pms", "Task"),
-        "module": "pms",
-        "assignee": "assigned_user_id",
-        "due": "due_date",
-        "closed": ("Completed",),
-        "title": "task_name",
-        "watchers": ("project__project_manager_id",),
-        "link_fields": {"project": "project_id"},
-        "extra_filter": {"project__deleted_at__isnull": True},
-    },
-    {
-        "entity_type": "DelegatedTask",
-        "model": ("pms", "DelegatedTask"),
-        "module": "pms",
-        "assignee": "assigned_to_id",
-        "due": "due_date",
-        "closed": ("Completed", "Rejected"),
-        "title": "title",
-        "watchers": ("delegated_by_id",),
-        "link_fields": {},
-    },
 ]
 
 

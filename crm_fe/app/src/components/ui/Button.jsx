@@ -1,4 +1,5 @@
 import React from 'react';
+import { motion } from 'motion/react';
 
 /**
  * Button — the shared button. It renders the global button-system classes
@@ -37,12 +38,17 @@ export const Button = ({
   return (
     // `type` is passed through untouched (no default), so a Button inside a
     // form keeps the browser's submit behaviour it always had.
-    <button className={classes} {...props}>
+    <motion.button
+      className={classes}
+      whileTap={props.disabled ? undefined : { scale: 0.98 }}
+      transition={{ duration: 0.08 }}
+      {...props}
+    >
       {Icon && <Icon size={size === 'sm' ? 14 : 16} className="shrink-0" aria-hidden="true" />}
       {children != null && children !== false && (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap leading-none">{children}</span>
       )}
-    </button>
+    </motion.button>
   );
 };
 

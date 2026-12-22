@@ -1,11 +1,12 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Users, UserPlus, Clock, TrendingUp, IndianRupee, Search, Phone, Mail, CalendarDays, FileText, ClipboardList, Video, Send, CheckCircle2 } from "lucide-react";
+import { Users, UserPlus, Clock, TrendingUp, IndianRupee, DollarSign, Euro, PoundSterling, Search, Phone, Mail, CalendarDays, FileText, ClipboardList, Video, Send, CheckCircle2 } from "lucide-react";
 import { useCrmStore } from "../../../stores/crmStore";
 import { initials, describeError } from "../../../services/crmSync";
 import { useERP } from "../../../context/ERPContext";
 import { useAppStore } from "../../../stores/appStore";
+import { canOpenPath, canUse } from "../../../utils/navAccess";
 import { completeTaskWithOutcome, resolveLeadForTask, NEXT_ACTION_LABELS } from "../../../services/taskCompletionService";
 import CompleteTaskModal from "../tasks/CompleteTaskModal";
 import CreateLeadModal from "../leads/CreateLeadModal";
@@ -15,13 +16,36 @@ import { toISODate, getCurrentISODate } from "../../../utils/dateUtils";
 import { computeCrmKpis } from "../common/crmKpis";
 import Pagination from "../../../components/ui/Pagination";
 import { isTaskOverdue, taskDueISO, normaliseTaskStatus } from "../common/crmTaskStatus";
-// The Deals board's stages: every lead has a deal here, moved with the lead.
-const DEAL_STAGES = ["Draft", "Sent", "Open", "Revised", "Declined", "Won", "Lost"];
-const CLOSED_DEAL_STAGES = ["Won", "Lost", "Declined"];
+import { formatTenantCompact, tenantCurrencySymbol, currencySymbolFor } from '../../../utils/currencyUtils';
+// Default fallback if no Lead Stages are configured yet (matches DealsPage).
+const DEFAULT_LEAD_STAGES = ["New Lead", "Processing", "Won", "Lost"];
 const SOURCE_COLORS = ["#2f6fed", "#7c3aed", "#f59e0b", "#10b981", "#ec4899", "#06b6d4", "#64748b"];
 const AVATAR_COLORS = ["#2f6fed", "#7c3aed", "#059669", "#ea580c", "#db2777", "#0891b2", "#4f46e5"];
-const PIPELINE_BG = ["#eef4ff", "#f5f0ff", "#fff7e8", "#e0e7ff", "#ffedd5", "#ecfdf5", "#fef2f2"];
-const PIPELINE_FG = ["#2f6fed", "#7c3aed", "#b45309", "#4338ca", "#c2410c", "#059669", "#dc2626"];
+// Pipeline stage cards: light-mode pastel surfaces + dark text, dark-mode
+// translucent surfaces + bright text. Picked by the saved theme so the card
+// reads clearly on both a light page and a dark page.
+const PIPELINE_STAGES_LIGHT = [
+  { bg: "#eef4ff", fg: "#1d4ed8" },
+  { bg: "#f5f0ff", fg: "#6d28d9" },
+  { bg: "#fef3c7", fg: "#b45309" },
+  { bg: "#e0e7ff", fg: "#4338ca" },
+  { bg: "#ffedd5", fg: "#c2410c" },
+  { bg: "#ecfdf5", fg: "#059669" },
+  { bg: "#fef2f2", fg: "#b91c1c" }
+];
+const PIPELINE_STAGES_DARK = [
+  { bg: "rgba(29,78,216,0.16)", fg: "#60a5fa" },
+  { bg: "rgba(109,40,217,0.16)", fg: "#a78bfa" },
+  { bg: "rgba(180,83,9,0.16)", fg: "#fbbf24" },
+  { bg: "rgba(67,56,202,0.16)", fg: "#818cf8" },
+  { bg: "rgba(194,65,12,0.16)", fg: "#f97316" },
+  { bg: "rgba(5,150,105,0.16)", fg: "#34d399" },
+  { bg: "rgba(185,28,28,0.16)", fg: "#f87171" }
+];
+function pipelineStageStyle(index, theme) {
+  const palette = theme === "dark" ? PIPELINE_STAGES_DARK : PIPELINE_STAGES_LIGHT;
+  return palette[index % palette.length];
+}
 /** Lower-cased text, safe on a field the server left unset. */
 function text(value) {
   return String(value ?? '').toLowerCase();
@@ -75,22 +99,35 @@ function statusPill(status) {
   if (s.includes("lost")) return { bg: "#fee2e2", fg: "#b91c1c" };
   return { bg: "#f1f5f9", fg: "#475569" };
 }
+// The tenant's own currency symbol everywhere in CRM -- never "Rs" (BUG-031).
 function formatShortINR(value) {
-  const n = Number(value) || 0;
-  // ₹ everywhere in CRM — never "Rs" (BUG-031).
-  if (n >= 10000000) return "₹" + (n / 10000000).toFixed(2) + " Cr";
-  if (n >= 100000) return "₹" + (n / 100000).toFixed(2) + " L";
-  if (n >= 1000) return "₹" + (n / 1000).toFixed(1) + "k";
-  return "₹" + n.toLocaleString("en-IN", { minimumFractionDigits: 2 });
+  return formatTenantCompact(value, { space: false, thousands: true, fullDecimals: 2 });
 }
 export default function DashboardView() {
   const { formatCurrency, items } = useERP() || {};
   const currentUser = useAppStore((s) => s.currentUser);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const theme = useAppStore((s) => s.theme) || "light";
+  const canCreateLead = Boolean(currentUser?.isSuperuser || currentUser?.isAdmin || canUse('create_lead', permissions));
+  const canOpenCalendar = canOpenPath('/crm/calendar', permissions, currentUser, planFeatures);
+  const canOpenTasks = canOpenPath('/crm/tasks', permissions, currentUser, planFeatures);
+  const canOpenReports = canOpenPath('/crm/reports', permissions, currentUser, planFeatures);
+  const canOpenLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
+  const canOpenDeals = canOpenPath('/crm/deals', permissions, currentUser, planFeatures);
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const tasks = useCrmStore((s) => s.tasks);
+  const crmStatus = useCrmStore((s) => s.status);
+  const hydrateCrm = useCrmStore((s) => s.hydrate);
   const createLead = useCrmStore((s) => s.createLead);
   const completeCrmTask = useCrmStore((s) => s.completeTask);
+
+  useEffect(() => {
+    if (!crmStatus?.loaded && !crmStatus?.loading) {
+      hydrateCrm?.();
+    }
+  }, [crmStatus?.loaded, crmStatus?.loading, hydrateCrm]);
   const firstStageId = useCrmStore((s) => (
     [...s.stages]
       .filter((stage) => stage.isActive !== false)
@@ -144,25 +181,74 @@ export default function DashboardView() {
   // Local calendar day — the same "today" the shared task helpers use.
   const todayISO = getCurrentISODate();
   // Headline KPIs: the shared selector CRM Reports and Leads use too (BUG-030).
+  const crmStages = useCrmStore((s) => s.stages) || [];
   const crmKpis = computeCrmKpis({ leads, tasks, deals }, todayISO);
   const totalLeads = crmKpis.totalLeads;
   const weekAgoISO = toISODate(new Date(Date.now() - 7 * 86400000));
   const leadsThisWeek = leads.filter((l) => toISODate(l.createdOn) >= weekAgoISO).length;
   const dealsTotal = crmKpis.pipelineValue;
+  const isInitialLoading = Boolean(crmStatus?.loading && !crmStatus?.loaded);
+  const tenantCurrency = useAppStore((s) => s.tenant?.currency);
+  const currencyIcon = useMemo(() => {
+    const sym = tenantCurrency ? currencySymbolFor(tenantCurrency) : tenantCurrencySymbol();
+    if (sym === '$') return DollarSign;
+    if (sym === '€') return Euro;
+    if (sym === '£') return PoundSterling;
+    return IndianRupee;
+  }, [tenantCurrency]);
   const kpis = [
-    { label: "Active Leads", value: String(crmKpis.activeLeads), icon: Users, bg: "#eef4ff", fg: "#2f6fed", note: totalLeads + " total leads" },
-    { label: "New Leads", value: String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: leadsThisWeek + " added this week" },
-    { label: "Pending Tasks", value: String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: crmKpis.overdueTasks + " overdue" },
-    { label: "Deals in Pipeline", value: String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: formatShortINR(dealsTotal) },
-    { label: "Expected Revenue", value: formatCurrency(crmKpis.revenueExpected), icon: IndianRupee, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
+    { label: "Active Leads", value: isInitialLoading ? "—" : String(crmKpis.activeLeads), icon: Users, bg: "#eef4ff", fg: "#2f6fed", note: isInitialLoading ? "Loading..." : totalLeads + " total leads" },
+    { label: "New Leads", value: isInitialLoading ? "—" : String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: isInitialLoading ? "Loading..." : leadsThisWeek + " added this week" },
+    { label: "Pending Tasks", value: isInitialLoading ? "—" : String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: isInitialLoading ? "Loading..." : crmKpis.overdueTasks + " overdue" },
+    { label: "Deals in Pipeline", value: isInitialLoading ? "—" : String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: isInitialLoading ? "Loading..." : formatShortINR(dealsTotal) },
+    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: currencyIcon, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
   ];
-  const pipeline = DEAL_STAGES.map((stage, i) => ({
-    label: stage,
-    value: deals.filter((d) => d.stage === stage).length,
-    total: deals.filter((d) => d.stage === stage).reduce((a, d) => a + (Number(d.value) || Number(d.price) || 0), 0),
-    bg: PIPELINE_BG[i % PIPELINE_BG.length],
-    fg: PIPELINE_FG[i % PIPELINE_FG.length]
-  }));
+  const activePipelineStages = useMemo(() => {
+    const configured = crmStages
+      .filter((s) => s && s.isActive !== false && s.status !== "Inactive" && s.name)
+      .slice()
+      .sort((a, b) => (Number(a.sequence ?? a.order ?? 0) - Number(b.sequence ?? b.order ?? 0)))
+      .map((s) => String(s.name).trim())
+      .filter(Boolean);
+    const unique = [...new Set(configured)];
+    return unique.length > 0 ? unique : DEFAULT_LEAD_STAGES;
+  }, [crmStages]);
+  const pipeline = useMemo(() => {
+    const grouped = new Map(activePipelineStages.map((stage) => [stage, { count: 0, total: 0 }]));
+    const stageByLower = new Map(activePipelineStages.map((stage) => [stage.toLowerCase(), stage]));
+    const leadStageById = new Map();
+    leads.forEach((lead) => {
+      if (!lead || lead.id == null) return;
+      const matched = stageByLower.get(String(lead.stage || lead.status || "").trim().toLowerCase());
+      if (matched) leadStageById.set(String(lead.id), matched);
+    });
+    const fallbackStage =
+      activePipelineStages.find((stage) => !["won", "lost"].includes(stage.toLowerCase())) ||
+      activePipelineStages[0];
+
+    deals.forEach((d) => {
+      const raw = String(d?.stage || "").trim().toLowerCase();
+      const resolved =
+        stageByLower.get(raw) ||
+        (d?.leadId != null ? leadStageById.get(String(d.leadId)) : undefined) ||
+        fallbackStage;
+      const entry = grouped.get(resolved);
+      if (!entry) return;
+      entry.count += 1;
+      entry.total += Number(d?.value) || Number(d?.price) || 0;
+    });
+
+    return activePipelineStages.map((stage, i) => {
+      const entry = grouped.get(stage) || { count: 0, total: 0 };
+      return {
+        label: stage,
+        value: entry.count,
+        total: entry.total,
+        bg: pipelineStageStyle(i, theme).bg,
+        fg: pipelineStageStyle(i, theme).fg
+      };
+    });
+  }, [activePipelineStages, deals, leads, theme]);
   const sourceGroups = useMemo(() => {
     const m = new Map();
     leads.forEach((l) => {
@@ -184,7 +270,7 @@ export default function DashboardView() {
     return { ...s, path: describeArc(90, 90, 62, a0, a1 >= 360 ? 359.9 : a1) };
   });
   const bucket = (t) => {
-    if (normaliseTaskStatus(t.status) === "Completed") return "Upcoming";
+    if (normaliseTaskStatus(t.status) === "Completed") return "Completed";
     if (isTaskOverdue(t, todayISO)) return "Overdue";
     if (taskDueISO(t) === todayISO) return "Today";
     return "Upcoming";
@@ -229,7 +315,7 @@ export default function DashboardView() {
       color: t.priority === "High" || t.priority === "Urgent" ? "#ef4444" : t.priority === "Medium" ? "#f59e0b" : "#2f6fed"
     }));
   return (
-    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14, minHeight: "100%" }}>
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 14, minHeight: "100%", paddingBottom: 72 }}>
       <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         <div>
           <h1 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: "var(--text)" }}>{greet}, {firstName}!</h1>
@@ -245,9 +331,11 @@ export default function DashboardView() {
         {kpis.map((k, index) => {
           return (
             <CrmKpiCard key={k.label} label={k.label} value={k.value} icon={k.icon} tone={['blue', 'emerald', 'amber', 'purple', 'rose'][index]}>
-              <span className="flex flex-wrap items-center gap-1 text-[11px] font-semibold">
-                <em className="font-normal not-italic text-muted">{k.note}</em>
-              </span>
+              {k.note && (
+                <span className="flex flex-wrap items-center gap-1 text-[11px] font-semibold">
+                  <em className="font-normal not-italic text-muted">{k.note}</em>
+                </span>
+              )}
             </CrmKpiCard>
           );
         })}
@@ -261,12 +349,11 @@ export default function DashboardView() {
             </div>
             <Link to="/crm/deals" className="shrink-0 whitespace-nowrap" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Pipeline</Link>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-1.5 mt-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-[repeat(auto-fit,minmax(95px,1fr))] gap-1.5 mt-3">
             {pipeline.map((p, i) => (
               <div key={p.label} title={p.label + ": " + p.value + " deals " + formatShortINR(p.total)} style={{ position: "relative", background: p.bg, color: p.fg, borderRadius: 8, padding: "10px 6px", textAlign: "center", clipPath: i === 0 ? "polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%)" : i === pipeline.length - 1 ? "polygon(10px 0,100% 0,100% 100%,10px 100%,0 50%)" : "polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)" }}>
                 <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.label}</div>
                 <div style={{ fontSize: 18, fontWeight: 800 }}>{p.value}</div>
-                <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{formatShortINR(p.total)}</div>
               </div>
             ))}
           </div>
@@ -276,10 +363,10 @@ export default function DashboardView() {
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Leads by Source</h3>
             <span style={{ fontSize: 11, fontWeight: 700, border: "1px solid var(--border)", borderRadius: 8, padding: "4px 10px", color: "var(--text-secondary)" }}>This month</span>
           </div>
-          <div className="flex flex-wrap gap-3.5 items-center mt-2">
-            <div style={{ position: "relative", width: 150, height: 150, flexShrink: 0 }}>
+          <div className="flex flex-wrap gap-3.5 items-center justify-center sm:justify-start mt-2">
+            <div style={{ position: "relative", width: 132, height: 132, flexShrink: 0 }}>
               <svg viewBox="0 0 180 180" style={{ width: "100%", height: "100%" }}>
-                <circle cx="90" cy="90" r="62" fill="none" stroke="#eef2f7" strokeWidth="22" />
+                <circle cx="90" cy="90" r="62" fill="none" stroke={theme === "dark" ? "#1f2937" : "#eef2f7"} strokeWidth="22" />
                 {donut.map((d) => (
                   <path key={d.name} d={d.path} stroke={d.color} strokeWidth="22" strokeLinecap="round" fill="none" />
                 ))}
@@ -307,7 +394,7 @@ export default function DashboardView() {
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>My Tasks</h3>
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
-            <div className="flex gap-1.5 overflow-x-auto scrollbar-none" role="tablist" aria-label="Filter my tasks">
+            <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter my tasks">
               {["All", "Overdue", "Today", "Upcoming"].map((t) => (
                 <button
                   key={t}
@@ -351,9 +438,10 @@ export default function DashboardView() {
               {paginatedTasks.map((t) => {
                 const b = bucket(t);
                 const overdue = b === "Overdue";
-                const pColor = t.priority === "High" || t.priority === "Urgent" ? "#ef4444" : t.priority === "Medium" ? "#f59e0b" : "#10b981";
-                const sBg = t.status === "Completed" ? "#dcfce7" : overdue ? "#fee2e2" : b === "Today" ? "#fef3c7" : "#eef4ff";
-                const sFg = t.status === "Completed" ? "#15803d" : overdue ? "#b91c1c" : b === "Today" ? "#b45309" : "#2f6fed";
+                const isDark = theme === "dark";
+                const pColor = t.priority === "High" || t.priority === "Urgent" ? (isDark ? "#f87171" : "#ef4444") : t.priority === "Medium" ? (isDark ? "#fbbf24" : "#f59e0b") : (isDark ? "#34d399" : "#10b981");
+                const sBg = t.status === "Completed" ? (isDark ? "#064e3b" : "#dcfce7") : overdue ? (isDark ? "#7f1d1d" : "#fee2e2") : b === "Today" ? (isDark ? "#78350f" : "#fef3c7") : (isDark ? "#1e3a8a" : "#eef4ff");
+                const sFg = t.status === "Completed" ? (isDark ? "#86efac" : "#15803d") : overdue ? (isDark ? "#fca5a5" : "#b91c1c") : b === "Today" ? (isDark ? "#fcd34d" : "#b45309") : (isDark ? "#93c5fd" : "#2f6fed");
                 return (
                   <tr key={t.id} style={{ borderTop: "1px solid var(--border-subtle)" }}>
                     <td style={{ padding: "10px 8px", fontWeight: 700, color: "var(--text)" }}>
@@ -363,7 +451,7 @@ export default function DashboardView() {
                         </span> {t.title}
                       </span>
                       {t.status === "Completed" && (t.completionOutcome || t.nextAction || t.completedBy) && (
-                        <span style={{ display: "block", fontSize: 11, color: "#15803d", fontWeight: 700, marginTop: 3 }}>
+                        <span style={{ display: "block", fontSize: 11, color: isDark ? "#86efac" : "#15803d", fontWeight: 700, marginTop: 3 }}>
                           {t.completionOutcome ? "Outcome: " + t.completionOutcome : ""}
                           {t.nextAction ? " · Next: " + (NEXT_ACTION_LABELS[t.nextAction] || t.nextAction) : ""}
                           {t.completedBy ? " · by " + t.completedBy : ""}
@@ -371,7 +459,7 @@ export default function DashboardView() {
                       )}
                     </td>
                     <td style={{ padding: "10px 8px", color: "var(--text-secondary)" }}>{t.lead}<br /><span style={{ color: "var(--muted)", fontSize: 11 }}>{t.company}</span></td>
-                    <td className="whitespace-nowrap tabular-nums" style={{ padding: "10px 8px", color: overdue ? "#dc2626" : "#475569", fontWeight: overdue ? 700 : 400 }}>{t.due}</td>
+                    <td className="whitespace-nowrap tabular-nums" style={{ padding: "10px 8px", color: overdue ? (isDark ? "#fca5a5" : "#dc2626") : "var(--text-secondary)", fontWeight: overdue ? 700 : 400 }}>{t.due}</td>
                     <td style={{ padding: "10px 8px" }}>
                       <span style={{ display: "inline-flex", alignItems: "center", gap: 5, fontWeight: 700, color: pColor }}>
                         <span style={{ width: 7, height: 7, borderRadius: 99, background: pColor }} /> {t.priority}
@@ -420,7 +508,6 @@ export default function DashboardView() {
             pageSizeOptions={[5, 10, 20, 50]}
             onChange={setPage}
             onPageSizeChange={(size) => { setPageSize(size); setPage(1); }}
-            showTotalRecords
           />
         )}
       </div>
@@ -443,9 +530,9 @@ export default function DashboardView() {
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <strong style={{ display: "block", fontSize: 12, color: "var(--text)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{l.name}</strong>
-                    <span style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 3 }}>
-                      <span style={{ background: pill.bg, color: pill.fg, borderRadius: 99, padding: "2px 8px", fontSize: 11, fontWeight: 800 }}>{l.status}</span>
-                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{l.createdOn} | {l.source} | {formatCurrency(l.amount || 0)}</span>
+                    <span style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 3 }}>
+                      <span style={{ background: pill.bg, color: pill.fg, borderRadius: 99, padding: "2px 8px", fontSize: 11, fontWeight: 800, whiteSpace: "nowrap", flexShrink: 0 }}>{l.status}</span>
+                      <span style={{ fontSize: 11, color: "var(--muted)" }}>{[l.createdOn, l.source, formatCurrency(l.amount || 0)].filter(Boolean).join(' | ')}</span>
                     </span>
                   </span>
                 </Link>
@@ -456,7 +543,9 @@ export default function DashboardView() {
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Today Calendar</h3>
-            <Link to="/crm/tasks" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
+            {canOpenCalendar && (
+              <Link to="/crm/calendar" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Calendar</Link>
+            )}
           </div>
           <div style={{ display: "grid", gap: 12, marginTop: 12 }}>
             {calendar.length === 0 && (
@@ -477,70 +566,86 @@ export default function DashboardView() {
         <div style={{ background: "var(--card)", border: "1px solid var(--border)", borderRadius: 14, padding: 16 }}>
           <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Quick Actions</h3>
           <p style={{ margin: "2px 0 12px", fontSize: 11, color: "var(--muted)" }}>Perform tasks with one click | {deals.length} deals</p>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: 10, textAlign: "center" }}>
-            <button
-              type="button"
-              onClick={() => setIsCreateLeadOpen(true)}
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-                <UserPlus size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Lead</span>
-            </button>
-            <Link
-              to="/crm/tasks"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                <ClipboardList size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Task</span>
-            </Link>
-            <Link
-              to="/crm/tasks"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
-                <Video size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Meeting</span>
-            </Link>
-            <Link
-              to="/crm/leads"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
-                <Send size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Send Email</span>
-            </Link>
-            <Link
-              to="/crm/leads"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
-                <Phone size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Log Call</span>
-            </Link>
-            <Link
-              to="/crm/reports"
-              className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-primary flex items-center justify-center shrink-0">
-                <FileText size={16} />
-              </span>
-              <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Reports</span>
-            </Link>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-center">
+            {canCreateLead && canOpenLeads && (
+              <button
+                type="button"
+                onClick={() => setIsCreateLeadOpen(true)}
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                  <UserPlus size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Lead</span>
+              </button>
+            )}
+            {canOpenTasks && (
+              <Link
+                to="/crm/tasks"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                  <ClipboardList size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Add Task</span>
+              </Link>
+            )}
+            {canOpenCalendar && (
+              <Link
+                to="/crm/calendar"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+                  <Video size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Meeting</span>
+              </Link>
+            )}
+            {canOpenLeads && (
+              <Link
+                to="/crm/leads"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <Send size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Send Email</span>
+              </Link>
+            )}
+            {canOpenLeads && (
+              <Link
+                to="/crm/leads"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+                  <Phone size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Log Call</span>
+              </Link>
+            )}
+            {canOpenReports && (
+              <Link
+                to="/crm/reports"
+                className="w-full flex flex-col items-center justify-center gap-1.5 py-3 px-2 rounded-xl border border-border bg-card hover:bg-card-hover hover:border-primary/40 text-text text-xs font-semibold shadow-2xs transition-all active:scale-[0.98] cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-primary flex items-center justify-center shrink-0">
+                  <FileText size={16} />
+                </span>
+                <span className="truncate w-full text-center text-[11px] font-semibold text-slate-700 dark:text-slate-200">Reports</span>
+              </Link>
+            )}
           </div>
           <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
-            <Link to="/crm/leads" className="btn-primary h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition active:scale-[0.99] cursor-pointer flex items-center gap-1.5">
-              <Users size={14} /> Leads
-            </Link>
-            <Link to="/crm/deals" className="btn-outline h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer flex items-center justify-center">
-              Deals
-            </Link>
+            {canOpenLeads && (
+              <Link to="/crm/leads" className="btn-primary h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition active:scale-[0.99] cursor-pointer flex items-center gap-1.5">
+                <Users size={14} /> Leads
+              </Link>
+            )}
+            {canOpenDeals && (
+              <Link to="/crm/deals" className="btn-outline h-9 flex-1 text-center justify-center px-4 rounded-xl text-xs font-semibold shadow-2xs transition cursor-pointer flex items-center justify-center">
+                Deals
+              </Link>
+            )}
           </div>
         </div>
       </div>

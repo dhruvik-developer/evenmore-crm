@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { AnimatePresence } from 'motion/react';
 import { appAlert, appConfirm } from '../components/ui/useAsyncConfirm';
 import { useAppStore } from '../stores/appStore';
 import { canOpenPath, canUse } from '../utils/navAccess';
 import { publishEstimates } from '../services/estimateStore';
-import { formatDateDDMMYYYY, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
-import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, setBaseCurrency } from '../utils/currencyUtils';
+import { formatDateDDMMYYYY, formatDisplayDateTime, getCurrentDateFormatted, getCurrentISODate, addDaysISO, toISODate, toDisplayDate } from '../utils/dateUtils';
+import { formatCurrency as formatCurrencyUtil, getCurrencySymbol, getCurrencyConfig, CURRENCY_CONFIGS, DEFAULT_RATES, fetchLiveExchangeRates, setBaseCurrency, currencyDisplayLabel } from '../utils/currencyUtils';
 import { calculateWarrantyCoverageStatus } from '../utils/warrantyUtils';
 import { isQuotationConvertible } from '../utils/quotationDocument';
 import { invoiceBaseOf, splitTotalOf } from '../utils/salesSplit';
@@ -356,7 +357,7 @@ export const ERPProvider = ({ children, }) => {
         if (requiredPermission && !(currentUser.isSuperuser || currentUser.isAdmin)
             && !canUse(requiredPermission, granted)) return false;
         const requiredRoute = COLLECTION_ROUTE_MAP[key];
-        return !requiredRoute || canOpenPath(requiredRoute, granted);
+        return !requiredRoute || canOpenPath(requiredRoute, granted, currentUser, appState.planFeatures);
     }, []);
 
     const canOverrideCreditLimit = useCallback(() => {
@@ -461,6 +462,16 @@ export const ERPProvider = ({ children, }) => {
         // Amounts arrive already denominated in this currency, so it is the
         // base every conversion is measured from (api.md §1.6).
         setBaseCurrency(profile.currency);
+        // Display in the tenant's own currency too: a stale 'INR (₹)' left in
+        // localStorage (another tenant, or the default) would otherwise show
+        // ₹ to a USD tenant and convert its amounts.
+        if (profile.currency) {
+            const label = currencyDisplayLabel(profile.currency);
+            setCurrencyState(label);
+            try {
+                localStorage.setItem('evenmore_currency', label);
+            } catch (e) {}
+        }
         setBackendStatus((prev) => (prev.connected ? prev : { ...prev, connected: true }));
         return profile;
     }, []);
@@ -514,7 +525,10 @@ export const ERPProvider = ({ children, }) => {
         // On mount only the company profile is read: currency formatting and the
         // letterhead are needed on every screen, and it is a single request.
         // Every collection waits to be asked for.
-        if (isBackendEnabled()) loadCompanyProfile();
+        if (isBackendEnabled()) {
+            loadCompanyProfile();
+            fetchLiveExchangeRates();
+        }
 
         // Signing out empties the tab, so the next person to sign in here never
         // sees (or re-pulls) the previous user's data. A sign-in needs nothing
@@ -536,6 +550,7 @@ export const ERPProvider = ({ children, }) => {
         };
         const onAuthorized = () => {
             if (!companyProfileLoadedRef.current && isBackendEnabled()) loadCompanyProfile();
+            if (isBackendEnabled()) fetchLiveExchangeRates();
         };
         window.addEventListener('evenmore:unauthorized', onSignedOut);
         window.addEventListener('evenmore:authorized', onAuthorized);
@@ -563,8 +578,11 @@ export const ERPProvider = ({ children, }) => {
         const next = { ...companyProfile, ...profile };
         setCompanyProfileState(next);
         if (!isBackendEnabled()) return next;
+        // When updating only the logo (upload/remove), send just logoFileId so
+        // unrelated incomplete profile fields cannot block the logo change.
+        const isLogoOnly = profile && Object.keys(profile).length === 1 && 'logoFileId' in profile;
         try {
-            await pushCompanyProfile(next);
+            await pushCompanyProfile(isLogoOnly ? profile : next);
         } finally {
             // Refresh isComplete / missingFields, or roll back a rejected save.
             await loadCompanyProfile();
@@ -1316,7 +1334,7 @@ export const ERPProvider = ({ children, }) => {
             batchNumber: mov.batchNumber || null,
             serials: Array.isArray(mov.serials) ? mov.serials : (mov.selectedSerials || []),
             uom: mov.uom || '',
-            date: mov.date || new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }),
+            date: mov.date || getCurrentDateFormatted(),
             notes: mov.notes || '',
         };
         setInventoryMovements((prev) => [newMovement, ...prev]);
@@ -3114,10 +3132,18 @@ export const ERPProvider = ({ children, }) => {
             };
         };
 
+        // Send the owner only when it changed: a stale owner (since
+        // deactivated) would otherwise fail validation for unrelated edits.
+        const currentParty = parties.find((p) => p.id === id || p.code === id);
+        const serverUpdates = { ...updates };
+        if (currentParty && String(serverUpdates.ownerId ?? '') === String(currentParty.ownerId ?? '')) {
+            delete serverUpdates.ownerId;
+        }
+
         setParties((prev) => prev.map(applyUpdate));
         setCustomers((prev) => prev.map(applyUpdate));
         setVendors((prev) => prev.map(applyUpdate));
-        persistUpdate('parties', id, updates, setParties, {
+        persistUpdate('parties', id, serverUpdates, setParties, {
             also: [
                 { setter: setCustomers, map: partyAsCustomer },
                 { setter: setVendors, map: partyAsVendor },
@@ -8166,7 +8192,7 @@ export const ERPProvider = ({ children, }) => {
                     appName: 'Evenmore ERP',
                     version: '2.0.0',
                     exportedAt: new Date().toISOString(),
-                    exportedDateFormatted: new Date().toLocaleString(),
+                    exportedDateFormatted: formatDisplayDateTime(new Date()),
                 },
                 data: {
                     parties: all('parties', parties),
@@ -8508,7 +8534,9 @@ export const ERPProvider = ({ children, }) => {
         {children}
       </ERPHydrationContext.Provider>
       {/* Global Toast Banner */}
-      {toastMessage && <ToastBanner message={toastMessage} type={toastType} />}
+      <AnimatePresence mode="wait">
+        {toastMessage && <ToastBanner key={toastMessage} message={toastMessage} type={toastType} />}
+      </AnimatePresence>
     </ERPContext.Provider>);
 };
 /** True while a collection read on this screen has not arrived yet. */
@@ -8517,10 +8545,31 @@ export const useCollectionsHydrating = () => {
     return Boolean(hydration && (hydration.loading || hydration.pending()));
 };
 
+const EMPTY_ERP_FALLBACK = Object.freeze({
+    customers: [],
+    vendors: [],
+    parties: [],
+    items: [],
+    invoices: [],
+    quotations: [],
+    salesOrders: [],
+    purchaseOrders: [],
+    purchaseBills: [],
+    deliveryChallans: [],
+    companyProfile: EMPTY_COMPANY_PROFILE,
+    currency: 'INR',
+    bankAccounts: [],
+    locations: [],
+    formatCurrency: (v) => `₹${(Number(v) || 0).toLocaleString('en-IN')}`,
+    formatDateDDMMYYYY: (v) => (v ? String(v) : ''),
+    showToast: () => {},
+});
+
 export const useERP = () => {
     const context = useContext(ERPContext);
     if (!context) {
-        throw new Error('useERP must be used within an ERPProvider');
+        console.warn('[ERPContext] useERP called outside ERPProvider; returning safe fallback');
+        return EMPTY_ERP_FALLBACK;
     }
     return context;
 };

@@ -9,20 +9,25 @@ import {
   ArrowRight,
   ShieldCheck,
   Sun,
+  Moon,
   CheckCircle2,
   AlertCircle,
   KeyRound,
   Users,
   Briefcase,
-  Layers,
+  Target,
+  ListChecks,
+  MessagesSquare,
   HelpCircle,
   Check,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { login as loginRequest } from '../../services/authService';
 import { canUseDashboard, canOpenPath } from '../../utils/navAccess';
 import { describeError } from '../../services/resourceSync';
+import { useRateLimitCountdown } from '../../hooks/useRateLimitCountdown';
 import { getStoredToken } from '../../utils/authUtils';
 import { api } from '../../services/api';
 import ForgotPasswordModal from './ForgotPasswordModal';
@@ -72,6 +77,7 @@ export default function LoginPage() {
   const currentUser = useAppStore((s) => s.currentUser);
   const setCurrentUser = useAppStore((s) => s.setCurrentUser);
   const setPermissions = useAppStore((s) => s.setPermissions);
+  const setPlanFeatures = useAppStore((s) => s.setPlanFeatures);
   const showToast = useAppStore((s) => s.showToast);
 
   const [email, setEmail] = useState('');
@@ -81,56 +87,92 @@ export default function LoginPage() {
 
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  const {
+    remainingSeconds: retryRemaining,
+    rateLimitMessage,
+    startCountdown,
+    clearCountdown,
+  } = useRateLimitCountdown();
+  const displayedError = rateLimitMessage || error;
 
   // Modals
   const [isForgotModalOpen, setIsForgotModalOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [legalDoc, setLegalDoc] = useState(null);
+
+  useEffect(() => {
+    if (!isHelpOpen && !legalDoc) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (legalDoc) setLegalDoc(null);
+        if (isHelpOpen) setIsHelpOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isHelpOpen, legalDoc]);
 
   // Dynamic IT Helpdesk support info configured from System Settings
+  const DEFAULT_HELPDESK = {
+    title: 'Help & Support',
+    email: 'support@evenmore.io',
+    phone: '+91 800 425 9000',
+    hours: 'Mon–Sat, 9 AM – 7 PM IST',
+    slaNote: 'Evenmore Cloud SLA',
+    description: 'Support team online',
+  };
+
   const [helpdeskInfo, setHelpdeskInfo] = useState(() => {
     try {
       const stored = localStorage.getItem('evenmore_it_helpdesk');
       if (stored) {
-        return {
-          title: 'Help & Support',
-          email: 'support@evenmore.io',
-          phone: '+91 800 425 9000',
-          hours: 'Mon–Sat, 9 AM – 7 PM IST',
-          slaNote: 'Evenmore Cloud SLA',
-          description: 'For immediate credentials assistance, account lockouts, or role authorization requests:',
-          ...JSON.parse(stored),
-        };
+        return { ...DEFAULT_HELPDESK, ...JSON.parse(stored) };
       }
     } catch (e) {}
-    return {
-      title: 'Help & Support',
-      email: 'support@evenmore.io',
-      phone: '+91 800 425 9000',
-      hours: 'Mon–Sat, 9 AM – 7 PM IST',
-      slaNote: 'Evenmore Cloud SLA',
-      description: 'For immediate credentials assistance, account lockouts, or role authorization requests:',
-    };
+    return DEFAULT_HELPDESK;
   });
 
   useEffect(() => {
     let cancelled = false;
-    // `/login?tenant=<slug>` shows that workspace's own helpdesk; without it
-    // the server answers the install's (single tenant) or the defaults.
-    const tenant = new URLSearchParams(window.location.search).get('tenant');
-    loadOnce(`helpdesk:${tenant || ''}`, () => api.get('/public/helpdesk/', tenant ? { query: { tenant } } : undefined))
-      .then((data) => {
-        if (!cancelled && data && typeof data === 'object') {
-          setHelpdeskInfo((prev) => {
-            const updated = { ...prev, ...data };
-            try {
-              localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
-            } catch (e) {}
-            return updated;
-          });
+    const syncFromStorage = () => {
+      try {
+        const stored = localStorage.getItem('evenmore_it_helpdesk');
+        if (stored) {
+          setHelpdeskInfo((prev) => ({ ...prev, ...DEFAULT_HELPDESK, ...JSON.parse(stored) }));
         }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+      } catch (e) {}
+    };
+    window.addEventListener('helpdesk_settings_updated', syncFromStorage);
+    window.addEventListener('storage', syncFromStorage);
+
+    // Keep the helpdesk saved from Settings on this device; only ask the
+    // server when nothing is cached locally.
+    let hasCached = false;
+    try {
+      hasCached = Boolean(localStorage.getItem('evenmore_it_helpdesk'));
+    } catch (e) {}
+
+    if (!hasCached) {
+      loadOnce('helpdesk', () => api.get('/public/helpdesk/'))
+        .then((data) => {
+          if (!cancelled && data && typeof data === 'object') {
+            setHelpdeskInfo((prev) => {
+              const updated = { ...prev, ...data };
+              try {
+                localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
+              } catch (e) {}
+              return updated;
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('helpdesk_settings_updated', syncFromStorage);
+      window.removeEventListener('storage', syncFromStorage);
+    };
   }, []);
 
   // If already authenticated with a valid token, auto-forward to appropriate landing page
@@ -159,7 +201,7 @@ export default function LoginPage() {
   // outside it, so without this it kept the last page's title (e.g. an
   // access-denied screen) after sign-out.
   useEffect(() => {
-    document.title = 'Sign in | Evenmore ERP';
+    document.title = 'Sign in | Evenmore CRM';
   }, []);
 
   // Open forgot password modal if navigated with ?action=forgot-password or ?action=reset-password
@@ -173,6 +215,12 @@ export default function LoginPage() {
     }
   }, [searchParams]);
 
+  const [tenantSlug, setTenantSlug] = useState(
+    () => new URLSearchParams(window.location.search).get('tenant') || ''
+  );
+  const [showTenantInput, setShowTenantInput] = useState(
+    () => Boolean(new URLSearchParams(window.location.search).get('tenant'))
+  );
   // Test-account picker: only when this build opts in (VITE_TEST_LOGIN_PICKER=true)
   // and the server has it on too (development, see TEST_LOGIN_PICKER) with a
   // test tenant. Without the flag the call is never made, so a server with the
@@ -210,6 +258,10 @@ export default function LoginPage() {
       setError('Please enter your email address.');
       return;
     }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(emailValue).trim())) {
+      setError('Please enter a valid email address.');
+      return;
+    }
     if (!passwordValue) {
       setError('Please enter your password.');
       return;
@@ -217,18 +269,21 @@ export default function LoginPage() {
 
     setIsLoading(true);
     setError('');
+    clearCountdown();
 
     try {
       // The server owns the session. There is no local persona to fall back on:
       // if this throws, the user is not signed in and the form says why.
-      const { user, permissions } = await loginRequest({
+      const { user, permissions, tenant } = await loginRequest({
         email: emailValue,
         password: passwordValue,
         remember: rememberMe,
+        ...(tenantSlug.trim() ? { tenant: tenantSlug.trim() } : {}),
       });
 
       setCurrentUser(user);
       setPermissions(permissions);
+      setPlanFeatures(tenant?.features || null);
 
       showToast?.(`Signed in successfully as ${user?.name || emailValue}`);
       const isCustomer = Boolean(
@@ -237,15 +292,25 @@ export default function LoginPage() {
         String(user?.role?.name || user?.role || '').toLowerCase() === 'customer'
       );
       const userCanUseDashboard = canUseDashboard(user, permissions);
-      const defaultDest = isCustomer
+      const defaultDest = user?.isSuperuser
+        ? '/superadmin/dashboard'
+        : isCustomer
         ? '/customer/projects'
         : userCanUseDashboard
-        ? '/dashboard'
-        : '/employee/portal';
-      const destination = returnToParam && canOpenPath(returnToParam, permissions, user) ? returnToParam : defaultDest;
+        ? '/crm'
+        : '/staff';
+      const destination =
+        returnToParam && canOpenPath(returnToParam, permissions, user, tenant?.features || null)
+          ? returnToParam
+          : defaultDest;
       navigate(destination, { replace: true });
     } catch (err) {
-      setError(describeError(err));
+      if (err?.status === 429 && err?.retryAfter > 0) {
+        startCountdown(err.retryAfter);
+        setError('');
+      } else {
+        setError(describeError(err));
+      }
     } finally {
       setIsLoading(false);
     }
@@ -261,18 +326,32 @@ export default function LoginPage() {
             alt="Evenmore Infotech"
             className="h-7 sm:h-8 w-auto object-contain dark:hidden"
           />
+          <img
+            src="/evenmore-logo-white.png"
+            alt="Evenmore Infotech"
+            className="h-7 sm:h-8 w-auto object-contain hidden dark:block"
+          />
           <div className="flex flex-col">
             <span className="text-xs font-black tracking-wider uppercase text-[var(--text)]">
               Evenmore Infotech
             </span>
             <span className="text-[11px] font-medium tracking-widest text-[var(--muted)]">
-              Grow Your Enterprise With Us
+              Standalone CRM Platform
             </span>
           </div>
         </div>
 
-        {/* Top Right Controls: Status */}
+        {/* Top Right Controls: Theme Toggle & Status */}
         <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            className="w-8 h-8 rounded-xl border border-[var(--border)] bg-[var(--soft)] hover:bg-[var(--card-hover)] text-[var(--text)] flex items-center justify-center transition cursor-pointer"
+            aria-label={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+            title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
+          >
+            {theme === 'light' ? <Moon size={15} /> : <Sun size={15} className="text-amber-400" />}
+          </button>
           <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--soft)] border border-[var(--border)] text-[11px] sm:text-[11px] font-medium text-[var(--muted)]">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <span className="hidden xs:inline sm:inline">Systems Normal</span>
@@ -289,15 +368,15 @@ export default function LoginPage() {
           <div className="hidden lg:flex lg:col-span-6 flex-col justify-center space-y-6 pr-4">
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-semibold w-fit">
               <Sparkles size={14} />
-              <span>Unified Business Operating System</span>
+              <span>Standalone CRM Platform</span>
             </div>
 
             <div>
               <h1 className="text-3xl sm:text-4xl xl:text-5xl font-extrabold tracking-tight text-[var(--text)] leading-tight">
-                Connect Every Pillar of Your Organization.
+                Turn Every Lead Into Lasting Relationships.
               </h1>
               <p className="mt-3 text-sm sm:text-base text-[var(--muted)] leading-relaxed max-w-xl">
-                Experience unified intelligence across CRM leads, Project milestones, ERP inventory & invoicing, and HRMS employee management.
+                Experience unified intelligence across lead pipelines, calling pools, deals & contracts, live customer chat, and real-time sales analytics.
               </p>
             </div>
 
@@ -305,31 +384,31 @@ export default function LoginPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-blue-500/40">
                 <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-600 flex items-center justify-center mb-2.5">
-                  <Briefcase size={16} />
+                  <Target size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">End-to-End Sales & PMS</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Leads & Deal Pipeline</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Lead pipelines, task allocations, stage gates, and client proof approvals.
+                  Lead capture forms, stage-gate tracking, deal conversions, and contract management.
                 </p>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-emerald-500/40">
                 <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-600 flex items-center justify-center mb-2.5">
-                  <Layers size={16} />
+                  <ListChecks size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">Supply Chain & ERP</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Tasks & Calling Pools</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Automated stock positions, GRN audits, GST invoices, and vendor bills.
+                  Task allocations, calling pool workflows, follow-up calendars, and calling reports.
                 </p>
               </div>
 
               <div className="p-3.5 rounded-2xl bg-[var(--card)] border border-[var(--border)] shadow-xs transition hover:border-purple-500/40">
                 <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-600 flex items-center justify-center mb-2.5">
-                  <Users size={16} />
+                  <MessagesSquare size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">HRMS & Attendance</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Chat, Parties & Catalog</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Biometric synchronization, payroll runs, leave carryovers, and appraisals.
+                  Live team & client chat, greeting templates, party directories, and product inventory.
                 </p>
               </div>
 
@@ -337,9 +416,9 @@ export default function LoginPage() {
                 <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center mb-2.5">
                   <ShieldCheck size={16} />
                 </div>
-                <h2 className="text-xs font-bold text-[var(--text)]">Enterprise Security</h2>
+                <h2 className="text-xs font-bold text-[var(--text)]">Role Security & Analytics</h2>
                 <p className="text-[11px] text-[var(--muted)] mt-1">
-                  Tenant boundary isolation, JWT sessions, role policies, and audit trails.
+                  Role-based access policies, JWT sessions, user tracking, and CRM performance reports.
                 </p>
               </div>
             </div>
@@ -368,7 +447,7 @@ export default function LoginPage() {
             <div className="lg:hidden text-center mb-3">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-xs font-semibold">
                 <Sparkles size={12} />
-                <span>Unified Business Operating System</span>
+                <span>Standalone CRM Platform</span>
               </span>
             </div>
 
@@ -378,14 +457,14 @@ export default function LoginPage() {
               <div className="text-center mb-5 sm:mb-6">
                 <img
                   src="/evenmore-mark.png"
-                  alt="Evenmore ERP"
+                  alt="Evenmore CRM"
                   className="h-9 sm:h-10 w-auto object-contain mx-auto mb-2.5 sm:mb-3"
                 />
                 <h2 className="text-lg sm:text-2xl font-black text-[var(--text)] tracking-tight">
-                  Welcome to Evenmore ERP
+                  Welcome to Evenmore CRM
                 </h2>
                 <p className="text-xs sm:text-sm text-[var(--muted)] mt-1">
-                  Sign in to access your organization workspace
+                  Sign in to access your CRM workspace
                 </p>
                 {lastWorkspace && (
                   // The client company last used on this device (cached
@@ -399,15 +478,15 @@ export default function LoginPage() {
               </div>
 
               {/* Error Alert */}
-              {error && (
+              {displayedError && (
                 <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs flex items-start gap-2.5 animate-in fade-in duration-200">
                   <AlertCircle size={16} className="shrink-0 mt-0.5" />
-                  <div className="flex-1 text-[12px] leading-relaxed">{error}</div>
+                  <div className="flex-1 text-[12px] leading-relaxed tabular-nums">{displayedError}</div>
                 </div>
               )}
 
               {/* Login Form */}
-              <form onSubmit={handleLoginSubmit} className="space-y-3.5 sm:space-y-4">
+              <form onSubmit={handleLoginSubmit} noValidate className="space-y-3.5 sm:space-y-4">
                 {/* Email Address */}
                 <div>
                   <label className="block text-xs font-semibold text-[var(--text)] mb-1.5">
@@ -461,23 +540,41 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                {/* Remember Me Checkbox */}
-                <div className="flex items-center justify-between pt-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer select-none">
+                {/* Remember Me Checkbox + Optional Company Slug */}
+                <div className="space-y-2 pt-0.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="flex items-center gap-2 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 rounded border-[var(--border)] text-blue-600 focus:ring-blue-500/30 accent-blue-600 cursor-pointer"
+                      />
+                      <span className="text-[12px] sm:text-xs text-[var(--muted)]">Keep me signed in on this device</span>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowTenantInput((v) => !v)}
+                      className="text-[11px] font-medium text-blue-600 hover:text-blue-700 cursor-pointer"
+                    >
+                      {showTenantInput ? 'Hide company' : 'Company slug'}
+                    </button>
+                  </div>
+                  {showTenantInput && (
                     <input
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(e) => setRememberMe(e.target.checked)}
-                      className="w-4 h-4 rounded border-[var(--border)] text-blue-600 focus:ring-blue-500/30 accent-blue-600 cursor-pointer"
+                      type="text"
+                      value={tenantSlug}
+                      onChange={(e) => setTenantSlug(e.target.value)}
+                      placeholder="Company slug (only needed if email is in multiple companies)"
+                      className="w-full bg-[var(--soft)] border border-[var(--border)] rounded-xl py-2 px-3 text-xs text-[var(--text)] placeholder:text-[var(--muted)] focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 transition"
                     />
-                    <span className="text-[12px] sm:text-xs text-[var(--muted)]">Keep me signed in on this device</span>
-                  </label>
+                  )}
                 </div>
 
                 {/* Submit Sign In Button */}
                 <button
                   type="submit"
-                  disabled={isLoading}
+                  disabled={isLoading || retryRemaining > 0}
                   className="w-full min-h-[42px] py-2.5 sm:py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-semibold text-xs sm:text-sm shadow-md shadow-blue-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed mt-2"
                 >
                   {isLoading ? (
@@ -559,14 +656,14 @@ export default function LoginPage() {
       {/* Footer Copyright Strip */}
       <footer className="relative z-10 w-full px-4 sm:px-6 py-3 sm:py-4 border-t border-[var(--border)]/50 bg-[var(--card)]/90 text-center text-xs text-[var(--muted)] flex flex-col sm:flex-row items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-[11px] sm:text-[11px] flex-wrap justify-center">
-          <span className="font-semibold text-[var(--text)]">Evenmore Infotech ERP Suite</span>
+          <span className="font-semibold text-[var(--text)]">Evenmore Infotech CRM</span>
           <span>•</span>
-          <span>PEOPLE | PROCESS | PROGRESS</span>
+          <span>LEADS | PIPELINE | GROWTH</span>
         </div>
         <div className="flex items-center gap-3 sm:gap-4 text-[11px] sm:text-[11px] flex-wrap justify-center">
-          <span className="hover:text-[var(--text)] transition cursor-pointer">Privacy Policy</span>
+          <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-[var(--text)] transition cursor-pointer">Privacy Policy</button>
           <span>•</span>
-          <span className="hover:text-[var(--text)] transition cursor-pointer">Terms of Service</span>
+          <button type="button" onClick={() => setLegalDoc('terms')} className="hover:text-[var(--text)] transition cursor-pointer">Terms of Service</button>
           <span>•</span>
           <span className="font-mono text-[11px]">Cloud Rev 2.6.4</span>
         </div>
@@ -586,8 +683,43 @@ export default function LoginPage() {
       />
 
       {/* IT Helpdesk Modal */}
+      {legalDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"
+          onClick={(e) => { if (e.target === e.currentTarget) setLegalDoc(null); }}
+        >
+          <div className="w-full max-w-md bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 shadow-2xl">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <h3 className="text-base font-bold text-[var(--text)]">
+                {legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLegalDoc(null)}
+                className="p-1 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--soft)] transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p className="text-xs text-[var(--muted)] leading-relaxed">
+              {legalDoc === 'privacy'
+                ? 'All workspace data is isolated per organization tenant. Access is audited and restricted to authorized members of your organization.'
+                : 'Use of the Evenmore CRM platform is governed by your organization workspace agreement and role-based access policies.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {isHelpOpen && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="IT Helpdesk"
           className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 animate-in fade-in duration-150"
           onClick={(e) => { if (e.target === e.currentTarget) setIsHelpOpen(false); }}
         >
@@ -597,27 +729,27 @@ export default function LoginPage() {
             </div>
 
             <h3 className="text-base font-bold text-[var(--text)]">
-              {helpdeskInfo.title || 'Enterprise IT Helpdesk'}
+              {helpdeskInfo.title || DEFAULT_HELPDESK.title}
             </h3>
             <div className="text-xs text-[var(--muted)] mt-2 space-y-2.5 leading-relaxed">
-              <p className="break-words">{helpdeskInfo.description || 'For immediate credentials assistance, account lockouts, or role authorization requests:'}</p>
+              <p className="break-words">{helpdeskInfo.description || DEFAULT_HELPDESK.description}</p>
               <div className="p-3 rounded-xl bg-[var(--soft)] border border-[var(--border)] space-y-1.5 text-[11px] font-mono">
                 <p className="break-all">
                   <span className="text-[var(--text)] font-semibold">Email:</span>{' '}
                   <a
-                    href={`mailto:${helpdeskInfo.email || 'support@evenmore.io'}`}
+                    href={`mailto:${helpdeskInfo.email || DEFAULT_HELPDESK.email}`}
                     className="hover:underline text-blue-600 dark:text-blue-400"
                   >
-                    {helpdeskInfo.email || 'support@evenmore.io'}
+                    {helpdeskInfo.email || DEFAULT_HELPDESK.email}
                   </a>
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Ext:</span>{' '}
-                  <span>{helpdeskInfo.phone || '+91 (022) 4800-ERP1'}</span>
+                  <span>{helpdeskInfo.phone || DEFAULT_HELPDESK.phone}</span>
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Hours:</span>{' '}
-                  <span>{helpdeskInfo.hours || '24/7 Operations Desk'}</span>
+                  <span>{helpdeskInfo.hours || DEFAULT_HELPDESK.hours}</span>
                 </p>
               </div>
               {helpdeskInfo.slaNote && (

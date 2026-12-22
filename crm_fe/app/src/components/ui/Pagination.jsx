@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 
 /**
  * Pagination — CRM-styled pagination bar.
@@ -39,7 +38,7 @@ export function Pagination({
       } ${className}`}
     >
       <div
-        className={`flex items-center gap-2 flex-wrap min-w-0 text-xs ${
+        className={`flex items-center gap-2.5 flex-wrap min-w-0 text-[13px] ${
           compact ? 'w-full justify-between' : ''
         }`}
       >
@@ -48,14 +47,14 @@ export function Pagination({
             Total Records <strong>{total}</strong>
           </span>
         ) : (
-          <span className="whitespace-nowrap text-muted font-medium text-xs tabular-nums">
+          <span className="whitespace-nowrap text-muted font-medium text-[13px] tabular-nums">
             {total > 0 ? `${start}–${end} of ${total} records` : 'No records'}
           </span>
         )}
 
         {pageSizeOptions && onPageSizeChange && (
-          <div className="flex items-center gap-1.5 text-xs text-muted">
-            <span className="whitespace-nowrap text-xs">Per page:</span>
+          <div className="flex items-center gap-2 text-[13px] text-muted">
+            <span className="whitespace-nowrap text-[13px]">Per page:</span>
             {/* appearance-none + own chevron: the native menulist ignores line-height
                 in some engines and draws the number top-aligned in a fixed-height box. */}
             <div className="relative">
@@ -63,7 +62,7 @@ export function Pagination({
                 value={pageSize}
                 onChange={(e) => onPageSizeChange(Number(e.target.value))}
                 aria-label="Rows per page"
-                className="appearance-none h-8 py-0 leading-[30px] border border-border rounded-lg pl-2.5 pr-7 text-xs bg-card text-text focus:outline-none focus:border-primary cursor-pointer"
+                className="appearance-none h-9 py-0 leading-[34px] border border-border rounded-full pl-3.5 pr-8 text-[13px] font-medium bg-card text-text focus:outline-none focus:border-primary cursor-pointer"
               >
                 {pageSizeOptions.map((opt) => (
                   <option key={opt} value={opt}>
@@ -71,7 +70,7 @@ export function Pagination({
                   </option>
                 ))}
               </select>
-              <ChevronDown size={13} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true" />
+              <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" aria-hidden="true" />
             </div>
           </div>
         )}

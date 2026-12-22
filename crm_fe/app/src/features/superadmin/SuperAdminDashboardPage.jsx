@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { formatDisplayDate } from '../../utils/dateUtils';
 import {
   Users,
   CheckCircle2,
   Clock,
-  DollarSign,
+  IndianRupee,
   UserPlus,
   AlertCircle,
   Ban,
@@ -30,11 +31,11 @@ export default function SuperAdminDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const loadDashboard = async () => {
+  const loadDashboard = async (force = false) => {
     setLoading(true);
     setError('');
     try {
-      const res = await superadminService.getDashboard();
+      const res = await superadminService.getDashboard(force ? { params: { _t: Date.now() } } : undefined);
       setData(res);
     } catch (err) {
       setError(err?.message || 'Failed to load SuperAdmin dashboard.');
@@ -73,7 +74,7 @@ export default function SuperAdminDashboardPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={loadDashboard}
+              onClick={() => loadDashboard(true)}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[var(--btn-radius)] border border-border bg-card hover:bg-card-hover text-xs font-semibold text-text cursor-pointer"
             >
               <RefreshCw size={14} />
@@ -96,7 +97,7 @@ export default function SuperAdminDashboardPage() {
           <span>{error}</span>
           <button
             type="button"
-            onClick={loadDashboard}
+            onClick={() => loadDashboard(true)}
             className="inline-flex items-center gap-1.5 text-xs font-semibold bg-card px-3 py-1.5 rounded-lg border border-border cursor-pointer"
           >
             <RefreshCw size={13} /> Retry
@@ -118,7 +119,7 @@ export default function SuperAdminDashboardPage() {
           </KpiCard>
         </div>
 
-        <div onClick={() => navigate('/superadmin/tenants')} className="cursor-pointer">
+        <div onClick={() => navigate('/superadmin/tenants?status=Active')} className="cursor-pointer">
           <KpiCard
             label="Active Subscriptions"
             value={kpis.activeSubscriptions}
@@ -144,7 +145,7 @@ export default function SuperAdminDashboardPage() {
           <KpiCard
             label="Monthly Revenue (MRR)"
             value={formatMoneyCompact(kpis.monthlyRevenue)}
-            icon={DollarSign}
+            icon={IndianRupee}
             tone="teal"
             loading={loading}
           >
@@ -172,7 +173,7 @@ export default function SuperAdminDashboardPage() {
           <span className="text-[11px] text-muted">Within 30 days</span>
         </KpiCard>
 
-        <div onClick={() => navigate('/superadmin/tenants')} className="cursor-pointer">
+        <div onClick={() => navigate('/superadmin/tenants?status=attention')} className="cursor-pointer">
           <KpiCard
             label="Need Attention"
             value={kpis.needAttention}
@@ -192,7 +193,7 @@ export default function SuperAdminDashboardPage() {
             tone="emerald"
             loading={loading}
           >
-            <span className="text-[11px] text-muted">{kpis.plansAvailable} plans available</span>
+            <span className="text-[11px] text-muted">{kpis.plansAvailable} active {kpis.plansAvailable === 1 ? 'plan' : 'plans'}</span>
           </KpiCard>
         </div>
       </div>
@@ -239,11 +240,7 @@ export default function SuperAdminDashboardPage() {
                       ? `Expires in ${item.daysDelta}d`
                       : item.status.replace('_', ' ');
                 const formattedDate = item.expiresAt
-                  ? new Date(item.expiresAt).toLocaleDateString('en-US', {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })
+                  ? formatDisplayDate(item.expiresAt)
                   : '—';
 
                 return (

@@ -28,9 +28,9 @@ import PageHeader from '../../../components/ui/PageHeader';
 import { useCrmStore } from '../../../stores/crmStore';
 import { syncCollection } from '../../../services/crmCollections';
 import { useAdminRoleNames, roleOptionNames } from '../common/useAdminRoles';
+import DepartmentSelect, { useDepartmentNames } from '../../administration/departments/DepartmentSelect';
 
 
-const DEPARTMENTS = ['Sales', 'Support', 'Marketing'];
 const PRIORITIES = ['High', 'Medium', 'Low'];
 const STATUSES = ['Active', 'Inactive'];
 const ICONS = ['call', 'demo', 'pending', 'meeting', 'formal', 'quotation'];
@@ -78,7 +78,7 @@ const EMPTY_FORM = {
   // Stage ids from CRM System Setup; saving creates the linked stage tasks.
   stages: [],
   role: 'Tele Caller Executive',
-  department: 'Sales',
+  department: '',
   priority: 'Medium',
   dueIn: 0,
   status: 'Active',
@@ -90,6 +90,10 @@ export default function MasterTasksPage() {
   // generates a lead's stage tasks reads the same rows.
   const storeTasks = useCrmStore((s) => s.masterTasks);
   const storeStages = useCrmStore((s) => s.stages);
+  const activeStageIds = useMemo(
+    () => new Set(storeStages.filter((s) => s.isActive !== false && s.status !== 'Inactive').map((s) => String(s.id))),
+    [storeStages]
+  );
   // Stage ids resolve to names for the existing rows' "Used in Stages" column.
   const stageNameById = useMemo(() => new Map(storeStages.map((s) => [String(s.id), s.name])), [storeStages]);
   // Older rows may still hold a stage name rather than an id.
@@ -116,6 +120,9 @@ export default function MasterTasksPage() {
     () => [...new Set([...roleNames, ...tasks.map((t) => t.role).filter(Boolean)])],
     [roleNames, tasks]
   );
+  // Filter offers every managed department plus any a task still holds.
+  const taskDepartments = useMemo(() => tasks.map((t) => t.department).filter(Boolean), [tasks]);
+  const departmentNames = useDepartmentNames({ extra: taskDepartments });
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('All');
   const [deptFilter, setDeptFilter] = useState('All');
@@ -124,13 +131,11 @@ export default function MasterTasksPage() {
   const [sortDir, setSortDir] = useState('asc');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
-  const [selected, setSelected] = useState([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
   const [deleteId, setDeleteId] = useState(null);
-  const [bulkDelete, setBulkDelete] = useState(false);
   const [menuId, setMenuId] = useState(null);
   const [menuPos, setMenuPos] = useState(null);
   const [isGuideOpen, setIsGuideOpen] = useState(false);
@@ -178,7 +183,6 @@ export default function MasterTasksPage() {
     setDeptFilter('All');
     setStatusFilter('All');
     setPage(1);
-    setSelected([]);
   }
 
   function toggleSort(key) {
@@ -218,19 +222,6 @@ export default function MasterTasksPage() {
   const pageItems = filtered.slice((safePage - 1) * perPage, safePage * perPage);
   const from = filtered.length === 0 ? 0 : (safePage - 1) * perPage + 1;
   const to = Math.min(safePage * perPage, filtered.length);
-  const allChecked = pageItems.length > 0 && pageItems.every((t) => selected.includes(t.id));
-
-  function toggleSelect(id) {
-    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  }
-
-  function toggleSelectPage() {
-    if (allChecked) {
-      setSelected((prev) => prev.filter((id) => !pageItems.some((t) => t.id === id)));
-    } else {
-      setSelected((prev) => [...new Set([...prev, ...pageItems.map((t) => t.id)])]);
-    }
-  }
 
   function openCreate() {
     setEditingId(null);
@@ -246,7 +237,7 @@ export default function MasterTasksPage() {
       icon: task.icon || 'call',
       stages: [...(task.stages || [])],
       role: task.role,
-      department: task.department,
+      department: task.department || '',
       priority: task.priority,
       dueIn: task.dueIn,
       status: task.status,
@@ -258,17 +249,18 @@ export default function MasterTasksPage() {
 
   function submitForm(e) {
     e.preventDefault();
-    if (!form.name.trim()) {
+    const trimmedName = form.name.trim();
+    if (!trimmedName) {
       setFormError('Task name is required.');
       return;
     }
     if (editingId) {
-      commitTasks((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...form, name: form.name.trim(), dueIn: Number(form.dueIn) || 0 } : t)));
+      commitTasks((prev) => prev.map((t) => (t.id === editingId ? { ...t, ...form, name: trimmedName, title: trimmedName, dueIn: Number(form.dueIn) || 0 } : t)));
     } else {
       const maxOrder = tasks.reduce((m, t) => Math.max(m, t.order || 0), 0);
       commitTasks((prev) => [
         ...prev,
-        { id: `mt-${Date.now()}`, order: maxOrder + 1, ...form, name: form.name.trim(), dueIn: Number(form.dueIn) || 0 },
+        { id: `mt-${Date.now()}`, order: maxOrder + 1, ...form, name: trimmedName, title: trimmedName, dueIn: Number(form.dueIn) || 0 },
       ]);
     }
     setModalOpen(false);
@@ -281,7 +273,7 @@ export default function MasterTasksPage() {
     const maxOrder = tasks.reduce((m, t) => Math.max(m, t.order || 0), 0);
     // A copy joins the library only: carrying the stages over would have the
     // server create stage tasks for it, i.e. duplicate tasks on every lead.
-    const copy = { ...src, id: `mt-${Date.now()}`, order: maxOrder + 1, name: `${src.name} Copy`, stages: [], inTaskRoles: false };
+    const copy = { ...src, id: `mt-${Date.now()}`, order: maxOrder + 1, name: `${src.name} Copy`, title: `${src.name} Copy`, stages: [], inTaskRoles: false };
     commitTasks((prev) => [...prev, copy]);
     setMenuId(null);
   }
@@ -294,14 +286,7 @@ export default function MasterTasksPage() {
   function confirmDelete() {
     if (!deleteId) return;
     commitTasks((prev) => prev.filter((t) => t.id !== deleteId));
-    setSelected((prev) => prev.filter((id) => id !== deleteId));
     setDeleteId(null);
-  }
-
-  function confirmBulkDelete() {
-    commitTasks((prev) => prev.filter((t) => !selected.includes(t.id)));
-    setSelected([]);
-    setBulkDelete(false);
   }
 
   function priorityPill(priority) {
@@ -315,7 +300,7 @@ export default function MasterTasksPage() {
       <PageHeader
         title="Manage Master Lead Tasks"
         subtitle="Create and manage reusable tasks that can be assigned to different lead stages."
-        breadcrumb={[{ label: 'CRM', path: '/crm/leads' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Tasks Master' }]}
+        breadcrumb={[{ label: 'Dashboard', path: '/crm/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Leads', path: '/crm/leads' }, { label: 'Lead Tasks Master' }]}
         actions={(
           <>
           <button
@@ -356,20 +341,20 @@ export default function MasterTasksPage() {
               className="w-full h-9 pl-9 pr-3 bg-card border border-border rounded-lg text-xs text-text placeholder:text-muted focus:outline-none focus:border-primary"
             />
           </div>
-          <div className="grid grid-cols-2 sm:flex sm:flex-row sm:items-center gap-2">
-            <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+          <div className="grid grid-cols-1 sm:flex sm:flex-row sm:items-center gap-2">
+            <select aria-label="Filter by role" value={roleFilter} onChange={(e) => setRoleFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Roles</option>
               {filterRoles.map((r) => (
                 <option key={r} value={r}>{r}</option>
               ))}
             </select>
-            <select aria-label="Filter by department" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+            <select aria-label="Filter by department" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Departments</option>
-              {DEPARTMENTS.map((d) => (
+              {departmentNames.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
             </select>
-            <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-9 min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer">
+            <select aria-label="Filter by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="h-9 w-full sm:w-auto min-w-0 px-2.5 bg-card border border-border rounded-lg text-xs text-text focus:outline-none focus:border-primary cursor-pointer truncate">
               <option value="All">All Status</option>
               {STATUSES.map((s) => (
                 <option key={s} value={s}>{s}</option>
@@ -378,30 +363,18 @@ export default function MasterTasksPage() {
             <button
               type="button"
               onClick={resetFilters}
-              className="btn-outline h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="btn-outline h-9 w-full sm:w-auto px-3.5 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <RotateCcw size={13} /> Reset
             </button>
           </div>
         </div>
 
-        {selected.length > 0 && (
-          <div className="flex items-center justify-between px-4 py-2 bg-blue-50/60 border-b border-blue-100 text-xs">
-            <span className="font-semibold text-blue-700">{selected.length} selected</span>
-            <button type="button" onClick={() => setBulkDelete(true)} className="btn-danger h-8 px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold">
-              <Trash2 size={13} /> Delete selected
-            </button>
-          </div>
-        )}
-
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse min-w-[880px]">
             <thead>
               <tr className="border-b border-border bg-table-head text-[11px] font-semibold text-text-secondary uppercase tracking-wider whitespace-nowrap">
-                <th className="px-4 py-3 w-10">
-                  <input type="checkbox" checked={allChecked} onChange={toggleSelectPage} aria-label="Select all tasks on this page" className="w-4 h-4 rounded border-slate-300 cursor-pointer" />
-                </th>
-                <th className="px-2 py-3 w-12">
+                <th className="px-4 py-3 w-12">
                   <button type="button" onClick={() => toggleSort('order')} className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-primary cursor-pointer">
                     # {sortKey === 'order' ? (sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />) : null}
                   </button>
@@ -417,20 +390,18 @@ export default function MasterTasksPage() {
                 <th className="px-3 py-3">Priority</th>
                 <th className="px-3 py-3 text-right" title="Due in (days)">Due (days)</th>
                 <th className="px-3 py-3">Status</th>
-                <th className="px-4 py-3 text-right sticky right-0 bg-table-head">Actions</th>
+                <th className="px-4 py-3 text-right bg-table-head">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pageItems.map((t, idx) => {
                 const Icon = iconFor(t.icon);
-                const visibleStages = (t.stages || []).slice(0, 2);
-                const extra = (t.stages || []).length - visibleStages.length;
+                const activeTaskStages = (t.stages || []).filter((s) => activeStageIds.has(String(s)));
+                const visibleStages = activeTaskStages.slice(0, 2);
+                const extra = activeTaskStages.length - visibleStages.length;
                 return (
                   <tr key={t.id} className="hover:bg-card-hover transition">
-                    <td className="px-4 py-3">
-                      <input type="checkbox" checked={selected.includes(t.id)} onChange={() => toggleSelect(t.id)} aria-label={`Select ${t.name}`} className="w-4 h-4 rounded border-slate-300 cursor-pointer" />
-                    </td>
-                    <td className="px-2 py-3 text-muted tabular-nums">{(safePage - 1) * perPage + idx + 1}</td>
+                    <td className="px-4 py-3 text-muted tabular-nums">{(safePage - 1) * perPage + idx + 1}</td>
                     <td className="px-3 py-3">
                       <span className="font-bold text-slate-800 whitespace-nowrap">
                         {t.name}
@@ -457,7 +428,7 @@ export default function MasterTasksPage() {
                         <span className={`w-2 h-2 rounded-full ${t.status === 'Active' ? 'bg-emerald-500' : 'bg-slate-300'}`} /> {t.status}
                       </button>
                     </td>
-                    <td className="px-3 py-2 sticky right-0 bg-card">
+                    <td className="px-3 py-2 bg-card">
                       <div className="flex items-center justify-end gap-0.5 relative action-menu-wrap">
                         <button type="button" onClick={() => openEdit(t)} title="Edit" aria-label={`Edit ${t.name}`} className="w-8 h-8 inline-flex items-center justify-center text-blue-600 hover:text-blue-700 hover:bg-blue-50 rounded-lg transition">
                           <Pencil size={15} />
@@ -515,7 +486,7 @@ export default function MasterTasksPage() {
               })}
               {pageItems.length === 0 && (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-left sm:text-center">
+                  <td colSpan={9} className="px-4 py-10 text-left sm:text-center">
                     <p className="text-sm font-semibold text-text">No tasks found</p>
                     <p className="text-xs text-muted mt-1">Try a different search or reset filters.</p>
                   </td>
@@ -562,11 +533,12 @@ export default function MasterTasksPage() {
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Department</label>
-                  <select value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-slate-800">
-                    {DEPARTMENTS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
+                  <DepartmentSelect
+                    value={form.department}
+                    onChange={(department) => setForm((f) => ({ ...f, department }))}
+                    placeholder="Select department"
+                    className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg focus:outline-none focus:border-blue-500 text-slate-800"
+                  />
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -616,23 +588,6 @@ export default function MasterTasksPage() {
               </button>
               <button type="button" onClick={confirmDelete} className="btn-danger h-9 px-4 rounded-xl text-xs font-semibold">
                 Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {bulkDelete && (
-        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4" role="presentation" onMouseDown={() => setBulkDelete(false)}>
-          <div role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()} className="bg-white rounded-2xl shadow-xl w-full max-w-sm border border-slate-200 p-5">
-            <h2 className="text-sm font-bold text-slate-900">Delete {selected.length} tasks?</h2>
-            <p className="text-xs text-slate-500 mt-1">Selected master tasks will be removed permanently.</p>
-            <div className="flex items-center justify-end gap-2.5 mt-4">
-              <button type="button" onClick={() => setBulkDelete(false)} className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold">
-                Cancel
-              </button>
-              <button type="button" onClick={confirmBulkDelete} className="btn-danger h-9 px-4 rounded-xl text-xs font-semibold">
-                Delete All
               </button>
             </div>
           </div>

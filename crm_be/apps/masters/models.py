@@ -192,6 +192,9 @@ class PartyContact(TenantModel):
     role = models.TextField(null=True, blank=True)
     phone = models.TextField(null=True, blank=True)
     email = models.EmailField(null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    anniversary_date = models.DateField(null=True, blank=True)
+    greeting_opt_out = models.BooleanField(default=False)
     is_primary = models.BooleanField(default=False)
 
     class Meta:

@@ -7,9 +7,10 @@
 .crm-leads-list tbody td:last-child {
   position: sticky;
   right: 0;
-  z-index: 1;
+  z-index: 2;
   background: var(--card, #fff);
-  box-shadow: -6px 0 6px -6px rgba(15, 23, 42, 0.18);
+  border-left: 1px solid var(--border, #e2e8f0);
+  box-shadow: -6px 0 8px -6px rgba(15, 23, 42, 0.14);
 }
 .crm-leads-list thead th:last-child { background: var(--table-head-bg, #f6f9ff); }
 .crm-leads-list tbody tr:hover td:last-child { background: var(--table-row-hover, #f8fafc); }
@@ -35,7 +36,7 @@
 /* ~1015px viewports (QA 2026-12-04): keep every column readable and let the
    table scroll sideways inside its card instead of squeezing Title, Industry,
    Lead Owner and Created On behind the pinned Actions column. */
-.crm-leads-list { min-width: 1280px; }
+.crm-leads-list { min-width: 1380px; }
 .crm-leads-list thead th,
 .crm-leads-list tbody td { white-space: nowrap; }
 .crm-leads-list tbody td:not(:last-child) { padding-right: 16px; }

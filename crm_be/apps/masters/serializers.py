@@ -1,7 +1,8 @@
 """Serializers for parties, items, categories, units, locations and BOM (api.md §4)."""
 from decimal import Decimal
 import re
-from django.db import models
+import uuid
+from django.db import models, transaction
 
 from rest_framework import serializers
 
@@ -193,18 +194,44 @@ class MaterialGradeSerializer(BaseModelSerializer):
 # Parties (api.md §4.1)
 # ---------------------------------------------------------------------------
 class PartyContactSerializer(BaseModelSerializer):
+    id = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     name = serializers.CharField(required=False, allow_blank=True, default="")
 
     class Meta:
         model = PartyContact
-        fields = ["id", "name", "role", "phone", "email", "is_primary"]
+        fields = [
+            "id",
+            "name",
+            "role",
+            "phone",
+            "email",
+            "date_of_birth",
+            "anniversary_date",
+            "greeting_opt_out",
+            "is_primary",
+        ]
+
+    def _phones_on_file(self):
+        """Phone numbers already saved for this contact (or, when nested under a
+        party edit, for any contact of that party)."""
+        instance = self.instance if self.root is self else None
+        if isinstance(instance, PartyContact):
+            return {(instance.phone or "").strip()}
+        party = getattr(self.root, "instance", None)
+        if self.root is not self and isinstance(party, Party) and party.pk:
+            return {
+                (p or "").strip()
+                for p in PartyContact.objects.filter(party=party).values_list("phone", flat=True)
+            }
+        return set()
 
     def validate_phone(self, value):
-        # BUG-086: contacts typed on a new party get the strict Indian-number
-        # rule; contacts already on file are not re-litigated on every edit.
-        if getattr(self.root, "instance", None) is None:
-            return validate_party_phone(value, "phone")
-        return validate_phone_number(value, "phone")
+        # BUG-086: a newly added or modified POC phone gets the strict
+        # Indian-number rule (even on an existing party); numbers already on
+        # file are not re-litigated on every edit.
+        if (value or "").strip() and (value or "").strip() in self._phones_on_file():
+            return value.strip() if isinstance(value, str) else value
+        return validate_party_phone(value, "phone")
 
     def validate_email(self, value):
         return validate_email_format(value, "email")
@@ -261,6 +288,24 @@ class PartyAddressSerializer(BaseModelSerializer):
         return attrs
 
 
+class PartyOwnerField(TenantPrimaryKeyRelatedField):
+    """``ownerId`` that tolerates re-sending the party's current owner.
+
+    The edit form sends every field back, ``ownerId`` included. Looked up
+    normally, an owner who has since been deactivated or soft-deleted would
+    fail as "does not exist" and block saving an unrelated change (name,
+    phone ...). An unchanged owner is therefore kept as-is; picking a
+    *different* owner still goes through the normal tenant-scoped lookup.
+    """
+
+    def to_internal_value(self, data):
+        instance = getattr(self.root, "instance", None)
+        current_id = getattr(instance, "owner_id", None)
+        if current_id is not None and str(data) == str(current_id):
+            return instance.owner
+        return super().to_internal_value(data)
+
+
 class PartySerializer(BaseModelSerializer):
     """The exact shape api.md §4.1 documents.
 
@@ -296,7 +341,7 @@ class PartySerializer(BaseModelSerializer):
     panWarnings = serializers.SerializerMethodField()
     #: The sales person whose account the customer sits in (``Party.owner``).
     #: Who may set or change it is enforced in ``party_owner.apply_owner_rules``.
-    ownerId = TenantPrimaryKeyRelatedField(
+    ownerId = PartyOwnerField(
         source="owner", model="accounts.User", required=False, allow_null=True
     )
     ownerName = serializers.SerializerMethodField()
@@ -466,45 +511,75 @@ class PartySerializer(BaseModelSerializer):
     def _sync_contacts(self, party, contacts_data):
         if contacts_data is None:
             return
-        existing_ids = []
-        has_primary = False
-        for c_data in contacts_data:
-            if not isinstance(c_data, dict):
-                continue
-            name = c_data.get("name")
-            if not name:
-                continue
-            c_id = c_data.get("id")
-            is_prim = bool(c_data.get("is_primary", False))
-            if is_prim and has_primary:
-                is_prim = False
-            elif is_prim:
-                has_primary = True
-
-            if c_id:
-                contact = PartyContact.objects.filter(pk=c_id, party=party, client_id=party.client_id).first()
-                if contact:
-                    contact.name = name
-                    contact.role = c_data.get("role", contact.role)
-                    contact.phone = c_data.get("phone", contact.phone)
-                    contact.email = c_data.get("email", contact.email)
-                    contact.is_primary = is_prim
-                    contact.save()
-                    existing_ids.append(contact.id)
-                    continue
-
-            contact = PartyContact.objects.create(
-                client_id=party.client_id,
+        with transaction.atomic():
+            # Clear existing primary flags first so swapping or replacing the
+            # primary contact never trips uq_party_primary_contact before the
+            # removed rows are deleted at the end.
+            PartyContact.objects.filter(
                 party=party,
-                name=name,
-                role=c_data.get("role") or "",
-                phone=c_data.get("phone") or "",
-                email=c_data.get("email") or "",
-                is_primary=is_prim,
-            )
-            existing_ids.append(contact.id)
+                client_id=party.client_id,
+                is_primary=True,
+                deleted_at__isnull=True,
+            ).update(is_primary=False)
 
-        PartyContact.objects.filter(party=party, client_id=party.client_id).exclude(id__in=existing_ids).delete()
+            existing_ids = []
+            has_primary = False
+            for c_data in contacts_data:
+                if not isinstance(c_data, dict):
+                    continue
+                name = c_data.get("name")
+                if not name:
+                    continue
+                c_id = c_data.get("id")
+                parsed_id = None
+                if c_id:
+                    try:
+                        parsed_id = uuid.UUID(str(c_id))
+                    except (ValueError, TypeError, AttributeError):
+                        parsed_id = None
+                is_prim = bool(c_data.get("is_primary", False))
+                if is_prim and has_primary:
+                    is_prim = False
+                elif is_prim:
+                    has_primary = True
+
+                if parsed_id:
+                    contact = PartyContact.objects.filter(
+                        pk=parsed_id, party=party, client_id=party.client_id
+                    ).first()
+                    if contact:
+                        contact.name = name
+                        contact.role = c_data.get("role", contact.role)
+                        contact.phone = c_data.get("phone", contact.phone)
+                        contact.email = c_data.get("email", contact.email)
+                        if "date_of_birth" in c_data:
+                            contact.date_of_birth = c_data.get("date_of_birth")
+                        if "anniversary_date" in c_data:
+                            contact.anniversary_date = c_data.get("anniversary_date")
+                        if "greeting_opt_out" in c_data:
+                            contact.greeting_opt_out = bool(c_data.get("greeting_opt_out"))
+                        contact.is_primary = is_prim
+                        contact.save()
+                        existing_ids.append(contact.id)
+                        continue
+
+                contact = PartyContact.objects.create(
+                    client_id=party.client_id,
+                    party=party,
+                    name=name,
+                    role=c_data.get("role") or "",
+                    phone=c_data.get("phone") or "",
+                    email=c_data.get("email") or "",
+                    date_of_birth=c_data.get("date_of_birth"),
+                    anniversary_date=c_data.get("anniversary_date"),
+                    greeting_opt_out=bool(c_data.get("greeting_opt_out", False)),
+                    is_primary=is_prim,
+                )
+                existing_ids.append(contact.id)
+
+            PartyContact.objects.filter(party=party, client_id=party.client_id).exclude(
+                id__in=existing_ids
+            ).delete()
 
     def validate_contacts(self, value):
         if not value:
@@ -615,31 +690,19 @@ class PartySerializer(BaseModelSerializer):
 
     # -- TDS spec Module 3 ---------------------------------------------------
     def validate_pan(self, value):
-        try:
-            from apps.tds.pan import is_valid_pan, normalize_pan
-        except ImportError:  # tds app removed in the CRM-only build
-            import re
+        import re
 
-            def normalize_pan(v):
-                return "".join(str(v or "").split()).upper() or None
-
-            def is_valid_pan(v):
-                return bool(v and re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", v))
-
-        clean = normalize_pan(value)
-        if clean and not is_valid_pan(clean):
+        clean = "".join(str(value or "").split()).upper() or None
+        if clean and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", clean):
             raise serializers.ValidationError(
                 "Enter a valid 10-character PAN (5 letters, 4 digits, 1 letter), e.g. ABCDE1234F."
             )
         return clean
 
     def validate_entity_constitution(self, value):
-        try:
-            from apps.tds.models import CONSTITUTIONS
-        except ImportError:  # tds app removed in the CRM-only build
-            CONSTITUTIONS = [
-                "Proprietorship", "Individual", "HUF", "Partnership", "LLP", "Company", "Other",
-            ]
+        CONSTITUTIONS = [
+            "Proprietorship", "Individual", "HUF", "Partnership", "LLP", "Company", "Other",
+        ]
 
         value = (value or "").strip() or None
         if value and value not in CONSTITUTIONS:
@@ -729,30 +792,8 @@ class PartySerializer(BaseModelSerializer):
         return changes
 
     def _pan_category_change(self, attrs):
-        """``{"pan": (old, new)}`` when a PAN edit on an existing party changes
-        the category the engine infers from the PAN's 4th character
-        (individual / HUF vs others) while no constitution is set -- that
-        inference decides the rate (1% vs 2%). Adding a PAN where there was
-        none, removing one (the no-PAN rate is higher) and typo fixes within
-        the same category stay ungated, as do new parties."""
-        instance = self.instance
-        if instance is None or "pan" not in attrs:
-            return {}
-        constitution = attrs["entity_constitution"] if "entity_constitution" in attrs \
-            else instance.entity_constitution
-        if (constitution or "").strip():
-            return {}  # the constitution decides the rate, not the PAN
-        try:
-            from apps.tds.pan import individual_like_from_pan, is_valid_pan, normalize_pan
-        except ImportError:  # tds app removed in the CRM-only build: no rate category
-            return {}
-        old, new = normalize_pan(instance.pan), normalize_pan(attrs["pan"])
-        if old == new or not (is_valid_pan(old) and is_valid_pan(new)):
-            return {}
-        # The engine treats an unknown 4th character as "others".
-        if bool(individual_like_from_pan(old)) == bool(individual_like_from_pan(new)):
-            return {}
-        return {"pan": (old, new)}
+        # TDS app removed in the CRM-only build: no rate category inference.
+        return {}
 
     def _tds_actor(self):
         """The requesting user. A gated TDS change never passes silently for
@@ -793,16 +834,7 @@ class PartySerializer(BaseModelSerializer):
         )
 
     def get_panWarnings(self, party):
-        if not getattr(party, "id", None) or not party.is_vendor:
-            return []
-        try:
-            from apps.tds.pan import pan_warnings
-        except ImportError:  # tds app removed in the CRM-only build
-            return []
-        return pan_warnings(
-            party.pan, gstin=party.gstin, constitution=party.entity_constitution,
-            client_id=party.client_id, exclude_party_id=party.id,
-        )
+        return []
 
     def validate_bank_account_number(self, value):
         if value and not str(value).strip().isdigit():
@@ -812,8 +844,10 @@ class PartySerializer(BaseModelSerializer):
     def validate_phone(self, value):
         # BUG-086: 12-digit "phones" were accepted. Same new-or-changed rule as
         # the GSTIN above.
+        # An unchanged number already on file is kept as-is (it may predate the
+        # stricter phone rules); a new or changed one must pass them.
         if self.instance is not None and (self.instance.phone or "").strip() == (value or "").strip():
-            return validate_phone_number(value, "phone")
+            return value.strip() if isinstance(value, str) else value
         return validate_party_phone(value, "phone")
 
     def validate_email(self, value):

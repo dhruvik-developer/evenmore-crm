@@ -154,7 +154,11 @@ class CompanyProfileView(APIView):
     def _profile(self, request):
         profile, _ = CompanyProfile.objects.get_or_create(
             client_id=request.client_id,
-            defaults={"legal_name": request.user.client.name, "state": ""},
+            defaults={
+                "legal_name": request.user.client.name,
+                "state": "",
+                "currency": (request.user.client.currency or "INR").upper(),
+            },
         )
         return profile
 
@@ -180,6 +184,7 @@ class BackupView(APIView):
     """``POST /settings/backup/`` -- replaces ``exportDatabaseSnapshot()``."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "audit_logs"
     required_permissions = ["system_backup"]
 
     def post(self, request):
@@ -193,6 +198,7 @@ class RestoreView(APIView):
     """``POST /settings/restore/`` -- replaces ``importDatabaseSnapshot()``."""
 
     permission_classes = [HasModulePermission]
+    required_feature = "audit_logs"
     required_permissions = ["system_backup"]
 
     def post(self, request):

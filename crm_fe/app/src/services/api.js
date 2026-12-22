@@ -480,6 +480,11 @@ async function performRequest(
           window.dispatchEvent(new CustomEvent('evenmore:unauthorized'));
         }
       }
+      if (response.status === 403 && backendCode === 'SUBSCRIPTION_EXPIRED') {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('evenmore:subscription-expired'));
+        }
+      }
       if (response.ok) {
         return result;
       }

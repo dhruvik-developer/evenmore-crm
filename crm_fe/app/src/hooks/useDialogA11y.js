@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
+import { lockBodyScroll, unlockBodyScroll } from '../utils/scrollLock';
 
 // Open dialogs, innermost last: Escape closes only the top one.
 const openDialogs = [];
@@ -24,6 +25,8 @@ export function useDialogA11y(isOpen, onClose) {
 
   useEffect(() => {
     if (!isOpen) return undefined;
+    const lockId = `dialog-a11y-${titleId}`;
+    lockBodyScroll(lockId);
     const token = {};
     openDialogs.push(token);
     const handleKey = (e) => {
@@ -36,8 +39,9 @@ export function useDialogA11y(isOpen, onClose) {
       document.removeEventListener('keydown', handleKey);
       const index = openDialogs.indexOf(token);
       if (index !== -1) openDialogs.splice(index, 1);
+      unlockBodyScroll(lockId);
     };
-  }, [isOpen]);
+  }, [isOpen, titleId]);
 
   return {
     titleId,

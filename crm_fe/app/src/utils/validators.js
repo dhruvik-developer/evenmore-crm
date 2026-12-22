@@ -87,9 +87,11 @@ export const validateEmail = (email, required = false) => {
 };
 
 /**
- * Validates Mobile or Phone Number
+ * Validates Mobile or Phone Number (mirrors apps/core/validators.py).
  * Allowed characters: digits, spaces, hyphens, parentheses, optional leading +
- * Must contain between 10 and 15 digits.
+ * - No '+' country code: a local number of exactly 10 digits.
+ * - '+91': exactly 10 subscriber digits after the country code.
+ * - Any other '+<country code>': E.164 — 8 to 15 digits, country code not starting with 0.
  * @param {string} phone
  * @param {boolean} required
  */
@@ -104,8 +106,16 @@ export const validatePhone = (phone, required = false) => {
     return { isValid: false, message: "Phone number can only contain digits, spaces, hyphens, and optional leading '+'" };
   }
   const digits = raw.replace(/\D/g, '');
-  if (digits.length < 10 || digits.length > 15) {
-    return { isValid: false, message: 'Phone number must contain between 10 and 15 digits' };
+  if (raw.startsWith('+')) {
+    if (digits.startsWith('91')) {
+      if (digits.length !== 12) {
+        return { isValid: false, message: 'An Indian (+91) phone number must have exactly 10 digits after the country code' };
+      }
+    } else if (digits.length < 8 || digits.length > 15 || digits.startsWith('0')) {
+      return { isValid: false, message: "Enter a valid international phone number: '+', country code and number (8 to 15 digits)" };
+    }
+  } else if (digits.length !== 10) {
+    return { isValid: false, message: "Phone number must be exactly 10 digits (add '+' and the country code for international numbers)" };
   }
   return { isValid: true, cleanValue: raw };
 };

@@ -14,13 +14,22 @@ import {
 import { PageHeader } from '../../components/common/PageHeader';
 import { Modal } from '../../components/ui/Modal';
 import { Button } from '../../components/ui/Button';
+import { Pagination } from '../../components/ui/Pagination';
+import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { inventoryService } from '../../services/domainServices';
 import { useAppStore } from '../../stores/appStore';
+import { canUse } from '../../utils/navAccess';
 
 const listOf = (res) => (Array.isArray(res) ? res : res?.results || res?.data || []);
 
 export function ProductsPage() {
+  const { confirm: confirmDialog, dialog: confirmDialogEl } = useAsyncConfirm();
   const showToast = useAppStore((s) => s.showToast || s.setToast);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const grantedPermissions = useAppStore((s) => s.permissions) || [];
+  const canManageProducts = Boolean(
+    currentUser?.isSuperuser || canUse(['manage_items', 'manage_masters'], grantedPermissions)
+  );
 
   const [activeTab, setActiveTab] = useState('products'); // 'products' | 'categories'
   const [categories, setCategories] = useState([]);
@@ -30,6 +39,12 @@ export function ProductsPage() {
   // Filters
   const [selectedCategoryId, setSelectedCategoryId] = useState('ALL');
   const [search, setSearch] = useState('');
+
+  // Pagination
+  const [productPage, setProductPage] = useState(1);
+  const [productPageSize, setProductPageSize] = useState(10);
+  const [categoryPage, setCategoryPage] = useState(1);
+  const [categoryPageSize, setCategoryPageSize] = useState(10);
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = useState(false);
@@ -111,6 +126,39 @@ export function ProductsPage() {
     });
   }, [products, selectedCategoryId, search, categoryMap]);
 
+  // Only active categories may be picked for a product (an inactive one stays
+  // visible in the Categories tab, but never as a new choice).
+  const activeCategories = useMemo(
+    () => categories.filter((c) => (c.isActive ?? c.is_active ?? true) !== false),
+    [categories]
+  );
+  const activeCategoryIds = useMemo(
+    () => new Set(activeCategories.map((c) => String(c.id))),
+    [activeCategories]
+  );
+
+  const categoryTotalPages = Math.max(1, Math.ceil(filteredCategories.length / categoryPageSize));
+  const pagedCategories = useMemo(() => {
+    const start = (categoryPage - 1) * categoryPageSize;
+    return filteredCategories.slice(start, start + categoryPageSize);
+  }, [filteredCategories, categoryPage, categoryPageSize]);
+
+  // A new search starts both lists from their first page.
+  useEffect(() => {
+    setCategoryPage(1);
+    setProductPage(1);
+  }, [search]);
+
+  // Deleting / filtering can leave the current category page past the end.
+  useEffect(() => {
+    if (categoryPage > categoryTotalPages) setCategoryPage(categoryTotalPages);
+  }, [categoryPage, categoryTotalPages]);
+
+  const pagedProducts = useMemo(() => {
+    const start = (productPage - 1) * productPageSize;
+    return filteredProducts.slice(start, start + productPageSize);
+  }, [filteredProducts, productPage, productPageSize]);
+
   // ── Category CRUD ─────────────────────────────────────────────
   const openNewCategory = () => {
     setEditingCat(null);
@@ -167,7 +215,13 @@ export function ProductsPage() {
   };
 
   const removeCategory = async (cat) => {
-    if (!window.confirm(`Delete category "${cat.name}"?`)) return;
+    const ok = await confirmDialog({
+      title: 'Delete Category',
+      message: `Delete category "${cat.name}"?`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await inventoryService.deleteCategory(cat.id);
       showToast?.('Category deleted', 'success');
@@ -184,9 +238,9 @@ export function ProductsPage() {
   const openNewProduct = () => {
     setEditingProd(null);
     const defaultCat =
-      selectedCategoryId !== 'ALL'
+      selectedCategoryId !== 'ALL' && activeCategoryIds.has(String(selectedCategoryId))
         ? String(selectedCategoryId)
-        : String(categories[0]?.id || '');
+        : String(activeCategories[0]?.id || '');
     setProdForm({
       categoryId: defaultCat,
       name: '',
@@ -214,6 +268,15 @@ export function ProductsPage() {
     const name = prodForm.name.trim();
     if (!prodForm.categoryId) {
       showToast?.('Please select a category', 'error');
+      return;
+    }
+    // A new product can never be filed under an inactive category; an existing
+    // product may keep the (since deactivated) category it already has.
+    const keepsOwnCategory =
+      editingProd &&
+      String(editingProd.categoryId || editingProd.category_id || '') === String(prodForm.categoryId);
+    if (!activeCategoryIds.has(String(prodForm.categoryId)) && !keepsOwnCategory) {
+      showToast?.('Selected category is inactive. Please choose an active category.', 'error');
       return;
     }
     if (!name) {
@@ -276,16 +339,18 @@ export function ProductsPage() {
         subtitle="Manage product categories and products organized by category"
         icon={Boxes}
         actions={
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" onClick={openNewCategory}>
-              <Tag size={15} />
-              <span>Add Category</span>
-            </Button>
-            <Button onClick={openNewProduct}>
-              <Plus size={15} />
-              <span>Add Product</span>
-            </Button>
-          </div>
+          canManageProducts ? (
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={openNewCategory}>
+                <Tag size={15} />
+                <span>Add Category</span>
+              </Button>
+              <Button onClick={openNewProduct}>
+                <Plus size={15} />
+                <span>Add Product</span>
+              </Button>
+            </div>
+          ) : null
         }
       />
 
@@ -318,12 +383,12 @@ export function ProductsPage() {
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full sm:w-auto">
           {activeTab === 'products' && (
             <select
               value={selectedCategoryId}
               onChange={(e) => setSelectedCategoryId(e.target.value)}
-              className="h-9 px-3 rounded-xl border border-border bg-bg text-xs font-semibold text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 w-full sm:w-auto px-3 rounded-xl border border-border bg-bg text-xs font-semibold text-text focus:outline-none focus:ring-2 focus:ring-primary/30"
               aria-label="Filter by category"
             >
               <option value="ALL">All Categories</option>
@@ -335,7 +400,7 @@ export function ProductsPage() {
             </select>
           )}
 
-          <div className="relative">
+          <div className="relative w-full sm:w-auto">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" />
             <input
               type="text"
@@ -343,10 +408,10 @@ export function ProductsPage() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 activeTab === 'products'
-                  ? 'Search product or category...'
+                  ? 'Search products...'
                   : 'Search categories...'
               }
-              className="h-9 pl-8 pr-3 w-56 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
+              className="h-9 pl-8 pr-3 w-full sm:w-64 rounded-xl border border-border bg-bg text-xs text-text placeholder:text-muted focus:outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
         </div>
@@ -362,7 +427,8 @@ export function ProductsPage() {
               No categories found. Click <strong>Add Category</strong> to create one.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-soft/70 border-b border-border text-muted uppercase tracking-wider text-[11px]">
                   <tr>
@@ -374,7 +440,7 @@ export function ProductsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/60">
-                  {filteredCategories.map((cat) => {
+                  {pagedCategories.map((cat) => {
                     const active = cat.isActive ?? cat.is_active ?? true;
                     const count = productCountByCategory.get(String(cat.id)) || 0;
                     return (
@@ -437,13 +503,28 @@ export function ProductsPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+              <div className="border-t border-border-subtle px-3">
+                <Pagination
+                  total={filteredCategories.length}
+                  page={categoryPage}
+                  pageSize={categoryPageSize}
+                  pageSizeOptions={[10, 20, 50, 100]}
+                  onPageSizeChange={(newSize) => {
+                    setCategoryPageSize(newSize);
+                    setCategoryPage(1);
+                  }}
+                  onChange={setCategoryPage}
+                />
+              </div>
+            </>
           )
         ) : filteredProducts.length === 0 ? (
           <div className="p-8 text-center text-xs text-muted">
             No products found. Click <strong>Add Product</strong> to create one.
           </div>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-soft/70 border-b border-border text-muted uppercase tracking-wider text-[11px]">
@@ -457,7 +538,7 @@ export function ProductsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border/60">
-                {filteredProducts.map((prod) => {
+                {pagedProducts.map((prod) => {
                   const active = isProductActive(prod);
                   const cid = String(prod.categoryId || prod.category_id || '');
                   const catName = categoryMap.get(cid)?.name || prod.category || 'Uncategorized';
@@ -465,7 +546,7 @@ export function ProductsPage() {
                   return (
                     <tr key={prod.id} className="hover:bg-soft/40 transition-colors">
                       <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded-lg bg-primary/10 text-primary font-semibold text-[11px]">
+                        <span className="inline-block whitespace-nowrap px-2 py-0.5 rounded-lg bg-primary/10 text-primary font-semibold text-[11px]">
                           {catName}
                         </span>
                       </td>
@@ -511,6 +592,22 @@ export function ProductsPage() {
               </tbody>
             </table>
           </div>
+          {filteredProducts.length > 0 && (
+            <div className="border-t border-border-subtle px-3">
+              <Pagination
+                total={filteredProducts.length}
+                page={productPage}
+                pageSize={productPageSize}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(newSize) => {
+                  setProductPageSize(newSize);
+                  setProductPage(1);
+                }}
+                onChange={setProductPage}
+              />
+            </div>
+          )}
+          </>
         )}
       </div>
 
@@ -573,11 +670,18 @@ export function ProductsPage() {
               required
             >
               <option value="">Select Category</option>
-              {categories.map((c) => (
+              {activeCategories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
                 </option>
               ))}
+              {/* Editing a product whose category was deactivated later: show it
+                  (disabled) so the current value is visible, not silently blank. */}
+              {editingProd && prodForm.categoryId && !activeCategoryIds.has(String(prodForm.categoryId)) && (
+                <option value={prodForm.categoryId} disabled>
+                  {categoryMap.get(String(prodForm.categoryId))?.name || 'Current category'} (Inactive)
+                </option>
+              )}
             </select>
           </div>
           <div>
@@ -593,7 +697,7 @@ export function ProductsPage() {
               required
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-bold text-text mb-1">SKU (optional)</label>
               <input
@@ -637,6 +741,7 @@ export function ProductsPage() {
           </div>
         </form>
       </Modal>
+      {confirmDialogEl}
     </div>
   );
 }

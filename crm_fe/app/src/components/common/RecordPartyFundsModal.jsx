@@ -267,7 +267,7 @@ export const RecordPartyFundsModal = ({ isOpen, onClose, party, onSaved }) => {
                     {/* ADVANCE ENTRY */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label className="block font-semibold text-slate-700 mb-1">Advance Amount (₹) *</label>
+                            <label className="block font-semibold text-slate-700 mb-1">Advance Amount *</label>
                             <input
                                 type="number"
                                 step="0.01"

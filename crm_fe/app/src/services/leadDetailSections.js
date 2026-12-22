@@ -8,6 +8,7 @@
  * and fields the API does not know were silently dropped on the way in.
  */
 import { resolveFileUrl } from './api';
+import { formatDisplayDate, formatDisplayDateTime } from '../utils/dateUtils';
 
 const num = (value) => {
   const n = Number(String(value ?? '').replace(/[^0-9.-]/g, ''));
@@ -16,15 +17,10 @@ const num = (value) => {
 
 /** `29/09/2026 10:00`, the stamp the tabs print. */
 export function stamp(value) {
-  const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return '';
-  return `${date.toLocaleDateString('en-GB')} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return formatDisplayDateTime(value, '');
 }
 
-const day = (value) => {
-  const date = value ? new Date(value) : null;
-  return date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('en-GB') : '';
-};
+const day = (value) => formatDisplayDate(value, '');
 
 const initials = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
 
@@ -48,7 +44,7 @@ export const SECTION_MAPPERS = {
   },
   products: {
     toApi: (row) => ({
-      itemId: row.itemId || undefined,
+      itemId: row.itemId === null ? null : (row.itemId || undefined),
       name: row.name,
       sku: row.sku || undefined,
       price: row.price !== undefined && row.price !== '' ? num(row.price) : undefined,
@@ -60,6 +56,7 @@ export const SECTION_MAPPERS = {
       itemId: row.itemId || row.item || null,
       name: row.name || row.productName || '',
       sku: row.sku || '',
+      unitPrice: row.price != null ? (Number(row.price) || 0) : 0,
       price: row.price != null ? `Rs. ${Number(row.price).toLocaleString('en-IN')}` : '',
       qty: Number(row.qty) || 1,
       status: row.status || 'Active',

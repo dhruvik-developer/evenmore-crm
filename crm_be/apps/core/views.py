@@ -37,7 +37,13 @@ from .models import (
     WebhookEndpoint,
 )
 from .pagination import envelope
-from .permissions import AllowPublic, HasModulePermission, has_permission, is_portal_customer
+from .permissions import (
+    AllowPublic,
+    HasModulePermission,
+    IsAuthenticatedUser,
+    has_permission,
+    is_portal_customer,
+)
 from .serializers_platform import (
     AuditLogDetailSerializer,
     CustomFieldDefinitionSerializer,
@@ -128,6 +134,7 @@ class FileUploadView(APIView):
                 "This file is larger than the declared size.",
                 field_errors={"file": [f"Exceeds {limit // (1024 * 1024)} MB."]},
             )
+        file_service.verify_magic_bytes(row.content_type, data)
 
         file_service.write_bytes(row.storage_key, data)
         row.file_size = len(data)
@@ -217,12 +224,14 @@ class FileDownloadView(APIView):
                 except Exception:
                     pass
 
-        # 3. Authenticated tenant user access (via Bearer token or session)
+        # 3. Authenticated tenant user access (via TenantJWTAuthentication or session).
+        # Using TenantJWTAuthentication ensures revoked sessions, deleted/inactive
+        # users, and suspended/cancelled tenants cannot download private files.
         if not allowed:
-            from rest_framework_simplejwt.authentication import JWTAuthentication
+            from apps.accounts.authentication import TenantJWTAuthentication
             from rest_framework.authentication import SessionAuthentication
             user_auth = None
-            for auth in [JWTAuthentication, SessionAuthentication]:
+            for auth in [TenantJWTAuthentication, SessionAuthentication]:
                 try:
                     user_auth = auth().authenticate(request)
                     if user_auth:
@@ -233,26 +242,6 @@ class FileDownloadView(APIView):
                 user, _ = user_auth
                 if user and user.is_authenticated and _bearer_may_open(user, row):
                     allowed = True
-
-        # 4. Check JWT in auth_token query parameter for direct browser links
-        if not allowed:
-            raw_jwt = (
-                request.query_params.get("auth_token")
-                or request.query_params.get("jwt")
-                or request.query_params.get("bearer")
-                or request.query_params.get("token")
-            )
-            if raw_jwt:
-                try:
-                    from rest_framework_simplejwt.tokens import AccessToken
-                    validated_token = AccessToken(raw_jwt)
-                    from django.contrib.auth import get_user_model
-                    User = get_user_model()
-                    user = User.objects.filter(id=validated_token["user_id"]).first()
-                    if user and user.is_active and _bearer_may_open(user, row):
-                        allowed = True
-                except Exception:
-                    pass
 
         if not allowed:
             raise NotFound("Invalid link.")
@@ -554,6 +543,7 @@ class EventStreamView(APIView):
 # api.md §1.10 -- Audit
 # ---------------------------------------------------------------------------
 class AuditLogViewSet(ReadOnlyTenantViewSet):
+    required_feature = "audit_logs"
     queryset = AuditLog.objects.all()
     # IP + role: only behind view_audit_logs (see AuditLogDetailSerializer).
     serializer_class = AuditLogDetailSerializer
@@ -739,11 +729,23 @@ def hsn_for_category(client_id, category_name):
     return config.get("fallbackHsnCode", DEFAULT_TAX_SETTINGS["fallbackHsnCode"])
 
 
+def get_helpdesk_settings(client_id):
+    """Return tenant-configured helpdesk settings merged with defaults."""
+    row = Setting.objects.filter(client_id=client_id, key="helpdesk").first()
+    merged = dict(DEFAULT_HELPDESK_SETTINGS)
+    if row and isinstance(row.value, dict):
+        for k, v in row.value.items():
+            if v is not None and str(v).strip():
+                merged[k] = str(v).strip()
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # api.md §12.3 -- Support tickets
 # ---------------------------------------------------------------------------
 class SupportTicketViewSet(TenantModelViewSet):
     #: The floating help panel: a customer lists and raises its own tickets.
+    required_feature = "support_tickets"
     customer_portal = frozenset({"list", "retrieve", "create"})
     permission_map = {
         "update": ["manage_support_tickets"],
@@ -756,6 +758,23 @@ class SupportTicketViewSet(TenantModelViewSet):
     audit_label_field = "subject"
     status_field = "status"
     ordering = ["-created_at"]
+
+    def check_permissions(self, request):
+        super().check_permissions(request)
+        if self.action in ("list", "retrieve", "create"):
+            user = getattr(request, "user", None)
+            if (
+                user
+                and not getattr(user, "is_superuser", False)
+                and not is_portal_customer(user)
+                and not (has_permission(user, "view_support_tickets") or has_permission(user, "manage_support_tickets"))
+            ):
+                from .exceptions import PermissionDenied
+
+                raise PermissionDenied(
+                    "You don't have permission to do that.",
+                    code="view_support_tickets",
+                )
 
     def get_queryset(self):
         """api.md §12.3 -- ``GET /support/tickets/`` returns caller's tickets, or all tenant tickets for authorized ticket managers."""
@@ -775,7 +794,26 @@ class SupportTicketViewSet(TenantModelViewSet):
     def create_defaults(self):
         return {**super().create_defaults(), "raised_by": self.request.user}
 
+    def _notify_ticket_email(self, ticket, event):
+        from .emails import send_support_ticket_email
+        from .models import CompanyProfile
+
+        helpdesk_cfg = get_helpdesk_settings(ticket.client_id)
+        profile = CompanyProfile.objects.filter(client_id=ticket.client_id).first()
+        company_name = (
+            (profile.trade_name or profile.legal_name) if profile else ""
+        )
+        send_support_ticket_email(
+            ticket, helpdesk_cfg, event=event, company_name=company_name
+        )
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._notify_ticket_email(serializer.instance, "created")
+
     def perform_update(self, serializer):
+        if (serializer.instance.status or "").lower() in ("resolved", "closed"):
+            raise ValidationFailed("Resolved or closed tickets cannot be edited.")
         new_status = serializer.validated_data.get("status")
         resolution = serializer.validated_data.get(
             "resolution", serializer.instance.resolution
@@ -791,7 +829,9 @@ class SupportTicketViewSet(TenantModelViewSet):
                 serializer.validated_data["resolved_at"] = timezone.now()
         elif new_status in ("Open", "In Progress"):
             serializer.validated_data["resolved_at"] = None
-        return super().perform_update(serializer)
+        result = super().perform_update(serializer)
+        self._notify_ticket_email(serializer.instance, "updated")
+        return result
 
 
 # ---------------------------------------------------------------------------
@@ -804,6 +844,8 @@ class ExchangeRatesView(APIView):
     third-party rate limits, and two users seeing different rates for the same
     document. Cached for a day (api.md §12.4).
     """
+
+    permission_classes = [IsAuthenticatedUser]
 
     def get(self, request):
         cached = cache.get("exchange_rates")
@@ -873,16 +915,21 @@ class GlobalSearchView(APIView):
 # Upgradation Scope: Generic Custom Fields & Webhooks (Dev Spec §2.7)
 # ---------------------------------------------------------------------------
 class CustomFieldDefinitionViewSet(TenantModelViewSet):
+    required_feature = "custom_fields"
     queryset = CustomFieldDefinition.objects.all()
     serializer_class = CustomFieldDefinitionSerializer
     audit_entity_type = "CustomFieldDefinition"
     status_field = None
     ordering = ["sort_order", "created_at"]
     filter_map = {"entityType": "entity_type", "isActive": "is_active"}
-    permission_map = {"read": [], "write": ["manage_company_profile"]}
+    permission_map = {
+        "read": [("view_custom_fields", "manage_custom_fields", "manage_company_profile")],
+        "write": [("manage_custom_fields", "manage_company_profile")],
+    }
 
 
 class WebhookEndpointViewSet(TenantModelViewSet):
+    required_feature = "webhooks"
     queryset = WebhookEndpoint.objects.prefetch_related("deliveries").all()
     serializer_class = WebhookEndpointSerializer
     audit_entity_type = "WebhookEndpoint"
@@ -892,8 +939,8 @@ class WebhookEndpointViewSet(TenantModelViewSet):
     # V2 Phase 13: endpoint URLs and delivery payloads are admin data; any
     # signed-in user could list them before.
     permission_map = {
-        "read": [("manage_company_profile", "menu_admin")],
-        "write": ["manage_company_profile"],
+        "read": [("manage_webhooks", "manage_company_profile", "menu_admin")],
+        "write": [("manage_webhooks", "manage_company_profile")],
     }
 
     @action(detail=True, methods=["post"], url_path="test-ping")
@@ -924,6 +971,10 @@ class WebhookEndpointViewSet(TenantModelViewSet):
 
 class SendOmnichannelNotificationView(APIView):
     """Dispatches messages to Slack, Telegram, WhatsApp or Webhooks (Spec §2.7.4)."""
+
+    permission_classes = [HasModulePermission]
+    required_feature = "omnichannel"
+    required_permissions = ["send_omnichannel_notification"]
 
     def post(self, request):
         channel = request.data.get("channel", "webhook")  # slack, telegram, whatsapp, webhook

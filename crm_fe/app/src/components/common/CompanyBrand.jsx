@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useERP } from '../../context/ERPContext';
+import { resolveFileUrl } from '../../services/api';
 
 /**
  * Client (tenant) branding.
@@ -53,16 +54,22 @@ export function useCompanyBrand() {
 
 /** Logo when uploaded, otherwise an initials badge — never a broken image. */
 export function CompanyAvatar({ name, logo, size = 32, className = '', rounded = 'rounded-lg' }) {
+  const resolvedLogo = useMemo(() => resolveFileUrl(logo || ''), [logo]);
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedLogo]);
+
   const dim = { width: size, height: size };
-  if (logo && !failed) {
+  if (resolvedLogo && !failed) {
     return (
       <span
         className={`inline-flex items-center justify-center shrink-0 overflow-hidden bg-white ring-1 ring-black/5 ${rounded} ${className}`}
         style={dim}
       >
         <img
-          src={logo}
+          src={resolvedLogo}
           alt=""
           className="block max-w-full max-h-full object-contain"
           onError={() => setFailed(true)}

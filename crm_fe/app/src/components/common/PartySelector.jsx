@@ -2,11 +2,12 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { UserCheck, UserPlus, Building, Phone, Mail, MapPin, FileText, Check, ChevronDown, ChevronUp } from 'lucide-react';
 import { useERP } from '../../context/ERPContext';
 import { validateEmail, validatePhone, validatePincode } from '../../utils/validators';
+import { formatTenantAmount } from '../../utils/currencyUtils';
 
 /** Party balance is debit − credit: positive = receivable, negative = advance held. */
 const balanceSuffix = (balance) => {
     const b = Number(balance) || 0;
-    const amt = `₹${Math.abs(b).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const amt = formatTenantAmount(Math.abs(b), { minDecimals: 2, maxDecimals: 2, space: false });
     if (b > 0.005) return ` - Receivable ${amt}`;
     if (b < -0.005) return ` - Advance ${amt}`;
     return '';
@@ -314,7 +315,7 @@ export default function PartySelector({
                                         {selectedLead.leadNumber ? `ID: ${selectedLead.leadNumber}` : 'Lead'}
                                     </span>
                                     <span className="text-slate-600 dark:text-slate-400 font-mono text-[11px] bg-white dark:bg-slate-700 px-1.5 py-0.5 rounded">
-                                        Bal: ₹{Number(selectedLead.balance || 0).toFixed(2)}
+                                        Bal: {formatTenantAmount(selectedLead.balance || 0, { minDecimals: 2, maxDecimals: 2, space: false })}
                                     </span>
                                 </div>
                             </div>
@@ -336,11 +337,11 @@ export default function PartySelector({
                                 <div className="flex items-center gap-2">
                                     {selectedCust.creditLimit ? (
                                         <span className="text-blue-700 dark:text-blue-300 font-mono text-[11px] bg-blue-50 dark:bg-blue-950/60 px-1.5 py-0.5 rounded border border-blue-200 dark:border-blue-800">
-                                            Limit: ₹{Number(selectedCust.creditLimit).toLocaleString('en-IN')}
+                                            Limit: {formatTenantAmount(selectedCust.creditLimit, { maxDecimals: 0, space: false })}
                                         </span>
                                     ) : null}
                                     <span className="text-slate-600 dark:text-slate-400 font-mono text-[11px] bg-slate-100 dark:bg-slate-700 px-1.5 py-0.5 rounded">
-                                        Bal: ₹{Number(selectedCust.balance || 0).toFixed(2)}
+                                        Bal: {formatTenantAmount(selectedCust.balance || 0, { minDecimals: 2, maxDecimals: 2, space: false })}
                                     </span>
                                 </div>
                             </div>

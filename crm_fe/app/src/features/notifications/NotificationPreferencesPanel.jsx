@@ -96,9 +96,11 @@ export default function NotificationPreferencesPanel() {
   if (loading) return <div className="bg-card border border-border rounded-2xl p-6 text-center text-xs text-muted">Loading…</div>;
   if (error) return <div className="rounded-xl border border-red-200 bg-red-50 text-red-700 text-xs p-3">{error}</div>;
 
+  const visibleChannels = CHANNELS.filter((c) => channelAvailable(c.key));
+  const visibleModules = (catalogue.modules || []).filter((m) => (typesByModule[m.id] || []).length > 0);
+
   const renderToggle = (module, type, channel, label) => {
     const on = !!effective(module, type)[channel];
-    const available = channelAvailable(channel);
     return (
       <label key={channel} className="inline-flex items-center gap-1.5 text-xs text-text cursor-pointer select-none">
         <input
@@ -108,7 +110,7 @@ export default function NotificationPreferencesPanel() {
           aria-label={`${label} for ${type === '*' ? module : type}`}
           className="w-4 h-4 accent-[var(--primary)]"
         />
-        <span className={available ? '' : 'text-muted'}>{label}{available ? '' : ' (not configured)'}</span>
+        <span>{label}</span>
       </label>
     );
   };
@@ -117,8 +119,8 @@ export default function NotificationPreferencesPanel() {
     <div className="space-y-4" data-testid="notification-preferences">
       <div className="bg-card border border-border rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs text-muted max-w-xl">
-          Choose how you hear about each module and event. In-app notifications are on by default;
-          email goes to your login address. Push is stored now and starts once a push provider is configured.
+          Choose how you hear about each event. In-app notifications are on by default;
+          email goes to your login address.
         </p>
         <div className="flex items-center gap-2 shrink-0">
           <button type="button" onClick={reset} className="btn-outline btn-sm inline-flex items-center gap-1.5 text-xs">
@@ -130,12 +132,12 @@ export default function NotificationPreferencesPanel() {
         </div>
       </div>
 
-      {(catalogue.modules || []).map((m) => (
+      {visibleModules.map((m) => (
         <div key={m.id} className="bg-card border border-border rounded-2xl overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 bg-soft border-b border-border">
             <span className="text-sm font-bold text-text">{m.label}</span>
             <div className="flex flex-wrap items-center gap-4">
-              {CHANNELS.map((c) => renderToggle(m.id, '*', c.key, `All ${c.label}`))}
+              {visibleChannels.map((c) => renderToggle(m.id, '*', c.key, `All ${c.label}`))}
             </div>
           </div>
           <div className="divide-y divide-border">
@@ -146,7 +148,7 @@ export default function NotificationPreferencesPanel() {
                   {rules[ruleKey(m.id, t.type)] && <span className="ml-2 text-[11px] text-primary font-semibold">custom</span>}
                 </span>
                 <div className="flex flex-wrap items-center gap-4">
-                  {CHANNELS.map((c) => renderToggle(m.id, t.type, c.key, c.label))}
+                  {visibleChannels.map((c) => renderToggle(m.id, t.type, c.key, c.label))}
                 </div>
               </div>
             ))}

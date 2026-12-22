@@ -1,4 +1,6 @@
+import { motion } from 'motion/react';
 import { useCollectionsHydrating } from '../../context/ERPContext';
+import { cardVariants } from './motionPresets';
 import { TrendingUp, TrendingDown, Users, Filter, Clock, BarChart3, IndianRupee, Package, ShoppingCart, FileText, ReceiptIndianRupee } from 'lucide-react';
 
 const ICONS = {
@@ -14,10 +16,10 @@ const ICONS = {
 };
 
 const TONES = {
-  blue: { bg: 'rgba(31, 107, 255, 0.12)', fg: '#1f6bff' },
-  green: { bg: 'rgba(27, 184, 120, 0.12)', fg: '#1bb878' },
+  blue: { bg: 'var(--primary-subtle)', fg: 'var(--primary)' },
+  green: { bg: 'rgba(27, 184, 120, 0.12)', fg: 'var(--success)' },
   pink: { bg: 'rgba(255, 79, 143, 0.12)', fg: '#ff4f8f' },
-  amber: { bg: 'rgba(239, 155, 6, 0.12)', fg: '#ef9b06' },
+  amber: { bg: 'rgba(239, 155, 6, 0.12)', fg: 'var(--warning)' },
   purple: { bg: 'rgba(155, 81, 224, 0.12)', fg: '#9b51e0' },
   teal: { bg: 'rgba(12, 177, 172, 0.12)', fg: '#0cb1ac' },
 };
@@ -88,7 +90,13 @@ export function StatCard(props) {
   }
 
   return (
-    <article className="stat-card stat-card-cq">
+    <motion.article
+      className="stat-card stat-card-cq"
+      variants={cardVariants}
+      initial="hidden"
+      animate="visible"
+      whileHover={{ y: -2, transition: { duration: 0.16 } }}
+    >
       <div className="stat-card-inner">
       <span className="stat-badge" style={{ background: bg, color: fg }}>
         <Icon size={20} strokeWidth={2} />
@@ -111,17 +119,17 @@ export function StatCard(props) {
         )}
       </div>
       </div>
-    </article>
+    </motion.article>
   );
 }
 
 export function MetricChip({ icon: Icon, label, value, colorScheme = 'blue', onClick }) {
   const schemeColors = {
     rose: { bg: 'rgba(255, 79, 143, 0.08)', border: 'rgba(255, 79, 143, 0.25)', text: '#d92569', iconBg: 'rgba(255, 79, 143, 0.15)', iconFg: '#d92569' },
-    emerald: { bg: 'rgba(27, 184, 120, 0.08)', border: 'rgba(27, 184, 120, 0.25)', text: '#0e7c4f', iconBg: 'rgba(27, 184, 120, 0.15)', iconFg: '#0e7c4f' },
+    emerald: { bg: 'rgba(27, 184, 120, 0.08)', border: 'rgba(27, 184, 120, 0.25)', text: 'var(--success)', iconBg: 'rgba(27, 184, 120, 0.15)', iconFg: 'var(--success)' },
     purple: { bg: 'rgba(155, 81, 224, 0.08)', border: 'rgba(155, 81, 224, 0.25)', text: '#732ebd', iconBg: 'rgba(155, 81, 224, 0.15)', iconFg: '#732ebd' },
-    amber: { bg: 'rgba(239, 155, 6, 0.08)', border: 'rgba(239, 155, 6, 0.25)', text: '#b87200', iconBg: 'rgba(239, 155, 6, 0.15)', iconFg: '#b87200' },
-    blue: { bg: 'rgba(31, 107, 255, 0.08)', border: 'rgba(31, 107, 255, 0.25)', text: '#1550c6', iconBg: 'rgba(31, 107, 255, 0.15)', iconFg: '#1550c6' },
+    amber: { bg: 'rgba(239, 155, 6, 0.08)', border: 'rgba(239, 155, 6, 0.25)', text: 'var(--warning)', iconBg: 'rgba(239, 155, 6, 0.15)', iconFg: 'var(--warning)' },
+    blue: { bg: 'var(--primary-subtle)', border: 'rgba(31, 107, 255, 0.25)', text: 'var(--primary)', iconBg: 'rgba(31, 107, 255, 0.15)', iconFg: 'var(--primary)' },
     teal: { bg: 'rgba(12, 177, 172, 0.08)', border: 'rgba(12, 177, 172, 0.25)', text: '#097a76', iconBg: 'rgba(12, 177, 172, 0.15)', iconFg: '#097a76' },
     yellow: { bg: 'rgba(239, 155, 6, 0.08)', border: 'rgba(239, 155, 6, 0.25)', text: '#b87200', iconBg: 'rgba(239, 155, 6, 0.15)', iconFg: '#b87200' },
   };

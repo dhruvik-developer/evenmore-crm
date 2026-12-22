@@ -3,6 +3,7 @@ import InfoBanner from '../../components/ui/InfoBanner';
 import AdministrationGuideButton from './AdministrationGuideButton';
 import KpiCard from '../../components/ui/KpiCard';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import {
   adminSync,
@@ -14,8 +15,11 @@ import {
   describeError,
 } from '../../services/adminSync';
 import { useAppStore } from '../../stores/appStore';
+import { useCrmStore } from '../../stores/crmStore';
+import { isTenantAdmin, isFeatureEnabled } from '../../utils/navAccess';
 import { PermissionPicker, permissionLabels } from './PermissionPicker';
 import { validateEmail, validatePhone } from '../../utils/validators';
+import DepartmentSelect, { useDepartmentNames } from './departments/DepartmentSelect';
 import { useERP } from '../../context/ERPContext';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/dateUtils';
@@ -49,6 +53,7 @@ import {
   UserPlus,
   ShieldCheck,
   Eye,
+  EyeOff,
   AlertTriangle,
 } from 'lucide-react';
 
@@ -315,45 +320,95 @@ export function UsersPage() {
   const [usersError, setUsersError] = useState(false);
   const [usersReloadKey, setUsersReloadKey] = useState(0);
 
+  // Only `manage_roles` may change per-user permissions; the server enforces
+  // it, the screen just doesn't offer an editor that can only fail.
+  const currentUser = useAppStore((s) => s.currentUser);
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const tenantSubscription = useAppStore((s) => s.tenantSubscription);
+  const isAdmin = isTenantAdmin(currentUser);
+  const grantedPermissions = useAppStore((s) => s.permissions) || [];
+  const hasAdminPlan = Boolean(currentUser?.isSuperuser || isFeatureEnabled('/administration/users', planFeatures));
+  const hasRolesPlan = Boolean(currentUser?.isSuperuser || isFeatureEnabled('/administration/roles', planFeatures));
+  const canReadAdminUsers = hasAdminPlan && Boolean(
+    currentUser?.isSuperuser ||
+    isAdmin ||
+    grantedPermissions.includes('view_users') ||
+    grantedPermissions.includes('manage_users')
+  );
+  const canReadAdminRoles = hasRolesPlan && Boolean(
+    currentUser?.isSuperuser ||
+    isAdmin ||
+    grantedPermissions.includes('view_roles') ||
+    grantedPermissions.includes('manage_roles')
+  );
+  const canManageRoles = hasRolesPlan && isAdmin && grantedPermissions.includes('manage_roles');
+  // A tenant admin (or anyone granted `create_staff`) adds their own
+  // employees. The server enforces the permission and the plan's seat limit.
+  const canCreateStaff = hasAdminPlan && Boolean(
+    currentUser?.isSuperuser || grantedPermissions.includes('create_staff')
+  );
+  const canEditStaff = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('edit_staff')
+  );
+  const canResetStaffPassword = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('reset_staff_password')
+  );
+  const canDeleteStaff = Boolean(
+    currentUser?.isSuperuser || isAdmin || grantedPermissions.includes('delete_staff')
+  );
+
   // The permission catalogue the server will actually enforce.
   const [permissionModules, setPermissionModules] = useState([]);
+  const permissionLabelMap = useMemo(() => permissionLabels(permissionModules), [permissionModules]);
   useEffect(() => {
+    if (!canReadAdminRoles) return undefined;
     let cancelled = false;
     pullPermissionCatalogue().then((modules) => {
       if (!cancelled && modules) setPermissionModules(modules);
     });
     return () => { cancelled = true; };
-  }, []);
+  }, [canReadAdminRoles]);
 
   // Roles for the user form and the filters -- from the server, so a role
   // added there appears here as-is.
   const [roles, setRoles] = useState([]);
   useEffect(() => {
+    if (!canReadAdminRoles) return undefined;
     let cancelled = false;
     adminSync.pull('roles').then((rows) => {
       if (!cancelled && rows) setRoles(rows);
     });
     return () => { cancelled = true; };
-  }, []);
-
-  // Only `manage_roles` may change per-user permissions; the server enforces
-  // it, the screen just doesn't offer an editor that can only fail.
-  const grantedPermissions = useAppStore((s) => s.permissions) || [];
-  const canManageRoles = grantedPermissions.includes('manage_roles');
-  const permissionLabelMap = useMemo(() => permissionLabels(permissionModules), [permissionModules]);
+  }, [canReadAdminRoles]);
 
   useEffect(() => {
     let cancelled = false;
     setUsersError(false);
+    if (!canReadAdminUsers) {
+      setUsersLoaded(true);
+      if (currentUser) {
+        setUsers([currentUser]);
+        setSelectedUserId((current) => current || currentUser.id || null);
+      }
+      return undefined;
+    }
     adminSync.pull('users').then((rows) => {
       if (cancelled) return;
       setUsersLoaded(true);
-      if (!rows) { setUsersError(true); return; }
+      if (!rows) {
+        if (!isAdmin && currentUser) {
+          setUsers([currentUser]);
+          setSelectedUserId((current) => current || currentUser.id || null);
+          return;
+        }
+        setUsersError(true);
+        return;
+      }
       setUsers(rows);
       setSelectedUserId((current) => current || rows[0]?.id || null);
     });
     return () => { cancelled = true; };
-  }, [usersReloadKey]);
+  }, [usersReloadKey, isAdmin, currentUser]);
 
   // ── State for Filter & Search ────────────────────────────────
   const [searchQuery, setSearchQuery] = useState('');
@@ -392,17 +447,25 @@ export function UsersPage() {
     phone: '',
     roleId: '',
     partyId: '',
+    department: '',
     status: 'Active',
     reportingManagerId: '',
     permissions: [],
+    dateOfBirth: '',
   });
+  // Inline error under the Phone Number field (create + edit modals).
+  const [phoneError, setPhoneError] = useState('');
+  // Inline error under the Email Address field (create + edit modals).
+  const [emailError, setEmailError] = useState('');
   // The role's own permissions, so the modal can save the difference.
   const [rolePermissions, setRolePermissions] = useState([]);
   const [permissionsLoading, setPermissionsLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // ── Password Reset State ─────────────────────────────────────
+  // ── Password Reset & Visibility State ────────────────────────
+  const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [newPassword, setNewPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState(false);
 
   // ── Notification toast ───────────────────────────────────────
@@ -423,10 +486,13 @@ export function UsersPage() {
     return ['All Roles', ...Array.from(set)];
   }, [roles, users]);
 
-  const departmentSuggestions = useMemo(() => {
-    const set = new Set(users.map((u) => u.department).filter(Boolean));
-    return Array.from(set);
-  }, [users]);
+  // Departments already on users, merged with Administration -> Departments
+  // (so a department created before anyone joins it is still offered).
+  const userDepartments = useMemo(
+    () => users.map((u) => u.department).filter(Boolean),
+    [users]
+  );
+  const departmentSuggestions = useDepartmentNames({ includeRoster: false, extra: userDepartments });
 
   const uniqueDepartments = useMemo(() => {
     return ['All Departments', ...departmentSuggestions];
@@ -500,16 +566,21 @@ export function UsersPage() {
 
   const openCreateModal = () => {
     setCreateModalError('');
+    setPhoneError('');
+    setEmailError('');
+    setShowCreatePassword(false);
     setUserForm({
       name: '',
       email: '',
       phone: '+91 ',
       roleId: '',
       partyId: '',
+      department: '',
       status: 'Active',
       reportingManagerId: '',
       password: '',
       permissions: [],
+      dateOfBirth: '',
     });
     setIsCreateModalOpen(true);
   };
@@ -525,6 +596,15 @@ export function UsersPage() {
     if (isSubmitting) return;
     setCreateModalError('');
 
+    const totalAllowed = tenantSubscription?.totalAllowedUsers || 0;
+    const currentSeats = usersLoaded ? stats.active : (tenantSubscription?.activeUsers ?? stats.active);
+    if (totalAllowed > 0 && currentSeats >= totalAllowed) {
+      const msg = `User seat limit reached (${currentSeats}/${totalAllowed}). Upgrade your plan or add extra seats.`;
+      setCreateModalError(msg);
+      showNotification(msg);
+      return;
+    }
+
     if (!userForm.name || !userForm.name.trim()) {
       const msg = 'Full Name is required.';
       setCreateModalError(msg);
@@ -534,6 +614,7 @@ export function UsersPage() {
 
     if (!userForm.email || !userForm.email.trim()) {
       const msg = 'Email Address is required.';
+      setEmailError(msg);
       setCreateModalError(msg);
       showNotification(msg);
       return;
@@ -541,24 +622,29 @@ export function UsersPage() {
 
     const emailRes = validateEmail(userForm.email, true);
     if (!emailRes.isValid) {
+      setEmailError(emailRes.message);
       setCreateModalError(emailRes.message);
       showNotification(emailRes.message);
       return;
     }
+    setEmailError('');
 
     if (!userForm.phone || !userForm.phone.trim() || userForm.phone.trim() === '+91') {
       const msg = 'Phone Number is required.';
+      setPhoneError(msg);
       setCreateModalError(msg);
       showNotification(msg);
       return;
     }
 
-    const phoneRes = validatePhone(userForm.phone);
+    const phoneRes = validatePhone(userForm.phone, true);
     if (!phoneRes.isValid) {
+      setPhoneError(phoneRes.message);
       setCreateModalError(phoneRes.message);
       showNotification(phoneRes.message);
       return;
     }
+    setPhoneError('');
 
     if (!userForm.roleId) {
       const msg = 'Role / Position is required.';
@@ -594,15 +680,19 @@ export function UsersPage() {
       newUser = await adminSync.create('users', {
         name: userForm.name.trim(),
         email: emailRes.cleanValue,
-        phone: userForm.phone ? userForm.phone.trim() : '',
+        phone: phoneRes.cleanValue || userForm.phone.trim(),
         roleId: userForm.roleId,
         partyId: isCustomerRole ? userForm.partyId : undefined,
+        department: (userForm.department || '').trim() || undefined,
         status: userForm.status || 'Active',
         reportingManagerId: !isCustomerRole ? (userForm.reportingManagerId || null) : undefined,
-        // Empty = no password; the server emails an activation link instead.
-        password: userForm.password || undefined,
+        // Password is required in UI so accounts work even when SMTP is not configured.
+        password: userForm.password,
       });
     } catch (err) {
+      const rawEmailErr = err?.payload?.field_errors?.email;
+      const emailErrMsg = Array.isArray(rawEmailErr) ? rawEmailErr[0] : rawEmailErr;
+      if (emailErrMsg) setEmailError(String(emailErrMsg));
       const msg = `User not created — ${describeError(err)}`;
       setCreateModalError(msg);
       showNotification(msg);
@@ -621,6 +711,8 @@ export function UsersPage() {
 
   const openEditModal = (user) => {
     setEditModalError('');
+    setPhoneError('');
+    setEmailError('');
     const target = user || activeUser;
     if (!target) return;
     setUserToModify(target);
@@ -629,12 +721,14 @@ export function UsersPage() {
       email: target.email,
       phone: target.phone,
       roleId: target.roleId || '',
+      department: target.department || '',
       status: target.status,
       // Keep the linked customer: the save sends partyId, and an absent
       // value used to unlink the customer login on every edit.
       partyId: target.partyId || '',
       reportingManagerId: target.reportingManagerId || '',
       permissions: target.permissions || [],
+      dateOfBirth: target.dateOfBirth || '',
     });
     setIsEditModalOpen(true);
   };
@@ -646,40 +740,51 @@ export function UsersPage() {
 
     const emailRes = validateEmail(userForm.email, true);
     if (!emailRes.isValid) {
+      setEmailError(emailRes.message);
       setEditModalError(emailRes.message);
       showNotification(emailRes.message);
       return;
     }
+    setEmailError('');
 
-    if (userForm.phone && userForm.phone.trim() !== '+91') {
-      const phoneRes = validatePhone(userForm.phone);
-      if (!phoneRes.isValid) {
-        setEditModalError(phoneRes.message);
-        showNotification(phoneRes.message);
-        return;
-      }
+    const editPhone = validatePhone(userForm.phone);
+    if (!editPhone.isValid) {
+      setPhoneError(editPhone.message);
+      setEditModalError(editPhone.message);
+      showNotification(editPhone.message);
+      return;
     }
+    setPhoneError('');
 
     const updates = {
       name: userForm.name.trim(),
       email: emailRes.cleanValue,
-      phone: userForm.phone ? userForm.phone.trim() : '',
+      phone: editPhone.cleanValue || '',
       roleId: userForm.roleId,
       partyId: userForm.partyId || null,
+      department: (userForm.department || '').trim(),
       status: userForm.status,
       reportingManagerId: userForm.reportingManagerId || null,
+      dateOfBirth: userForm.dateOfBirth || null,
     };
     setIsSubmitting(true);
     try {
       const saved = await adminSync.update('users', userToModify.id, updates);
       if (saved) setUsers((prev) => prev.map((u) => (u.id === saved.id ? saved : u)));
+      useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
+        try {
+          localStorage.setItem('evenmore_perms_updated_at', String(Date.now()));
+        } catch {}
       }
       setIsEditModalOpen(false);
       setEditModalError('');
       showNotification(`User details updated for "${saved?.name || userForm.name}"!`);
     } catch (err) {
+      const rawEmailErr = err?.payload?.field_errors?.email;
+      const emailErrMsg = Array.isArray(rawEmailErr) ? rawEmailErr[0] : rawEmailErr;
+      if (emailErrMsg) setEmailError(String(emailErrMsg));
       const msg = `Change not saved — ${describeError(err)}`;
       setEditModalError(msg);
       showNotification(msg);
@@ -698,6 +803,7 @@ export function UsersPage() {
         setUsers((prev) =>
           prev.map((u) => (u.id === target.id ? (saved?.id ? saved : { ...u, status: newStatus }) : u))
         );
+        useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
         showNotification(`User "${target.name}" is now marked as ${newStatus}.`);
       })
       .catch((err) => showNotification(`Status not saved — ${describeError(err)}`));
@@ -720,6 +826,7 @@ export function UsersPage() {
       return;
     }
     setUsers((prev) => prev.filter((u) => u.id !== userToModify.id));
+    useCrmStore.getState().refreshTeamRoster?.().catch(() => {});
     if (selectedUserId === userToModify.id) {
       const remaining = users.filter((u) => u.id !== userToModify.id);
       if (remaining.length > 0) setSelectedUserId(remaining[0].id);
@@ -732,6 +839,7 @@ export function UsersPage() {
     if (!target) return;
     setUserToModify(target);
     setNewPassword('');
+    setShowResetPassword(false);
     setPasswordSuccess(false);
     setIsResetPasswordModalOpen(true);
   };
@@ -784,6 +892,9 @@ export function UsersPage() {
       setIsPermissionsModalOpen(false);
       if (typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('evenmore:permissions-updated'));
+        try {
+          localStorage.setItem('evenmore_perms_updated_at', String(Date.now()));
+        } catch {}
       }
       showNotification(`Permissions saved for "${userToModify.name}" (${effective.length} effective).`);
     } catch (err) {
@@ -794,17 +905,18 @@ export function UsersPage() {
   };
 
   return (
-    <div className="min-h-screen text-slate-800 space-y-6" style={{ color: 'var(--text)' }}>
+    <div className="space-y-4" style={{ color: 'var(--text)' }}>
       {/* ── Toast Notification ─────────────────────────────────── */}
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[100] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
+      {toastMessage && createPortal(
+        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           {String(toastMessage).toLowerCase().includes('not') || String(toastMessage).toLowerCase().includes('failed') || String(toastMessage).toLowerCase().includes('required') || String(toastMessage).toLowerCase().includes('must') ? (
             <AlertTriangle size={18} className="text-rose-400 shrink-0" />
           ) : (
             <CheckCircle2 size={18} className="text-emerald-400 shrink-0" />
           )}
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ── Breadcrumb & Page Header ───────────────────────────── */}
@@ -815,23 +927,40 @@ export function UsersPage() {
               Dashboard
             </Link>
             <span>&gt;</span>
-            <span className="text-slate-700 font-medium">Users</span>
+            <span className="text-slate-700 font-medium">{isAdmin ? 'Users' : 'Staff Details'}</span>
           </div>
-          <h1 className="text-2xl font-bold text-[#0f172a] tracking-tight">Manage Users</h1>
+          <h1 className="text-2xl font-bold text-[#0f172a] tracking-tight">
+            {isAdmin ? 'Manage Users' : 'Staff Details'}
+          </h1>
           <p className="text-xs md:text-sm text-slate-500 mt-0.5">
-            View, manage and assign roles to your team members.
+            {isAdmin
+              ? 'View, manage and assign roles to your team members.'
+              : 'View staff profiles and contact details.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 sm:shrink-0">
-          <AdministrationGuideButton entity="user" />
-        <button
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 bg-primary hover:bg-primary-dark text-white font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs hover:shadow transition-all duration-150 active:scale-[0.99] cursor-pointer"
-        >
-          <Plus size={16} strokeWidth={2.4} />
-          <span>Create User</span>
-        </button>
+          {isAdmin && <AdministrationGuideButton entity="user" />}
+          {canCreateStaff && !usersError && (() => {
+            const totalAllowed = tenantSubscription?.totalAllowedUsers || 0;
+            const currentSeats = usersLoaded ? stats.active : (tenantSubscription?.activeUsers ?? stats.active);
+            const seatLimitReached = totalAllowed > 0 && currentSeats >= totalAllowed;
+            return (
+              <button
+                onClick={openCreateModal}
+                disabled={seatLimitReached}
+                title={seatLimitReached ? `User seat limit reached (${currentSeats}/${totalAllowed}). Upgrade plan or add extra seats.` : 'Create User'}
+                className={`inline-flex items-center justify-center gap-2 font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs transition-all duration-150 ${
+                  seatLimitReached
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : 'bg-primary hover:bg-primary-dark text-white hover:shadow active:scale-[0.99] cursor-pointer'
+                }`}
+              >
+                <Plus size={16} strokeWidth={2.4} />
+                <span>{seatLimitReached ? `Seat Limit Reached (${currentSeats}/${totalAllowed})` : 'Create User'}</span>
+              </button>
+            );
+          })()}
         </div>
       </div>
 
@@ -839,15 +968,46 @@ export function UsersPage() {
       <InfoBanner
         storageKey="adminUsersInfoBannerV1"
         title="Why use User Management?"
-        text="Create user accounts, assign roles and manage active or inactive status. Keep team details up to date so each person has the right access for their responsibilities."
+        text={
+          canCreateStaff
+            ? 'Create user accounts, assign roles and manage active or inactive status. Keep team details up to date so each person has the right access for their responsibilities.'
+            : 'View team members, assign roles and manage active or inactive status. Ask an administrator to add new employees.'
+        }
       />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <KpiCard label="Total Users" value={stats.total} icon={Users} tone="blue" loading={!usersLoaded} />
-        <KpiCard label="Active Users" value={stats.active} icon={UserCheck} tone="emerald" loading={!usersLoaded} />
-        <KpiCard label="Inactive Users" value={stats.inactive} icon={UserX} tone="rose" loading={!usersLoaded} />
-        <KpiCard label="Administrators" value={stats.admins} icon={Shield} tone="purple" loading={!usersLoaded} />
+        <KpiCard label={stats.active === 1 ? 'Active User' : 'Active Users'} value={stats.active} icon={UserCheck} tone="emerald" loading={!usersLoaded} />
+        <KpiCard label={stats.inactive === 1 ? 'Inactive User' : 'Inactive Users'} value={stats.inactive} icon={UserX} tone="rose" loading={!usersLoaded} />
+        <KpiCard label={stats.admins === 1 ? 'Administrator' : 'Administrators'} value={stats.admins} icon={Shield} tone="purple" loading={!usersLoaded} />
       </div>
+
+      {tenantSubscription && tenantSubscription.totalAllowedUsers > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 rounded-xl bg-soft border border-border text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-text">
+              {/* The live list once loaded: the session's count is a login-time
+                  snapshot and goes stale as users are added or deactivated. */}
+              Plan Staff Seats: {usersLoaded ? stats.active : (tenantSubscription.activeUsers ?? stats.active)} / {tenantSubscription.totalAllowedUsers}
+            </span>
+            <span className="text-muted">
+              ({tenantSubscription.maxUsers} included
+              {tenantSubscription.extraUsers > 0 ? ` + ${tenantSubscription.extraUsers} extra` : ''})
+            </span>
+          </div>
+          <div className="font-semibold text-primary">
+            {(() => {
+              const cur = tenantSubscription.currency || 'INR';
+              const sym = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' }[cur] || `${cur} `;
+              return tenantSubscription.extraUsersMonthlyCost > 0
+                ? `Extra Staff Payment: +${sym}${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
+                : tenantSubscription.pricePerExtraUser > 0
+                ? `Additional staff: ${sym}${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
+                : '';
+            })()}
+          </div>
+        </div>
+      )}
 
       {/* ── Search & Filter Bar ────────────────────────────────── */}
       <div className="bg-white border border-slate-200 rounded-2xl p-3 shadow-xs flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-3">
@@ -880,7 +1040,7 @@ export function UsersPage() {
                 setSelectedRole(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {uniqueRoles.map((r) => (
                 <option key={r} value={r}>
@@ -888,7 +1048,6 @@ export function UsersPage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Department Dropdown */}
@@ -899,7 +1058,7 @@ export function UsersPage() {
                 setSelectedDepartment(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               {uniqueDepartments.map((d) => (
                 <option key={d} value={d}>
@@ -907,7 +1066,6 @@ export function UsersPage() {
                 </option>
               ))}
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Status Dropdown */}
@@ -918,13 +1076,12 @@ export function UsersPage() {
                 setSelectedStatus(e.target.value);
                 setCurrentPage(1);
               }}
-              className="w-full appearance-none bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-8 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
+              className="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="All Status">All Status</option>
               <option value="Active">Active</option>
               <option value="Inactive">Inactive</option>
             </select>
-            <ChevronDown size={14} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
           </div>
 
           {/* Reset Button */}
@@ -980,7 +1137,7 @@ export function UsersPage() {
             <div className="bg-white border border-rose-200 rounded-2xl p-12 text-center" role="alert">
               <UserX size={44} className="mx-auto text-rose-300 mb-3" />
               <h3 className="text-base font-bold text-slate-700">Users could not be loaded</h3>
-              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">The server did not answer. Check your connection and try again.</p>
+              <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">Could not load users. Check your permissions or connection and try again.</p>
               <button
                 type="button"
                 onClick={() => { setUsersLoaded(false); setUsersReloadKey((k) => k + 1); }}
@@ -1046,7 +1203,7 @@ export function UsersPage() {
           )}
 
           {/* ── Footer / Pagination ─────────────────────────────── */}
-          <div className="bg-white border border-slate-200 rounded-2xl">
+          <div className="bg-card border border-border rounded-2xl px-3">
             <Pagination
               total={filteredUsers.length}
               page={currentPage}
@@ -1117,6 +1274,12 @@ export function UsersPage() {
                 <Calendar size={14} className="text-slate-400 flex-shrink-0" />
                 <span>Joined {joinedOn(activeUser)}</span>
               </div>
+              {activeUser.dateOfBirth && (
+                <div className="flex items-center gap-2.5">
+                  <Calendar size={14} className="text-slate-400 flex-shrink-0" />
+                  <span>Birthday {formatDisplayDate(activeUser.dateOfBirth)}</span>
+                </div>
+              )}
               <div className="flex items-center gap-2.5">
                 <Clock size={14} className="text-slate-400 flex-shrink-0" />
                 <span>Last Login {formatDisplayDateTime(activeUser.lastLogin, 'Never')}</span>
@@ -1199,7 +1362,9 @@ export function UsersPage() {
             </div>
 
             {/* Action Buttons */}
+            {(canEditStaff || canResetStaffPassword || canDeleteStaff) && (
             <div className="space-y-2 pt-2 border-t border-slate-100 mt-auto">
+              {canEditStaff && (
               <button
                 onClick={() => openEditModal(activeUser)}
                 className="w-full py-2 px-3 bg-[#1f6bff] hover:bg-blue-700 text-white rounded-xl text-xs font-semibold flex items-center justify-center gap-2 shadow-xs transition-colors"
@@ -1207,7 +1372,9 @@ export function UsersPage() {
                 <Edit2 size={14} />
                 <span>Edit User</span>
               </button>
+              )}
 
+              {canResetStaffPassword && (
               <button
                 onClick={() => openResetPasswordModal(activeUser)}
                 className="w-full py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1215,7 +1382,9 @@ export function UsersPage() {
                 <KeyRound size={14} className="text-slate-500" />
                 <span>Reset Password</span>
               </button>
+              )}
 
+              {canEditStaff && (
               <button
                 onClick={() => handleToggleStatus(activeUser)}
                 className="w-full py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1232,7 +1401,9 @@ export function UsersPage() {
                   </>
                 )}
               </button>
+              )}
 
+              {canDeleteStaff && (
               <button
                 onClick={() => openDeleteModal(activeUser)}
                 className="w-full py-2 px-3 bg-rose-50/60 hover:bg-rose-100/80 border border-rose-200 text-rose-600 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
@@ -1240,7 +1411,9 @@ export function UsersPage() {
                 <Trash2 size={14} />
                 <span>Delete User</span>
               </button>
+              )}
             </div>
+            )}
           </aside>
         )}
       </div>
@@ -1266,7 +1439,7 @@ export function UsersPage() {
               </button>
             </div>
 
-            <form ref={createFormRef} onSubmit={handleCreateSubmit} noValidate className="space-y-4 mt-4 text-xs">
+            <form ref={createFormRef} onSubmit={handleCreateSubmit} autoComplete="off" noValidate className="space-y-4 mt-4 text-xs">
               {createModalError && (
                 <div role="alert" data-form-error className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center justify-between gap-2 animate-in fade-in duration-150">
                   <div className="flex items-center gap-2">
@@ -1299,12 +1472,24 @@ export function UsersPage() {
                   <label className="block font-semibold text-slate-700 mb-1">Email Address *</label>
                   <input
                     type="email"
+                    name="new_user_email"
+                    autoComplete="off"
                     required
-                    placeholder="ramesh@yourcompany.com"
+                    placeholder="xyz@gmail.com"
                     value={userForm.email}
-                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value });
+                      if (emailError) setEmailError('');
+                    }}
+                    aria-invalid={emailError ? 'true' : undefined}
+                    aria-describedby={emailError ? 'create-user-email-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 ${emailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-200 focus:ring-blue-500'}`}
                   />
+                  {emailError && (
+                    <p id="create-user-email-error" className="mt-1 text-[11px] font-semibold text-rose-600">
+                      {emailError}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1316,7 +1501,33 @@ export function UsersPage() {
                     required
                     placeholder="+91 98765 43210"
                     value={userForm.phone}
-                    onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, phone: e.target.value });
+                      if (phoneError) setPhoneError('');
+                    }}
+                    onBlur={() => {
+                      const res = validatePhone(userForm.phone, true);
+                      setPhoneError(res.isValid ? '' : res.message);
+                    }}
+                    aria-invalid={phoneError ? 'true' : undefined}
+                    aria-describedby={phoneError ? 'create-user-phone-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${phoneError ? 'border-rose-400' : 'border-slate-200'}`}
+                  />
+                  {phoneError && (
+                    <p id="create-user-phone-error" className="mt-1 text-[11px] font-semibold text-rose-600" role="alert">
+                      {phoneError}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="create-user-department" className="block font-semibold text-slate-700 mb-1">Department</label>
+                  <DepartmentSelect
+                    id="create-user-department"
+                    value={userForm.department || ''}
+                    onChange={(department) => setUserForm((f) => ({ ...f, department }))}
+                    placeholder="No department"
+                    extraOptions={departmentSuggestions}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
                 </div>
@@ -1384,14 +1595,26 @@ export function UsersPage() {
                   Password <span className="text-rose-500">*</span> <span className="font-normal text-slate-400">(enter password or click Generate)</span>
                 </label>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter or generate password"
-                    value={userForm.password || ''}
-                    onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-xs"
-                  />
+                  <div className="relative flex-1">
+                    <input
+                      type={showCreatePassword ? 'text' : 'password'}
+                      name="new_user_password"
+                      autoComplete="new-password"
+                      required
+                      placeholder="Password"
+                      value={userForm.password || ''}
+                      onChange={(e) => setUserForm({ ...userForm, password: e.target.value })}
+                      className="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCreatePassword((prev) => !prev)}
+                      aria-label={showCreatePassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showCreatePassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1511,9 +1734,19 @@ export function UsersPage() {
                     type="email"
                     required
                     value={userForm.email}
-                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value });
+                      if (emailError) setEmailError('');
+                    }}
+                    aria-invalid={emailError ? 'true' : undefined}
+                    aria-describedby={emailError ? 'edit-user-email-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 ${emailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-200 focus:ring-blue-500'}`}
                   />
+                  {emailError && (
+                    <p id="edit-user-email-error" className="mt-1 text-[11px] font-semibold text-rose-600">
+                      {emailError}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1521,9 +1754,48 @@ export function UsersPage() {
                   <input
                     type="text"
                     value={userForm.phone}
-                    onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })}
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, phone: e.target.value });
+                      if (phoneError) setPhoneError('');
+                    }}
+                    onBlur={() => {
+                      const res = validatePhone(userForm.phone);
+                      setPhoneError(res.isValid ? '' : res.message);
+                    }}
+                    aria-invalid={phoneError ? 'true' : undefined}
+                    aria-describedby={phoneError ? 'edit-user-phone-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 ${phoneError ? 'border-rose-400' : 'border-slate-200'}`}
+                  />
+                  {phoneError && (
+                    <p id="edit-user-phone-error" className="mt-1 text-[11px] font-semibold text-rose-600" role="alert">
+                      {phoneError}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label htmlFor="edit-user-department" className="block font-semibold text-slate-700 mb-1">Department</label>
+                  <DepartmentSelect
+                    id="edit-user-department"
+                    value={userForm.department || ''}
+                    onChange={(department) => setUserForm((f) => ({ ...f, department }))}
+                    placeholder="No department"
+                    extraOptions={departmentSuggestions}
                     className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
                   />
+                </div>
+
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date of Birth</label>
+                  <input
+                    type="date"
+                    value={userForm.dateOfBirth || ''}
+                    onChange={(e) => setUserForm({ ...userForm, dateOfBirth: e.target.value })}
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <p className="text-[11px] text-slate-400 mt-1">
+                    Used for birthday greetings (month & day match each year).
+                  </p>
                 </div>
 
                 <RoleSelect
@@ -1720,7 +1992,7 @@ export function UsersPage() {
               </button>
             </div>
 
-            <form onSubmit={handlePasswordResetSubmit} className="space-y-4 mt-4 text-xs">
+            <form onSubmit={handlePasswordResetSubmit} autoComplete="off" className="space-y-4 mt-4 text-xs">
               <p className="text-slate-600">
                 Set a new temporary password for{' '}
                 <strong className="text-slate-900">{userToModify.name}</strong> ({userToModify.email}).
@@ -1729,13 +2001,26 @@ export function UsersPage() {
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">New Temporary Password</label>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    className="flex-1 p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
-                  />
+                  <div className="relative flex-1">
+                    <input
+                      type={showResetPassword ? 'text' : 'password'}
+                      name="reset_temp_password"
+                      autoComplete="new-password"
+                      required
+                      placeholder="Password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      className="w-full p-2.5 pr-9 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowResetPassword((prev) => !prev)}
+                      aria-label={showResetPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showResetPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>

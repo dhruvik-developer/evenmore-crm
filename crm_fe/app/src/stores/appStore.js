@@ -2,28 +2,41 @@ import { create } from "zustand";
 import { lazyStoreForKeys } from "../services/lazyModules";
 import { hrmsSync } from "../services/hrmsSync";
 import * as hrmsApi from "../services/hrmsSync";
+import { hasPlanFeature } from "../utils/navAccess";
 
 /** Local placeholder id for an optimistic row, replaced by the server's. */
 function tempId(prefix) {
   return `${prefix}-local-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
 }
 const THEME_KEY = "evenmore_theme";
+const VALID_THEMES = new Set(["light", "dark", "midnight", "emerald"]);
 
 function applyThemeAttributes(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  if (theme !== "light") {
+  const safeTheme = VALID_THEMES.has(theme) ? theme : "light";
+  document.documentElement.setAttribute("data-theme", safeTheme);
+  if (safeTheme !== "light") {
     document.documentElement.classList.add("dark");
   } else {
     document.documentElement.classList.remove("dark");
   }
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+  if (metaTheme) {
+    metaTheme.setAttribute("content", safeTheme === "light" ? "#10284d" : "#0f172a");
+  }
 }
 
 function loadTheme() {
+  let theme = "light";
   try {
-    localStorage.setItem(THEME_KEY, "light");
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved && VALID_THEMES.has(saved)) {
+      theme = saved;
+    } else {
+      localStorage.setItem(THEME_KEY, "light");
+    }
   } catch {}
-  applyThemeAttributes("light");
-  return "light";
+  applyThemeAttributes(theme);
+  return theme;
 }
 
 /**
@@ -40,11 +53,28 @@ const useAppStoreBase = create((set) => ({
   // Theme state
   theme: loadTheme(),
   setTheme: (theme) => {
+    const safeTheme = VALID_THEMES.has(theme) ? theme : "light";
     try {
-      localStorage.setItem(THEME_KEY, theme);
-      applyThemeAttributes(theme);
+      localStorage.setItem(THEME_KEY, safeTheme);
+      applyThemeAttributes(safeTheme);
+      if (typeof BroadcastChannel !== 'undefined') {
+        new BroadcastChannel('evenmore_theme').postMessage({ theme: safeTheme });
+      }
     } catch {}
-    set({ theme });
+    set({ theme: safeTheme });
+  },
+  toggleTheme: () => {
+    set((s) => {
+      const next = s.theme === "light" ? "dark" : "light";
+      try {
+        localStorage.setItem(THEME_KEY, next);
+        applyThemeAttributes(next);
+        if (typeof BroadcastChannel !== 'undefined') {
+          new BroadcastChannel('evenmore_theme').postMessage({ theme: next });
+        }
+      } catch {}
+      return { theme: next };
+    });
   },
 
   // Layout & Global App State
@@ -57,11 +87,27 @@ const useAppStoreBase = create((set) => ({
   // rather than on a role label.
   permissions: [],
   setPermissions: (permissions) => set({ permissions: permissions || [] }),
+  // Active tenant subscription plan features ({ [featureKey]: boolean }).
+  planFeatures: null,
+  setPlanFeatures: (planFeatures) => set({ planFeatures: planFeatures || null }),
+  // Active tenant subscription status, remaining days, extra time, and pending renewal.
+  tenantSubscription: null,
+  setTenantSubscription: (tenantSubscription) => set({ tenantSubscription: tenantSubscription || null }),
+  // Integration provider keys subscribed for the active tenant (["*"] for all, or []).
+  allowedIntegrations: null,
+  setAllowedIntegrations: (allowedIntegrations) =>
+    set({ allowedIntegrations: allowedIntegrations ?? null }),
   hasPermission: (code) => {
     if (!code) return true;
-    const user = useAppStore.getState().currentUser;
-    if (user?.isSuperuser || user?.isAdmin) return true;
-    const granted = useAppStore.getState().permissions || [];
+    const state = useAppStore.getState();
+    const user = state.currentUser;
+    if (user?.isSuperuser) return true;
+    const isPlanExpired = Boolean(state.tenantSubscription?.isExpired);
+    if (isPlanExpired && !/^(view_|read_|export_|download_|print_)/.test(String(code))) {
+      return false;
+    }
+    if (user?.isAdmin) return true;
+    const granted = state.permissions || [];
     return granted.includes(code);
   },
   globalSearch: "",
@@ -115,13 +161,16 @@ const useAppStoreBase = create((set) => ({
       // else comes back 403. Leave rows are scoped to the caller on the server,
       // so a self-service employee still gets their own.
       const granted = state.permissions || [];
+      const planFeatures = state.planFeatures;
       const holds = (codes) => codes.some((code) => granted.includes(code));
       const staff = holds(["view_staff"]);
-      const leave = holds(["apply_leave", "approve_leave"]);
+      const attendanceEnabled = hasPlanFeature("hrms_attendance", planFeatures);
+      const leaveEnabled = hasPlanFeature("hrms_leave", planFeatures);
+      const leave = leaveEnabled && holds(["apply_leave", "approve_leave"]);
       const keys = [
         staff && "employees",
         staff && "candidates",
-        holds(["view_team_attendance"]) && "attendance",
+        attendanceEnabled && holds(["view_team_attendance"]) && "attendance",
         leave && "leaves",
         leave && "leaveEncashments",
         leave && "compOffs",
@@ -500,3 +549,19 @@ export const useAppStore = lazyStoreForKeys(
 hrmsApi.registerEntityGetters({
   getEmployees: () => useAppStoreBase.getState().employees,
 });
+
+// ── Cross-tab theme sync (P3) ──
+// When another tab changes the theme, this tab applies it too so all open
+// windows stay in sync without a reload.
+if (typeof BroadcastChannel !== 'undefined') {
+  try {
+    const themeChannel = new BroadcastChannel('evenmore_theme');
+    themeChannel.onmessage = (event) => {
+      const { theme } = event.data || {};
+      if (theme && VALID_THEMES.has(theme) && theme !== useAppStoreBase.getState().theme) {
+        applyThemeAttributes(theme);
+        useAppStoreBase.setState({ theme });
+      }
+    };
+  } catch {}
+}

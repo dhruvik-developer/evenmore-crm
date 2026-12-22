@@ -180,8 +180,8 @@ class DocumentLine(TenantModel):
             if weight:
                 self.unit_weight = weight
         if hasattr(self, "specification") and not self.specification:
-            from apps.inventory.views import format_item_spec
-            self.specification = format_item_spec(item)
+            spec = getattr(item, "description", None) or ""
+            self.specification = spec
         if hasattr(self, "line_kind") and not self.line_kind:
             item_type = getattr(item, "item_type", None)
             if not item_type and getattr(item, "category", None) and getattr(item.category, "item_type", None):

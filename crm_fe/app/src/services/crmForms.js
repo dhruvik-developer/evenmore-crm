@@ -21,17 +21,28 @@ export function activeFormStorageKey(kind = LEAD_FORM) {
   return kind === META_LEAD_FORM ? 'activeMetaLeadFormId' : 'activeLeadFormId';
 }
 
+/**
+ * At most one lead form of a kind is active. Which one:
+ *  1. the form the builder last activated (per-tab storage), unless that form
+ *     was explicitly switched off since;
+ *  2. otherwise the first form explicitly flagged `isActive: true` — so a form
+ *     just created Active wins over the previously active one;
+ *  3. otherwise, only for legacy rows that carry no flag at all, the first
+ *     form (the behaviour before the Active toggle existed).
+ * A list whose forms are all explicitly inactive stays all-inactive: a new
+ * form created Inactive is never silently switched on.
+ */
 export function normalizeLeadForms(forms, kind = LEAD_FORM) {
   if (!Array.isArray(forms) || forms.length === 0) return forms || [];
   const activeId = getActiveFormId(activeFormStorageKey(kind));
   let activeIndex = -1;
   if (activeId) {
-    activeIndex = forms.findIndex((f) => String(f.id) === String(activeId));
+    activeIndex = forms.findIndex((f) => String(f.id) === String(activeId) && f.isActive !== false);
   }
   if (activeIndex === -1) {
     activeIndex = forms.findIndex((f) => f.isActive === true);
   }
-  if (activeIndex === -1 && forms.length > 0) {
+  if (activeIndex === -1 && forms.every((f) => typeof f.isActive !== 'boolean')) {
     activeIndex = 0;
   }
 

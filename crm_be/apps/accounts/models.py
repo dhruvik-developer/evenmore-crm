@@ -109,10 +109,63 @@ class Role(TenantModel):
     def __str__(self):
         return f"{self.name} ({self.code})"
 
-    def permission_ids(self):
-        return set(
+    def permission_ids(self, *, plan_scoped=True):
+        raw = set(
             RolePermission.objects.filter(role=self).values_list("permission_id", flat=True)
         )
+        if plan_scoped and self.client_id:
+            from .plans import plan_allowed_permission_ids
+
+            raw &= plan_allowed_permission_ids(self.client_id)
+        return raw
+
+
+class Department(TenantModel):
+    """A tenant's department list (Administration -> Departments).
+
+    ``User.department`` and the CRM task ``department`` columns stay plain text
+    for compatibility (hrms, chat and stage automation match on the name);
+    this table is the managed list those pickers offer, so a department can
+    exist before anyone is assigned to it.
+    """
+
+    name = models.TextField()
+    description = models.TextField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "departments"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uq_departments_name",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+def ensure_department(client_id, name, user=None):
+    """Make sure ``name`` is in the tenant's department list (case-insensitive).
+
+    Called wherever a free-text department is saved so the managed list never
+    falls behind the values actually in use. Returns the Department or None.
+    """
+    name = (name or "").strip()
+    if not client_id or not name or name.lower() == "any":
+        return None
+    existing = Department.objects.filter(
+        client_id=client_id, name__iexact=name, deleted_at__isnull=True
+    ).first()
+    if existing is not None:
+        return existing
+    actor = user if getattr(user, "is_authenticated", False) else None
+    return Department.objects.create(
+        client_id=client_id, name=name, created_by=actor, updated_by=actor
+    )
 
 
 class RolePermission(models.Model):
@@ -209,6 +262,8 @@ class User(AbstractBaseUser, PermissionsMixin, AuditedModel):
     )
     status = models.TextField(choices=STATUSES, default="Active")
     joined_date = models.DateField(null=True, blank=True)
+    date_of_birth = models.DateField(null=True, blank=True)
+    greeting_opt_out = models.BooleanField(default=False)
     last_login_at = models.DateTimeField(null=True, blank=True)
     failed_login_count = models.IntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
@@ -252,9 +307,18 @@ class User(AbstractBaseUser, PermissionsMixin, AuditedModel):
 
     # -- permissions -------------------------------------------------------
     def effective_permissions(self):
-        """Role grants union user grants minus user denies (db.md §2.2)."""
-        if self.is_superuser or (self.role and self.role.code in ("AD", "FC")):
+        """Role grants union user grants minus user denies, scoped to tenant plan."""
+        from .plans import plan_allowed_permission_ids
+
+        if self.is_superuser:
             return set(Permission.objects.values_list("id", flat=True))
+        plan_allowed = (
+            plan_allowed_permission_ids(self.client_id)
+            if self.client_id
+            else set(Permission.objects.values_list("id", flat=True))
+        )
+        if self.role and self.role.code in ("AD", "FC"):
+            return plan_allowed
         granted = set()
         if self.role_id and getattr(self.role, "is_active", True):
             granted |= set(
@@ -270,7 +334,7 @@ class User(AbstractBaseUser, PermissionsMixin, AuditedModel):
                 granted.add(permission_id)
             else:
                 granted.discard(permission_id)
-        return granted
+        return granted & plan_allowed
     @property
     def display_role(self):
         return self.role.name if self.role_id else None
@@ -405,10 +469,12 @@ class Plan(UUIDModel):
     price_yearly = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     currency = models.CharField(max_length=3, default="INR")
     max_users = models.PositiveIntegerField(default=5)
+    price_per_extra_user = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     max_leads = models.PositiveIntegerField(default=1000)
     max_storage_mb = models.PositiveIntegerField(default=1024)
     features = models.JSONField(default=dict, blank=True)
     feature_prices = models.JSONField(default=dict, blank=True)
+    allowed_integrations = models.JSONField(default=list, blank=True)
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -444,12 +510,53 @@ class Subscription(UUIDModel):
     trial_ends_at = models.DateTimeField(null=True, blank=True)
     current_period_start = models.DateTimeField(default=timezone.now)
     current_period_end = models.DateTimeField(null=True, blank=True)
+    extra_time_until = models.DateTimeField(null=True, blank=True)
+    extra_time_note = models.TextField(blank=True, default="")
+    extra_users = models.PositiveIntegerField(default=0)
+    extra_features = models.JSONField(default=dict, blank=True)
+    allowed_integrations = models.JSONField(default=list, blank=True)
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = "saas_subscriptions"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.client.name} -> {self.plan.name} ({self.status})"
+
+
+class PlanRenewalRequest(UUIDModel):
+    STATUSES = [
+        ("pending", "Pending"),
+        ("approved", "Approved"),
+        ("rejected", "Rejected"),
+        ("cancelled", "Cancelled"),
+    ]
+
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="renewal_requests")
+    subscription = models.ForeignKey(
+        Subscription, on_delete=models.SET_NULL, null=True, blank=True, related_name="renewal_requests"
+    )
+    plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name="renewal_requests")
+    requested_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="submitted_renewal_requests"
+    )
+    billing_cycle = models.TextField(choices=Subscription.BILLING_CYCLES, default="monthly")
+    duration_days = models.PositiveIntegerField(null=True, blank=True)
+    status = models.TextField(choices=STATUSES, default="pending")
+    tenant_notes = models.TextField(blank=True, default="")
+    admin_notes = models.TextField(blank=True, default="")
+    reviewed_by = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="reviewed_renewal_requests"
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "saas_plan_renewal_requests"
         ordering = ["-created_at"]
 
     def __str__(self):

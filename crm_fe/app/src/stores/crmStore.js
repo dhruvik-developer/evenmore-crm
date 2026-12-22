@@ -13,7 +13,7 @@
 import { create } from 'zustand';
 import { lazyStore, sessionCan } from '../services/lazyModules';
 import { useAppStore } from './appStore';
-import { canOpenPath } from '../utils/navAccess';
+import { canOpenPath, isFeatureEnabled } from '../utils/navAccess';
 import {
   crmSync,
   CRM_PULL_ORDER,
@@ -21,6 +21,7 @@ import {
   pullLeadStats,
   convertLead as convertLeadRequest,
   markLeadsLost as markLeadsLostRequest,
+  reopenLead as reopenLeadRequest,
   setLeadPinned,
   completeTask as completeTaskRequest,
   bulkDeleteLeads,
@@ -42,10 +43,18 @@ const CRM_KEY_PERMISSIONS = {
   tasks: null,
   masterTasks: '/crm/leads/tasks-master',
   stageTasks: '/crm/leads/stage-tasks',
-  taskAllocations: null,
-  forms: null,
-  projects: null,
-  contracts: null,
+  taskAllocations: '/crm/tasks/allocation',
+  userAllocations: '/crm/user-allocation',
+  forms: '/crm/leads/forms',
+  projects: '/crm/projects',
+  contracts: '/crm/contracts',
+  contractTemplates: '/crm/contracts',
+};
+
+const CRM_KEY_FEATURES = {
+  leads: '/crm/leads',
+  deals: '/crm/deals',
+  tasks: '/crm/tasks',
 };
 
 const EMPTY = {
@@ -64,7 +73,15 @@ const EMPTY = {
   forms: [],
   projects: [],
   contracts: [],
+  contractTemplates: [],
 };
+
+function canSeeAllCrmTasks() {
+  const { currentUser: user, permissions } = useAppStore.getState();
+  if (user?.isSuperuser || user?.is_superuser) return true;
+  const perms = permissions || [];
+  return perms.includes('*') || perms.includes('view_all_crm_tasks');
+}
 
 /** Local placeholder id for an optimistic row, replaced by the server's. */
 function tempId(prefix) {
@@ -105,13 +122,24 @@ const useCrmStoreBase = create((set, get) => ({
 
     set((s) => ({ status: { ...s.status, loading: true, error: null } }));
     try {
-      const permissions = useAppStore.getState().permissions || [];
+      const { permissions = [], currentUser = null, planFeatures = null } = useAppStore.getState();
       const keysToPull = CRM_PULL_ORDER.filter((key) => {
         const path = CRM_KEY_PERMISSIONS[key];
-        return !path || canOpenPath(path, permissions);
+        if (path) return canOpenPath(path, permissions, currentUser, planFeatures);
+        const featurePath = CRM_KEY_FEATURES[key];
+        return !featurePath || isFeatureEnabled(featurePath, planFeatures);
       });
-      const canSeeLeads = canOpenPath('/crm/leads', permissions);
-      const canSeeRoster = sessionCan(['view_task', 'view_pms']);
+      const canSeeLeads = canOpenPath('/crm/leads', permissions, currentUser, planFeatures);
+      const canSeeRoster = sessionCan([
+        'view_lead',
+        'create_lead',
+        'manage_deals',
+        'view_task',
+        'view_pms',
+        'view_user_locations',
+        'edit_user_locations',
+        'view_staff',
+      ]);
 
       const [collections, roster, stats] = await Promise.all([
         keysToPull.length ? crmSync.pullMany(keysToPull) : Promise.resolve({}),
@@ -144,6 +172,23 @@ const useCrmStoreBase = create((set, get) => ({
     return rows;
   },
 
+  /** Re-read the CRM team roster so employee detail edits appear immediately. */
+  refreshTeamRoster: async () => {
+    if (!isBackendEnabled()) return null;
+    try {
+      const roster = await pullTeamRoster();
+      if (roster) {
+        set({
+          roster: roster.roster || {},
+          teamMembers: roster.members || [],
+        });
+      }
+      return roster;
+    } catch {
+      return null;
+    }
+  },
+
   /**
    * Generic create/update/delete. Every entity in `CRM_RESOURCES` gets the same
    * three verbs, so the pages below call `createRecord('leads', …)` rather than
@@ -169,35 +214,53 @@ const useCrmStoreBase = create((set, get) => ({
   },
 
   updateRecord: async (key, id, updates) => {
-    const previous = (get()[key] || []).find((r) => r.id === id);
+    const stringId = String(id);
+    const previous = (get()[key] || []).find((r) => String(r.id) === stringId);
     set((s) => ({
-      [key]: (s[key] || []).map((r) => (r.id === id ? { ...r, ...updates, _pending: true } : r)),
+      [key]: (s[key] || []).map((r) => (String(r.id) === stringId ? { ...r, ...updates, _pending: true } : r)),
     }));
     try {
       const saved = await crmSync.update(key, id, updates);
       set((s) => ({
         [key]: (s[key] || []).map((r) => {
-          if (r.id !== id) return r;
+          if (String(r.id) !== stringId) return r;
           return saved || { ...r, ...updates, _pending: false };
         }),
       }));
       return saved;
     } catch (err) {
-      if (previous) {
-        set((s) => ({ [key]: (s[key] || []).map((r) => (r.id === id ? previous : r)) }));
-      }
+      // Roll back only the fields touched by this failed update so concurrent
+      // edits to other fields on the same record are preserved.
+      set((s) => ({
+        [key]: (s[key] || []).map((r) => {
+          if (String(r.id) !== stringId) return r;
+          if (!previous) return r;
+          const reverted = { ...r, _pending: false };
+          for (const field of Object.keys(updates)) {
+            if (field in previous) reverted[field] = previous[field];
+            else delete reverted[field];
+          }
+          return reverted;
+        }),
+      }));
       throw err;
     }
   },
 
   deleteRecord: async (key, id) => {
-    const previous = get()[key] || [];
-    set({ [key]: previous.filter((r) => r.id !== id) });
+    const stringId = String(id);
+    const collection = get()[key] || [];
+    const removed = collection.find((r) => String(r.id) === stringId);
+    set((s) => ({
+      [key]: (s[key] || []).filter((r) => String(r.id) !== stringId),
+    }));
     try {
       await crmSync.remove(key, id);
       return true;
     } catch (err) {
-      set({ [key]: previous });
+      // Restore only the deleted row, not the entire previous collection, so
+      // concurrent changes made in the meantime are not overwritten.
+      if (removed) set((s) => ({ [key]: [...(s[key] || []), removed] }));
       throw err;
     }
   },
@@ -241,15 +304,19 @@ const useCrmStoreBase = create((set, get) => ({
   },
 
   toggleLeadPin: async (id) => {
-    const lead = get().leads.find((l) => l.id === id);
+    const stringId = String(id);
+    const lead = get().leads.find((l) => String(l.id) === stringId);
     if (!lead) return null;
-    const pinned = !lead.isPinned;
-    set((s) => ({ leads: s.leads.map((l) => (l.id === id ? { ...l, isPinned: pinned } : l)) }));
+    const previousPinned = lead.isPinned;
+    const pinned = !previousPinned;
+    set((s) => ({ leads: s.leads.map((l) => (String(l.id) === stringId ? { ...l, isPinned: pinned } : l)) }));
     try {
       await setLeadPinned(id, pinned);
       return pinned;
     } catch (err) {
-      set((s) => ({ leads: s.leads.map((l) => (l.id === id ? { ...l, isPinned: !pinned } : l)) }));
+      // Restore the exact previous pinned value rather than toggling the
+      // current one, so concurrent pin changes cannot produce incorrect state.
+      set((s) => ({ leads: s.leads.map((l) => (String(l.id) === stringId ? { ...l, isPinned: previousPinned } : l)) }));
       throw err;
     }
   },
@@ -276,6 +343,14 @@ const useCrmStoreBase = create((set, get) => ({
     }
   },
 
+  /** Reopen a lost lead back to In Progress; its deals follow, so both re-read. */
+  reopenLead: async (id) => {
+    const result = await reopenLeadRequest(id);
+    await Promise.all([get().refresh('leads'), get().refresh('deals')]);
+    window.dispatchEvent(new Event('crm:data-updated'));
+    return result;
+  },
+
   /** The server creates the party and/or deal, so both collections re-read. */
   convertLead: async (id, payload) => {
     const result = await convertLeadRequest(id, payload);
@@ -285,8 +360,26 @@ const useCrmStoreBase = create((set, get) => ({
 
   // ── tasks ─────────────────────────────────────────────────────────────────
 
-  createTask: (task) => get().createRecord('tasks', task),
-  updateTask: (id, updates) => get().updateRecord('tasks', id, updates),
+  createTask: async (task) => {
+    const saved = await get().createRecord('tasks', task);
+    if (saved?.id && !canSeeAllCrmTasks()) {
+      const uid = useAppStore.getState().currentUser?.id;
+      if (!uid || String(saved.assigneeId) !== String(uid)) {
+        set((s) => ({ tasks: (s.tasks || []).filter((t) => t.id !== saved.id) }));
+      }
+    }
+    return saved;
+  },
+  updateTask: async (id, updates) => {
+    const saved = await get().updateRecord('tasks', id, updates);
+    if (saved?.id && !canSeeAllCrmTasks()) {
+      const uid = useAppStore.getState().currentUser?.id;
+      if (!uid || String(saved.assigneeId) !== String(uid)) {
+        set((s) => ({ tasks: (s.tasks || []).filter((t) => String(t.id) !== String(id)) }));
+      }
+    }
+    return saved;
+  },
   deleteTask: (id) => get().deleteRecord('tasks', id),
 
   completeTask: async (id, payload = {}) => {
@@ -323,7 +416,7 @@ const useCrmStoreBase = create((set, get) => ({
 
 /** Tabs above the lead list: every active stage, with its live count. */
 export function leadTabsFrom(leads = [], stages = []) {
-  const active = stages.filter((stage) => stage.isActive !== false);
+  const active = stages.filter((stage) => stage.isActive !== false && stage.status !== 'Inactive');
   return [
     { key: 'All Leads', label: 'All Leads', count: leads.length },
     ...active.map((stage) => ({
@@ -340,7 +433,16 @@ export function statusFacetsFrom(leads = []) {
 
 export function sourceFacetsFrom(leads = [], sources = []) {
   const byId = new Map(sources.map((s) => [s.id, s.name]));
-  return countBy(leads, (l) => l.source || byId.get(l.sourceId));
+  const facets = countBy(leads, (l) => l.source || byId.get(l.sourceId));
+  const seen = new Set(facets.map((f) => String(f.value ?? f.label ?? '').trim().toLowerCase()));
+  for (const s of sources) {
+    const name = String(s?.name || '').trim();
+    if (name && !seen.has(name.toLowerCase())) {
+      seen.add(name.toLowerCase());
+      facets.push({ label: name, count: 0 });
+    }
+  }
+  return facets;
 }
 
 // Hydrated the first time a screen reads it, not at boot — services/lazyModules.

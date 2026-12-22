@@ -1,4 +1,8 @@
 """CRM serializers (api.md §9)."""
+import re
+
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.serializers import (
@@ -14,12 +18,15 @@ from .models import (
     CallingPoolConfig,
     CallingPoolMember,
     Contract,
+    ContractTemplate,
     CrmProject,
     Deal,
     DealActivity,
     DealStage,
     Form,
     FormSubmission,
+    GreetingLog,
+    GreetingTemplate,
     Industry,
     Lead,
     LeadCall,
@@ -34,6 +41,7 @@ from .models import (
     LeadUser,
     LostReason,
     MasterTask,
+    Meeting,
     Source,
     Stage,
     StageTask,
@@ -73,6 +81,7 @@ class StageSerializer(BaseModelSerializer):
     directly, so they are persisted (api.md §9.3)."""
 
     order = serializers.IntegerField(source="sequence", required=False)
+    dealStage = serializers.CharField(source="deal_stage", required=False, allow_null=True, allow_blank=True)
     status = serializers.SerializerMethodField()
     count = serializers.SerializerMethodField()
 
@@ -80,7 +89,8 @@ class StageSerializer(BaseModelSerializer):
         model = Stage
         fields = [
             "id", "name", "order", "sequence", "color", "icon", "bg", "fg",
-            "is_won", "is_lost", "is_active", "status", "count",
+            "is_won", "is_lost", "is_active", "deal_stage", "dealStage",
+            "status", "count",
             "created_at", "updated_at",
         ]
 
@@ -89,6 +99,22 @@ class StageSerializer(BaseModelSerializer):
 
     def get_count(self, stage):
         return getattr(stage, "lead_count", None)
+
+    def validate(self, attrs):
+        is_won = attrs.get("is_won", getattr(self.instance, "is_won", False))
+        is_lost = attrs.get("is_lost", getattr(self.instance, "is_lost", False))
+        if is_won and is_lost:
+            raise serializers.ValidationError(
+                {"is_lost": "A stage cannot be marked both won and lost."}
+            )
+        deal_stage = attrs.get("deal_stage")
+        if deal_stage == "":
+            attrs["deal_stage"] = None
+        elif deal_stage is not None and deal_stage not in ("Draft", "In Progress", "Lost", "Won"):
+            raise serializers.ValidationError(
+                {"dealStage": "Must be one of: Draft, In Progress, Lost, Won."}
+            )
+        return attrs
 
 
 class DealStageSerializer(BaseModelSerializer):
@@ -112,6 +138,15 @@ class DealStageSerializer(BaseModelSerializer):
         return Deal.objects.filter(
             client_id=stage.client_id, stage__iexact=stage.name, deleted_at__isnull=True
         ).count()
+
+    def validate(self, attrs):
+        is_won = attrs.get("is_won", getattr(self.instance, "is_won", False))
+        is_lost = attrs.get("is_lost", getattr(self.instance, "is_lost", False))
+        if is_won and is_lost:
+            raise serializers.ValidationError(
+                {"is_lost": "A deal stage cannot be marked both won and lost."}
+            )
+        return attrs
 
 
 class SourceSerializer(BaseModelSerializer):
@@ -203,7 +238,7 @@ class LeadSerializer(ApprovalFieldsMixin, BaseModelSerializer):
     ownerId = TenantPrimaryKeyRelatedField(
         source="owner", model="accounts.User", required=False, allow_null=True
     )
-    createdOn = serializers.DateField(source="created_on", read_only=True)
+    createdOn = serializers.DateField(source="created_on", required=False)
     avatarColor = serializers.CharField(
         source="avatar_color", required=False, allow_null=True
     )
@@ -288,6 +323,16 @@ class LeadSerializer(ApprovalFieldsMixin, BaseModelSerializer):
             self.lead_form = form
         return super().validate(attrs)
 
+    def validate_name(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
+    def validate_company(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
 
@@ -371,6 +416,11 @@ class LeadProductSerializer(BaseModelSerializer):
             "notes", "created_at",
         ]
 
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if not data.get("sku") and instance.item_id:
@@ -438,17 +488,32 @@ class LeadCallSerializer(BaseModelSerializer):
         #: Defaults to now in ``LeadViewSet.calls`` -- the screen logs a call as it happens.
         extra_kwargs = {"called_at": {"required": False}}
 
+    def validate_name(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
+    def validate_company(self, value):
+        if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
+            raise serializers.ValidationError("HTML/script tags are not allowed.")
+        return value
+
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
 
 
 class LeadEmailSerializer(BaseModelSerializer):
+    status = serializers.SerializerMethodField()
+
     class Meta:
         model = LeadEmail
         fields = [
-            "id", "subject", "body", "to_addresses", "sent_at",
+            "id", "subject", "body", "to_addresses", "sent_at", "status",
             "provider_message_id", "created_at",
         ]
+
+    def get_status(self, obj):
+        return "Sent" if obj.sent_at else "Failed"
 
 
 class LeadFileSerializer(BaseModelSerializer):
@@ -575,6 +640,10 @@ class StageTaskSerializer(BaseModelSerializer):
     defaultTime = _BlankableTimeField(
         source="default_time", required=False, allow_null=True, format="%H:%M"
     )
+    formId = TenantPrimaryKeyRelatedField(
+        source="form", model="crm.Form", required=False, allow_null=True
+    )
+    formName = serializers.CharField(source="form.name", read_only=True, default=None)
 
     class Meta:
         model = StageTask
@@ -582,7 +651,8 @@ class StageTaskSerializer(BaseModelSerializer):
             "id", "stageId", "stageName", "name", "title", "description", "role",
             "assignee_role", "department", "order", "sort_order", "dueIn",
             "offset_days", "priority", "required", "autoCreate", "repeats",
-            "maxRepeats", "defaultTime", "master_task", "masterTaskId", "created_at",
+            "maxRepeats", "defaultTime", "formId", "formName", "master_task",
+            "masterTaskId", "created_at",
         ]
         extra_kwargs = {"title": {"required": False}, "master_task": {"read_only": True}}
 
@@ -599,12 +669,76 @@ class StageTaskSerializer(BaseModelSerializer):
             attrs.setdefault("department", master.department)
             attrs.setdefault("offset_days", master.duration_days)
             attrs.setdefault("priority", master.priority)
+            if master.form_id:
+                attrs.setdefault("form", master.form)
         if not attrs.get("title") and self.instance is None:
             raise serializers.ValidationError({"name": ["Required."]})
         return attrs
 
 
-class TaskSerializer(ApprovalFieldsMixin, BaseModelSerializer):
+class VisibleLeadDealMixin:
+    """``leadId`` / ``dealId`` may only name a lead or deal the caller can see.
+
+    Having a task or a deal on a lead is itself what makes the lead visible
+    (``access.lead_ids``), so linking one to a colleague's lead would grant
+    access to it. An id the caller cannot see fails exactly like one that does
+    not exist. The link a record already has may be sent back unchanged.
+    """
+
+    def _require_visible(self, record, field, can_see):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if record is None or user is None:
+            return record
+        if self.instance is not None and getattr(self.instance, f"{field}_id", None) == record.pk:
+            return record
+        if not can_see(user, record):
+            raise serializers.ValidationError(
+                f'Invalid pk "{record.pk}" - object does not exist.', code="does_not_exist"
+            )
+        return record
+
+    def validate_leadId(self, lead):
+        from . import access
+
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if (
+            lead is not None
+            and user is not None
+            and not (self.instance is not None and self.instance.lead_id == lead.pk)
+            and not access.can_see_lead(user, lead)
+            and self._deal_grants_lead(user, lead)
+        ):
+            # A task created from a deal page names the deal's source lead,
+            # which the deal's viewer may not own. Keep the task on the deal
+            # only: a lead link would hand its assignee full lead access
+            # (``access.lead_ids`` counts assigned tasks).
+            return None
+        return self._require_visible(lead, "lead", access.can_see_lead)
+
+    def _deal_grants_lead(self, user, lead):
+        from . import access
+
+        deal_id = (getattr(self, "initial_data", None) or {}).get("dealId")
+        if not deal_id:
+            return False
+        try:
+            deal = Deal.objects.filter(
+                pk=deal_id, lead_id=lead.pk, client_id=lead.client_id,
+                deleted_at__isnull=True,
+            ).first()
+        except (ValueError, DjangoValidationError):
+            return False
+        return deal is not None and access.can_see_deal(user, deal)
+
+    def validate_dealId(self, deal):
+        from . import access
+
+        return self._require_visible(deal, "deal", access.can_see_deal)
+
+
+class TaskSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSerializer):
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
@@ -949,7 +1083,7 @@ def deal_is_open(deal):
     return deal is not None and deal.stage not in CLOSED_DEAL_STAGES
 
 
-class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
+class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSerializer):
     customerId = TenantPrimaryKeyRelatedField(
         source="party", model="masters.Party", required=False, allow_null=True
     )
@@ -961,6 +1095,7 @@ class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
     leadId = TenantPrimaryKeyRelatedField(
         source="lead", model="crm.Lead", required=False, allow_null=True
     )
+    stage = serializers.CharField(required=False, default="Draft")
 
     expectedCloseDate = serializers.DateField(
         source="expected_close_date", required=False, allow_null=True
@@ -972,6 +1107,11 @@ class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
     #: BUG-034: an open deal whose linked contract has expired is flagged so
     #: the owner renews or closes it -- not silently left looking covered.
     expiredContracts = serializers.SerializerMethodField()
+    #: Kanban / list summary: the deal's own line items, else its source
+    #: lead's products, plus how many quotations the lead carries.
+    productNames = serializers.SerializerMethodField()
+    productCount = serializers.SerializerMethodField()
+    quotationCount = serializers.SerializerMethodField()
 
     class Meta:
         model = Deal
@@ -982,9 +1122,46 @@ class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
             "lostReasonId", "quotation_id", "crm_project", "projectId",
             "client_name", "contact_phone", "product", "source_label", "tag", "notes",
             "line_items", "discount", "tax_rate", "description", "documents",
-            "expiredContracts", *APPROVAL_FIELDS, "created_at", "updated_at",
+            "expiredContracts", "productNames", "productCount", "quotationCount",
+            *APPROVAL_FIELDS, "created_at", "updated_at",
         ]
         read_only_fields = ["deal_number", "closed_at", "created_at", "updated_at"]
+
+    def _product_names(self, deal):
+        cache = getattr(deal, "_product_names_cache", None)
+        if cache is not None:
+            return cache
+        names = []
+        seen = set()
+
+        def add(name):
+            name = str(name or "").strip()
+            if name and name.lower() not in seen:
+                seen.add(name.lower())
+                names.append(name)
+
+        for line in deal.line_items or []:
+            if isinstance(line, dict):
+                add(line.get("name") or line.get("product") or line.get("description"))
+        if deal.lead_id and deal.lead is not None:
+            for product in deal.lead.products.all():
+                if product.deleted_at is None:
+                    add(product.product_name or (product.item.name if product.item_id else ""))
+        if not names:
+            add(deal.product)
+        deal._product_names_cache = names
+        return names
+
+    def get_productNames(self, deal):
+        return self._product_names(deal)
+
+    def get_productCount(self, deal):
+        return len(self._product_names(deal))
+
+    def get_quotationCount(self, deal):
+        if not deal.lead_id or deal.lead is None:
+            return 0
+        return sum(1 for q in deal.lead.quotations.all() if q.deleted_at is None)
 
     def get_expiredContracts(self, deal):
         if not deal_is_open(deal):
@@ -995,6 +1172,11 @@ class DealSerializer(ApprovalFieldsMixin, BaseModelSerializer):
             for c in contracts
             if contract_display_status(c) == "Expired"
         ]
+
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
 
     def to_representation(self, instance):
         """Each document gets a fresh signed ``url`` -- the stored ref is only the file id."""
@@ -1031,6 +1213,9 @@ class ContractSerializer(BaseModelSerializer):
     dealStage = serializers.CharField(source="deal.stage", read_only=True)
     #: BUG-034: this contract has expired while its deal is still open.
     expiredOnOpenDeal = serializers.SerializerMethodField()
+    #: The linked party's email, so the dispatch modal can pre-fill a recipient
+    #: for contracts without a deal (or whose deal has no email).
+    customerEmail = serializers.SerializerMethodField()
 
     class Meta:
         model = Contract
@@ -1043,7 +1228,7 @@ class ContractSerializer(BaseModelSerializer):
             "company_signature", "company_signed_by", "company_signed_at",
             "rejection_reason", "pdf_file", "pdf_generated_at", "email_dispatched_at",
             "expiring_soon_days", "createdByName", "dealStage", "expiredOnOpenDeal",
-            "created_at", "updated_at",
+            "customerEmail", "created_at", "updated_at",
         ]
         read_only_fields = ["contract_number", "deal", "created_at", "updated_at"]
 
@@ -1053,8 +1238,37 @@ class ContractSerializer(BaseModelSerializer):
     def get_expiredOnOpenDeal(self, contract):
         return deal_is_open(contract.deal) and contract_display_status(contract) == "Expired"
 
+    def get_customerEmail(self, contract):
+        party = contract.party if contract.party_id else None
+        return (getattr(party, "email", None) or "").strip() or None
+
     def validate(self, attrs):
-        """``assertContractDates`` moved server-side (api.md §9.5)."""
+        """``assertContractDates`` moved server-side (api.md §9.5).
+
+        Once a contract is created, its customer cannot be changed -- users
+        must create a new contract for the lead instead.
+
+        Date order is only checked when the request touches a date: a
+        status-only PATCH (``{"status": "Closed"}``) must not fail on a legacy
+        row whose stored dates predate this rule."""
+        if self.instance is not None:
+            if "party" in attrs and attrs["party"] != self.instance.party:
+                raise serializers.ValidationError(
+                    {"customerId": ["Customer cannot be changed after a contract is created. Create a new contract for this lead instead."]}
+                )
+            if "customer_name" in attrs:
+                existing_name = (
+                    self.instance.customer_name
+                    or (self.instance.party.name if self.instance.party_id else "")
+                    or ""
+                ).strip()
+                incoming_name = (attrs["customer_name"] or "").strip()
+                if incoming_name != existing_name:
+                    raise serializers.ValidationError(
+                        {"customerName": ["Customer cannot be changed after a contract is created. Create a new contract for this lead instead."]}
+                    )
+            if "start_date" not in attrs and "end_date" not in attrs:
+                return attrs
         start = attrs.get("start_date") or getattr(self.instance, "start_date", None)
         end = attrs.get("end_date") or getattr(self.instance, "end_date", None)
         if start and end and end <= start:
@@ -1062,6 +1276,11 @@ class ContractSerializer(BaseModelSerializer):
                 {"endDate": ["Must be after the start date."]}
             )
         return attrs
+
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
 
     def to_representation(self, instance):
         """``customerName`` is the name as entered, else the linked party's.
@@ -1073,6 +1292,35 @@ class ContractSerializer(BaseModelSerializer):
             data.get("attachments"), instance.client_id, self.context.get("request")
         )
         return data
+
+
+class ContractTemplateSerializer(BaseModelSerializer):
+    """Tenant-defined custom contract template."""
+
+    contractType = serializers.CharField(source="contract_type", required=False, allow_blank=True)
+    isActive = serializers.BooleanField(source="is_active", required=False)
+
+    class Meta:
+        model = ContractTemplate
+        fields = [
+            "id",
+            "name",
+            "contractType",
+            "contract_type",
+            "description",
+            "terms",
+            "isActive",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+        extra_kwargs = {
+            "contract_type": {"required": False, "allow_blank": True},
+            "description": {"required": False, "allow_blank": True},
+            "terms": {"required": False, "allow_blank": True},
+            "is_active": {"required": False},
+        }
 
 
 class CrmProjectSerializer(BaseModelSerializer):
@@ -1106,6 +1354,11 @@ class CrmProjectSerializer(BaseModelSerializer):
             )
         return attrs
 
+    def validate_item(self, value):
+        if value is not None and (not getattr(value, "is_active", True) or getattr(value, "status", "Active") in ("Archived", "Inactive")):
+            raise serializers.ValidationError("Archived or inactive products cannot be added to a lead.")
+        return value
+
     def to_representation(self, instance):
         """``customerName`` is the name as entered, else the linked party's."""
         data = super().to_representation(instance)
@@ -1128,11 +1381,12 @@ class UserAllocationSerializer(BaseModelSerializer):
 
 class UserLocationSerializer(BaseModelSerializer):
     userId = serializers.CharField(source="user_id")
+    userName = serializers.CharField(source="user.name", read_only=True, default="")
     recordedAt = serializers.DateTimeField(source="recorded_at")
 
     class Meta:
         model = UserLocation
-        fields = ["id", "userId", "latitude", "longitude", "accuracy", "recordedAt"]
+        fields = ["id", "userId", "userName", "latitude", "longitude", "accuracy", "recordedAt"]
 
 
 class FormSerializer(BaseModelSerializer):
@@ -1155,3 +1409,149 @@ class FormSubmissionSerializer(BaseModelSerializer):
     class Meta:
         model = FormSubmission
         fields = ["id", "form", "payload", "lead", "submitted_at"]
+
+
+class MeetingSerializer(BaseModelSerializer):
+    meetingType = serializers.CharField(source="meeting_type", default="Video Call")
+    startAt = serializers.DateTimeField(source="start_at")
+    endAt = serializers.DateTimeField(source="end_at")
+    meetingLink = serializers.CharField(
+        source="meeting_link", required=False, allow_null=True, allow_blank=True
+    )
+    organizerId = TenantPrimaryKeyRelatedField(
+        source="organizer", model="accounts.User", required=False, allow_null=True
+    )
+    organizerName = serializers.CharField(
+        source="organizer.name", read_only=True, default=None
+    )
+    attendeeIds = TenantPrimaryKeyRelatedField(
+        source="attendees",
+        model="accounts.User",
+        many=True,
+        required=False,
+    )
+    attendeeNames = serializers.SerializerMethodField()
+    leadId = TenantPrimaryKeyRelatedField(
+        source="lead", model="crm.Lead", required=False, allow_null=True
+    )
+    leadName = serializers.CharField(source="lead.name", read_only=True, default=None)
+    dealId = TenantPrimaryKeyRelatedField(
+        source="deal", model="crm.Deal", required=False, allow_null=True
+    )
+    dealTitle = serializers.CharField(source="deal.title", read_only=True, default=None)
+
+    class Meta:
+        model = Meeting
+        fields = [
+            "id",
+            "title",
+            "description",
+            "meetingType",
+            "status",
+            "startAt",
+            "endAt",
+            "location",
+            "meetingLink",
+            "organizerId",
+            "organizerName",
+            "attendeeIds",
+            "attendeeNames",
+            "leadId",
+            "leadName",
+            "dealId",
+            "dealTitle",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+
+    def get_attendeeNames(self, obj):
+        return [u.name for u in obj.attendees.all()]
+
+    def validate(self, attrs):
+        start_at = attrs.get("start_at", getattr(self.instance, "start_at", None))
+        end_at = attrs.get("end_at", getattr(self.instance, "end_at", None))
+        if start_at and (self.instance is None or "start_at" in attrs) and start_at < timezone.now():
+            raise serializers.ValidationError(
+                {"startAt": "Meeting start time cannot be in the past."}
+            )
+        if start_at and end_at and end_at <= start_at:
+            raise serializers.ValidationError(
+                {"endAt": "End time must be after start time."}
+            )
+        return attrs
+
+
+class GreetingTemplateSerializer(BaseModelSerializer):
+    """Dynamic greeting template for customers and employees."""
+
+    class Meta:
+        model = GreetingTemplate
+        fields = [
+            "id",
+            "name",
+            "audience",
+            "greeting_type",
+            "channel",
+            "trigger_mode",
+            "scheduled_date",
+            "recipient_scope",
+            "target_user_ids",
+            "target_party_ids",
+            "target_contact_ids",
+            "subject",
+            "body_html",
+            "body_text",
+            "banner_url",
+            "accent_color",
+            "is_active",
+            "is_default",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["is_default", "created_at", "updated_at"]
+
+    def validate_scheduled_date(self, value):
+        if value is not None and value < timezone.localdate():
+            raise serializers.ValidationError("Celebration date cannot be in the past.")
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        audience = attrs.get("audience", getattr(self.instance, "audience", None))
+        channel = attrs.get("channel", getattr(self.instance, "channel", None))
+        if audience == "customer" and channel == "in_app":
+            raise serializers.ValidationError(
+                {
+                    "channel": (
+                        "In-app notifications are only available for employees. "
+                        "Select Email or Email & In-App for customer greetings."
+                    )
+                }
+            )
+        return attrs
+
+
+class GreetingLogSerializer(BaseModelSerializer):
+    """Audit log row for sent/failed greetings."""
+
+    templateName = serializers.CharField(source="template.name", read_only=True, default=None)
+
+    class Meta:
+        model = GreetingLog
+        fields = [
+            "id",
+            "template",
+            "templateName",
+            "recipient_type",
+            "recipient_id",
+            "recipient_name",
+            "recipient_email",
+            "channel",
+            "subject",
+            "status",
+            "error_message",
+            "occasion_year",
+            "sent_at",
+        ]
+        read_only_fields = fields

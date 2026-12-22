@@ -1,7 +1,9 @@
 import InfoBanner from '../../components/ui/InfoBanner';
 import AdministrationGuideButton from './AdministrationGuideButton';
 import KpiCard from '../../components/ui/KpiCard';
+import Pagination from '../../components/ui/Pagination';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { adminSync, describeError } from '../../services/adminSync';
 import { validateEmail, validatePhone } from '../../utils/validators';
@@ -36,8 +38,6 @@ import {
   CheckCircle2,
   AlertTriangle,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Upload,
   Camera,
   Check,
@@ -50,7 +50,7 @@ import {
   Layers,
 } from 'lucide-react';
 
-const CLIENTS_PER_PAGE = 12;
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100];
 
 const AVATAR_PRESETS = [
   'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150&auto=format&fit=crop&q=80',
@@ -173,6 +173,7 @@ export function ClientsPage() {
   const [selectedTag, setSelectedTag] = useState('All');
   const [viewMode, setViewMode] = useState('grid');
   const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [toastMessage, setToastMessage] = useState(null);
   const [openMenuClientId, setOpenMenuClientId] = useState(null);
@@ -259,11 +260,12 @@ export function ClientsPage() {
     });
   }, [clients, searchQuery, selectedCategory, selectedStatus, selectedLocation, selectedTag]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredClients.length / CLIENTS_PER_PAGE));
+  const totalPages = Math.max(1, Math.ceil(filteredClients.length / pageSize));
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedClients = useMemo(() => {
-    const start = (currentPage - 1) * CLIENTS_PER_PAGE;
-    return filteredClients.slice(start, start + CLIENTS_PER_PAGE);
-  }, [filteredClients, currentPage]);
+    const start = (safePage - 1) * pageSize;
+    return filteredClients.slice(start, start + pageSize);
+  }, [filteredClients, safePage, pageSize]);
 
   const handleSaveClient = async (clientData) => {
     try {
@@ -366,12 +368,13 @@ export function ClientsPage() {
   };
 
   return (
-    <div className="min-h-screen text-slate-800 p-4 md:p-7 space-y-6" style={{ backgroundColor: 'var(--page, #f6f9ff)', color: 'var(--text)' }}>
-      {toastMessage && (
-        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-50 bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200">
+    <div className="space-y-4" style={{ color: 'var(--text)' }}>
+      {toastMessage && createPortal(
+        <div className="fixed top-4 right-4 left-4 sm:left-auto sm:top-6 sm:right-6 z-[2147483000] bg-[#0f172a] text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 border border-slate-700 animate-in fade-in slide-in-from-top-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={18} className="text-emerald-400" />
           <span className="text-sm font-medium">{toastMessage}</span>
-        </div>
+        </div>,
+        document.body
       )}
 
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -919,41 +922,18 @@ export function ClientsPage() {
         </div>
       )}
 
-      <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 text-xs text-slate-500">
-        <span>
-          Showing {filteredClients.length === 0 ? 0 : (currentPage - 1) * CLIENTS_PER_PAGE + 1} to{' '}
-          {Math.min(currentPage * CLIENTS_PER_PAGE, filteredClients.length)} of {filteredClients.length} clients
-        </span>
-
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-            disabled={currentPage === 1}
-            className="w-7 h-7 flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          {Array.from({ length: totalPages }, (_, i) => i + 1).map((pg) => (
-            <button
-              key={pg}
-              onClick={() => setCurrentPage(pg)}
-              className={`w-7 h-7 flex items-center justify-center rounded-lg text-xs font-semibold ${
-                currentPage === pg
-                  ? 'bg-[#1f6bff] text-white'
-                  : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              {pg}
-            </button>
-          ))}
-          <button
-            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-            disabled={currentPage === totalPages}
-            className="w-7 h-7 flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 disabled:opacity-40"
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
+      <div className="bg-card border border-border rounded-xl px-3">
+        <Pagination
+          total={filteredClients.length}
+          page={safePage}
+          pageSize={pageSize}
+          pageSizeOptions={PAGE_SIZE_OPTIONS}
+          onPageSizeChange={(sz) => {
+            setPageSize(sz);
+            setCurrentPage(1);
+          }}
+          onChange={setCurrentPage}
+        />
       </div>
 
       {isCreateModalOpen && (

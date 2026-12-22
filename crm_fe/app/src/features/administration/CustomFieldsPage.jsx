@@ -17,6 +17,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { Breadcrumbs } from '../../components/ui/Breadcrumbs';
+import Pagination from '../../components/ui/Pagination';
 import { useAppStore } from '../../stores/appStore';
 import { useAsyncConfirm } from '../../components/ui/useAsyncConfirm';
 import { fetchCustomFields, createCustomField, deleteCustomField } from '../../services/upgradeService';
@@ -44,8 +46,13 @@ export default function CustomFieldsPage() {
   const [loading, setLoading] = useState(false);
   const [selectedEntity, setSelectedEntity] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => { setPage(1); }, [selectedEntity, searchTerm, pageSize]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
 
   // New field form state
   const [newField, setNewField] = useState({
@@ -77,8 +84,18 @@ export default function CustomFieldsPage() {
     loadFields();
   }, [selectedEntity]);
 
+  useEffect(() => {
+    if (!isModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isModalOpen]);
+
   const handleLabelChange = (label) => {
     const autoKey = label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    setFormError('');
     setNewField((prev) => ({
       ...prev,
       field_label: label,
@@ -88,10 +105,13 @@ export default function CustomFieldsPage() {
 
   const handleCreateField = async (e) => {
     e.preventDefault();
-    if (!newField.field_label || !newField.field_name) {
-      showToast('Field label and key name are required', 'error');
+    if (!newField.field_label.trim() || !newField.field_name.trim()) {
+      const msg = 'Field Label and API Key are required.';
+      setFormError(msg);
+      showToast(msg, 'error');
       return;
     }
+    setFormError('');
 
     setSubmitting(true);
     try {
@@ -158,6 +178,7 @@ export default function CustomFieldsPage() {
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
+      <Breadcrumbs items={[{ label: 'Administration', path: '/administration/settings' }, { label: 'Custom Fields' }]} />
       {/* Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-5 sm:p-6 rounded-xl border border-slate-200 shadow-sm">
         <div>
@@ -208,7 +229,7 @@ export default function CustomFieldsPage() {
       <div className="flex flex-col sm:flex-row gap-4 justify-between bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <Filter className="h-4 w-4 text-slate-400 shrink-0" />
-          <div className="flex gap-1 overflow-x-auto pb-1 sm:pb-0 min-w-0">
+          <div className="flex flex-wrap gap-1.5 min-w-0">
             {ENTITY_OPTIONS.slice(0, 6).map((opt) => (
               <button
                 key={opt.value}
@@ -262,7 +283,7 @@ export default function CustomFieldsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredFields.map((f) => {
+                {filteredFields.slice((Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize))) - 1) * pageSize, Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize))) * pageSize).map((f) => {
                   const typeObj = FIELD_TYPES.find((t) => t.value === (f.field_type || f.fieldType)) || FIELD_TYPES[0];
                   const Icon = typeObj.icon;
                   const opts = Array.isArray(f.options) ? f.options.join(', ') : f.options;
@@ -322,11 +343,30 @@ export default function CustomFieldsPage() {
             </table>
           </div>
         )}
+
+        {filteredFields.length > 0 && (
+          <div className="border-t border-border-subtle px-3">
+            <Pagination
+              total={filteredFields.length}
+              page={Math.min(page, Math.max(1, Math.ceil(filteredFields.length / pageSize)))}
+              pageSize={pageSize}
+              pageSizeOptions={[10, 20, 50, 100]}
+              onPageSizeChange={(sz) => { setPageSize(sz); setPage(1); }}
+              onChange={setPage}
+            />
+          </div>
+        )}
       </div>
 
       {/* Add Custom Field Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Custom Field"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setIsModalOpen(false); }}
+        >
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200">
             <div className="flex justify-between items-center pb-4 border-b border-slate-100">
               <div className="flex items-center gap-2">
@@ -341,7 +381,12 @@ export default function CustomFieldsPage() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateField} className="mt-4 space-y-4">
+            <form onSubmit={handleCreateField} noValidate className="mt-4 space-y-4">
+              {formError && (
+                <div role="alert" className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
+                  {formError}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
                   Target Entity
@@ -381,13 +426,16 @@ export default function CustomFieldsPage() {
                   type="text"
                   placeholder="e.g. gst_exemption_cert"
                   value={newField.field_name}
-                  onChange={(e) => setNewField({ ...newField, field_name: e.target.value })}
+                  onChange={(e) => {
+                    setFormError('');
+                    setNewField({ ...newField, field_name: e.target.value });
+                  }}
                   className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:ring-2 focus:ring-primary/20"
                   required
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 uppercase mb-1">
                     Field Type

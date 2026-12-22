@@ -16,7 +16,9 @@ logger = logging.getLogger(__name__)
 
 
 def _get_fernet() -> Fernet:
-    secret = getattr(settings, "SECRET_KEY", "") or "default-insecure-key-must-be-replaced"
+    secret = getattr(settings, "SECRET_KEY", "") or ""
+    if not secret:
+        raise RuntimeError("Django SECRET_KEY must be configured for integration credential encryption.")
     key_bytes = hashlib.sha256(secret.encode("utf-8")).digest()
     b64_key = base64.urlsafe_b64encode(key_bytes)
     return Fernet(b64_key)

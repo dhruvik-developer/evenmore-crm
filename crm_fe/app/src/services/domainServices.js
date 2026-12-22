@@ -222,3 +222,21 @@ export const accountsService = {
   getBalanceSheet: (query) => api.get('/accounts/reports/balance-sheet/', { query }),
   getBankAccounts: () => api.get('/accounts/bank-accounts/'),
 };
+
+// ── Lead Source Integrations ──────────────────────────────────────────
+
+export const integrationService = {
+  // Public catalogue of all available integrations (grouped by category)
+  getIntegrationCatalogue: () => api.get('/crm/integrations/catalog/'),
+  // Tenant's connected integrations
+  getTenantIntegrations: () => api.get('/crm/integrations/'),
+  connectIntegration: (data) => api.post('/crm/integrations/', data),
+  getIntegration: (id) => api.get(`/crm/integrations/${id}/`),
+  updateIntegration: (id, data) => api.patch(`/crm/integrations/${id}/`, data),
+  syncIntegration: (id, data = {}) => api.post(`/crm/integrations/${id}/sync/`, data),
+  deleteIntegration: (id) => api.delete(`/crm/integrations/${id}/`),
+  // Meta Conversions API (CAPI) event log, test & retry
+  getCapiEvents: () => api.get('/crm/integrations/capi/events/'),
+  sendCapiTestEvent: (data = {}) => api.post('/crm/integrations/capi/events/', { action: 'test', ...data }),
+  retryCapiEvents: () => api.post('/crm/integrations/capi/events/', { action: 'retry' }),
+};

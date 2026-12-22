@@ -1,7 +1,8 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { Link } from 'react-router-dom';
 import { useState, useMemo, useEffect } from 'react';
-import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, Clock, Users, UserPlus, TrendingUp, IndianRupee } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Calendar, User, Search, CheckCircle2, AlertTriangle, ArrowUpDown, ArrowUp, ArrowDown, Clock, Users, UserPlus, TrendingUp, IndianRupee, Plus } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
 import DataTable from '../../../components/ui/DataTable';
 import StatusBadge from '../../../components/ui/StatusBadge';
@@ -14,36 +15,68 @@ import { completeTaskWithOutcome, resolveLeadForTask, NEXT_ACTION_LABELS } from 
 import CompleteTaskModal from './CompleteTaskModal';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
-import { describeError } from '../../../services/crmSync';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { computeCrmKpis } from '../common/crmKpis';
-import { isTaskOpen, isTaskOverdue, taskDisplayStatus } from '../common/crmTaskStatus';
+import { isTaskOpen, isTaskOverdue, normaliseTaskStatus, taskDisplayStatus, taskDueISO } from '../common/crmTaskStatus';
+import { formatDateDDMMYYYY } from '../../../utils/dateUtils';
+import { createAllocation, updateAllocation, useCanManageAllocations } from './allocation/taskAllocationStore';
+import AssignTaskModal from './allocation/AssignTaskModal';
+import { describeError } from '../../../services/crmSync';
 
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
 const STATUS_OPTIONS = ['Open', 'In Progress', 'Waiting', 'Completed'];
 
+/** Map a Task Allocation record into the Tasks List row shape. */
+function allocationTaskRow(allocation) {
+  return {
+    id: `allocation-${allocation.id}`,
+    allocationId: allocation.id,
+    isAllocation: true,
+    leadNumber: '',
+    leadId: null,
+    lead: '',
+    title: allocation.title || '',
+    description: allocation.description || '',
+    department: allocation.department || '',
+    owner: allocation.assignee || 'Unassigned',
+    assigneeName: allocation.assignee || 'Unassigned',
+    dueDate: allocation.deadline ? formatDateDDMMYYYY(allocation.deadline) : '',
+    deadline: allocation.deadline || '',
+    priority: allocation.priority || 'Medium',
+    status: normaliseTaskStatus(allocation.status),
+    source: 'Task Allocation',
+    createdAt: allocation.createdAt || '',
+  };
+}
+
 export default function TasksPage() {
-  const tasks = useCrmStore((s) => s.tasks);
+  const crmTasks = useCrmStore((s) => s.tasks);
+  const taskAllocations = useCrmStore((s) => s.taskAllocations);
+  const tasks = useMemo(
+    () => [...crmTasks, ...taskAllocations.map(allocationTaskRow)],
+    [crmTasks, taskAllocations]
+  );
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const kpis = useMemo(() => {
     const currency = localStorage.getItem('evenmore_currency') || 'INR (₹)';
     // Same selector as the CRM Dashboard, Reports and Leads (BUG-030).
-    const k = computeCrmKpis({ leads, tasks, deals });
+    const k = computeCrmKpis({ leads, tasks: crmTasks, deals });
     return {
       ...k,
       pipelineValue: formatCurrency(k.pipelineValue, currency, { noDecimals: true }),
       expected: formatCurrency(k.revenueExpected, currency),
     };
-  }, [leads, tasks, deals]);
-  const updateTask = useCrmStore((s) => s.updateTask);
+  }, [leads, crmTasks, deals]);
   const permissions = useAppStore((s) => s.permissions) || [];
   const canViewTasks = ['view_all_crm_tasks', 'view_own_crm_tasks', '*'].some((code) => permissions.includes(code));
+  const canManage = useCanManageAllocations();
   const [activeStatus, setActiveStatus] = useState('All');
   const [search, setSearch] = useState('');
   const [sortField, setSortField] = useState('dueDate');
   const [sortDirection, setSortDirection] = useState('asc');
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   // Complete Task Modal state
   const [completeTarget, setCompleteTarget] = useState(null);
@@ -56,16 +89,18 @@ export default function TasksPage() {
     { label: 'Completed', value: tasks.filter((t) => t.status === 'Completed').length.toString(), icon: 'chart', tone: 'green' },
   ];
 
-  function toggleComplete(task) {
-    if (task.status === 'Completed') {
-      // Re-opening is an ordinary edit; completing goes through the modal so
-      // the server can apply the outcome and next action.
-      updateTask(task.id, {
-        status: 'Open',
-        outcome: null,
-        nextAction: null,
-        completionNote: null,
-      }).catch((err) => console.warn('[CRM] task not reopened:', describeError(err)));
+  async function toggleComplete(task) {
+    // A completed task is final here; completing goes through the modal so
+    // the server can apply the outcome and next action.
+    if (task.status === 'Completed') return;
+    if (task.isAllocation) {
+      try {
+        await updateAllocation(task.allocationId, { status: 'Completed' });
+        setSuccessToast('Task completed.');
+        window.setTimeout(() => setSuccessToast(''), 2500);
+      } catch (err) {
+        useAppStore.getState().showToast?.(`Task not completed — ${describeError(err)}`);
+      }
       return;
     }
     const lead = resolveLeadForTask(task);
@@ -92,6 +127,52 @@ export default function TasksPage() {
     setCompleteTarget(null);
   }
 
+  async function handleAssignTask(data) {
+    setIsModalOpen(false);
+    try {
+      if (data.leadId) {
+        const due = data.deadline ? new Date(data.deadline) : null;
+        const hasValidDue = due && !Number.isNaN(due.getTime());
+        const pad = (n) => String(n).padStart(2, '0');
+        const dueAt = hasValidDue
+          ? `${pad(due.getDate())}/${pad(due.getMonth() + 1)}/${due.getFullYear()}, ${pad(due.getHours())}:${pad(due.getMinutes())}`
+          : undefined;
+        await useCrmStore.getState().createTask({
+          title: data.title,
+          leadId: data.leadId,
+          assigneeId: data.assigneeId,
+          department: data.department,
+          priority: data.priority,
+          status: data.status || 'Open',
+          dueDate: hasValidDue ? data.deadline : undefined,
+          description: data.description,
+          extra: {
+            ...(dueAt ? { dueAt } : {}),
+            ...(data.fileName ? { fileName: data.fileName } : {}),
+          },
+        });
+      } else {
+        const allocationStatus = data.status === 'In Progress' || data.status === 'Completed'
+          ? data.status
+          : 'Pending';
+        await createAllocation({
+          title: data.title,
+          department: data.department,
+          assigneeId: data.assigneeId,
+          priority: data.priority === 'Urgent' ? 'High' : data.priority,
+          deadline: data.deadline,
+          status: allocationStatus,
+          description: data.description,
+          fileName: data.fileName,
+        });
+      }
+      setSuccessToast('Task assigned successfully.');
+      window.setTimeout(() => setSuccessToast(''), 2500);
+    } catch (err) {
+      useAppStore.getState().showToast?.(`Task not assigned — ${describeError(err)}`);
+    }
+  }
+
   function handleSort(field) {
     if (sortField === field) {
       setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
@@ -115,6 +196,7 @@ export default function TasksPage() {
         (t.lead && String(t.lead ?? '').toLowerCase().includes(q)) ||
         (t.leadNumber && String(t.leadNumber).toLowerCase().includes(q)) ||
         (t.owner && String(t.owner ?? '').toLowerCase().includes(q)) ||
+        (t.department && String(t.department ?? '').toLowerCase().includes(q)) ||
         (t.source && String(t.source ?? '').toLowerCase().includes(q));
       return matchesStatus && matchesSearch;
     });
@@ -122,9 +204,22 @@ export default function TasksPage() {
     return [...filtered].sort((a, b) => {
       const dir = sortDirection === 'asc' ? 1 : -1;
       if (sortField === 'dueDate') {
-        const da = a.dueDate ? new Date(a.dueDate).getTime() : 0;
-        const db = b.dueDate ? new Date(b.dueDate).getTime() : 0;
-        return (da - db) * dir;
+        // Due / open tasks always appear before closed (Completed / Cancelled) tasks.
+        const openA = isTaskOpen(a);
+        const openB = isTaskOpen(b);
+        if (openA !== openB) return openA ? -1 : 1;
+
+        const isoA = taskDueISO(a);
+        const isoB = taskDueISO(b);
+        if (Boolean(isoA) !== Boolean(isoB)) return isoA ? -1 : 1;
+        if (isoA && isoB && isoA !== isoB) {
+          return isoA.localeCompare(isoB) * dir;
+        }
+        const timeA = String(a.dueTime || '');
+        const timeB = String(b.dueTime || '');
+        if (timeA !== timeB) return timeA.localeCompare(timeB) * dir;
+
+        return String(a.leadNumber || a.id || '').localeCompare(String(b.leadNumber || b.id || ''));
       }
       if (sortField === 'priority') {
         const weight = { Urgent: 4, High: 3, Medium: 2, Low: 1 };
@@ -138,6 +233,13 @@ export default function TasksPage() {
     });
   }, [tasks, activeStatus, search, sortField, sortDirection]);
 
+  function renderSortIcon(field) {
+    if (sortField !== field) return <ArrowUpDown size={12} className="opacity-50" />;
+    return sortDirection === 'asc'
+      ? <ArrowUp size={12} className="text-primary" />
+      : <ArrowDown size={12} className="text-primary" />;
+  }
+
   const columns = [
     {
       key: 'leadNumber',
@@ -146,7 +248,7 @@ export default function TasksPage() {
           onClick={() => handleSort('leadNumber')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Lead ID <ArrowUpDown size={12} />
+          Lead ID {renderSortIcon('leadNumber')}
         </span>
       ),
       // The Lead ID opens that lead's page.
@@ -163,7 +265,7 @@ export default function TasksPage() {
           onClick={() => handleSort('title')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Task Title <ArrowUpDown size={12} />
+          Task Title {renderSortIcon('title')}
         </span>
       ),
       render: (val, row) => {
@@ -173,7 +275,21 @@ export default function TasksPage() {
         return (
           <div className="space-y-1 min-w-[220px]">
             <div className="flex items-center gap-2 flex-wrap">
-              <strong className="text-[13px] font-semibold text-text">{val}</strong>
+              {row.isAllocation ? (
+                <Link
+                  to={`/crm/tasks/allocation/${encodeURIComponent(row.allocationId)}`}
+                  className="text-[13px] font-semibold text-text hover:text-blue-600 hover:underline"
+                >
+                  {val}
+                </Link>
+              ) : (
+                <strong className="text-[13px] font-semibold text-text">{val}</strong>
+              )}
+              {row.isAllocation && (
+                <span className="badge badge-blue" title="Assigned via Task Allocation">
+                  Allocated
+                </span>
+              )}
               {isAuto && (
                 <span className="badge badge-blue" title="Created by Lead Stage Automation">
                   Auto · Lead Stage
@@ -188,6 +304,11 @@ export default function TasksPage() {
             {row.lead && (
               <span className="block text-xs text-muted">
                 Related Lead: <span className="font-medium text-text-secondary">{row.lead}</span>
+              </span>
+            )}
+            {row.isAllocation && row.department && (
+              <span className="block text-xs text-muted">
+                Department: <span className="font-medium text-text-secondary">{row.department}</span>
               </span>
             )}
             {row.completionOutcome && (
@@ -213,7 +334,7 @@ export default function TasksPage() {
           onClick={() => handleSort('owner')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Assignee <ArrowUpDown size={12} />
+          Assignee {renderSortIcon('owner')}
         </span>
       ),
       // Two-argument renders: DataTable hands a one-argument render the whole
@@ -248,12 +369,12 @@ export default function TasksPage() {
           onClick={() => handleSort('dueDate')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Due <ArrowUpDown size={12} />
+          Due {renderSortIcon('dueDate')}
         </span>
       ),
-      render: (val, _row) => (
+      render: (val, row) => (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[13px] text-text-secondary">
-          <Calendar size={13} className="text-muted" /> {val || 'Today'}
+          <Calendar size={13} className="text-muted" /> {val || (row.isAllocation ? 'No deadline' : 'Today')}
         </span>
       ),
     },
@@ -264,7 +385,7 @@ export default function TasksPage() {
           onClick={() => handleSort('priority')}
           className="inline-flex items-center gap-1 whitespace-nowrap cursor-pointer hover:text-primary"
         >
-          Priority <ArrowUpDown size={12} />
+          Priority {renderSortIcon('priority')}
         </span>
       ),
       render: (val, _row) => {
@@ -295,12 +416,13 @@ export default function TasksPage() {
           <button
             type="button"
             onClick={() => toggleComplete(row)}
-            title={row.status === 'Completed' ? 'Reopen task' : 'Complete task'}
-            aria-label={row.status === 'Completed' ? `Reopen task ${row.title || ''}` : `Complete task ${row.title || ''}`}
-            className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition cursor-pointer ${
+            disabled={row.status === 'Completed'}
+            title={row.status === 'Completed' ? 'Task completed' : 'Complete task'}
+            aria-label={row.status === 'Completed' ? 'Task completed' : `Complete task ${row.title || ''}`}
+            className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition ${
               row.status === 'Completed'
-                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100'
-                : 'bg-card text-muted border-border hover:bg-card-hover hover:text-emerald-600'
+                ? 'bg-emerald-50 text-emerald-600 border-emerald-200 cursor-default'
+                : 'bg-card text-muted border-border hover:bg-card-hover hover:text-emerald-600 cursor-pointer'
             }`}
           >
             <CheckCircle2 size={15} />
@@ -332,6 +454,16 @@ export default function TasksPage() {
         title="CRM Tasks"
         subtitle="Track follow-ups, scheduled calls, demos, and sales milestones."
         breadcrumb={[{ label: 'CRM', to: '/crm/leads' }, { label: 'Tasks' }]}
+        actions={canManage ? (
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
+          >
+            <Plus size={15} strokeWidth={2.5} />
+            Assign Task
+          </button>
+        ) : null}
       />
 
       <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
@@ -344,7 +476,7 @@ export default function TasksPage() {
         </CrmKpiCard>
 
         <CrmKpiCard label="Pending Tasks" value={kpis.pendingTasks} icon={Clock} tone="amber">
-          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue · {tasks.length} total</div>
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue · {crmTasks.length} total</div>
         </CrmKpiCard>
 
         <CrmKpiCard label="Deals in Pipeline" value={kpis.pipelineDeals} icon={TrendingUp} tone="purple">
@@ -356,12 +488,12 @@ export default function TasksPage() {
         </CrmKpiCard>
       </div>
 
-      <div className="card bg-card rounded-xl border border-border p-3 sm:p-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
+      <div className="bg-card rounded-xl border border-border shadow-xs overflow-hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 border-b border-border-subtle">
           <div
             role="tablist"
             aria-label="Filter tasks by status"
-            className="flex gap-1.5 overflow-x-auto scrollbar-none -mx-1 px-1 pb-0.5"
+            className="flex flex-wrap gap-1.5 pb-0.5"
           >
             {['All', 'Open', 'In Progress', 'Waiting', 'Overdue', 'Completed', 'Forwarded'].map((status) => (
               <button
@@ -381,16 +513,28 @@ export default function TasksPage() {
             ))}
           </div>
 
-          <div className="relative w-full lg:w-72 shrink-0">
-            <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-            <input
-              type="text"
-              placeholder="Search tasks, leads, assignee..."
-              aria-label="Search tasks"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-card text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-            />
+          <div className="flex items-center gap-2 w-full lg:w-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+              title={`Currently ${sortDirection === 'asc' ? 'Ascending' : 'Descending'} — click to switch`}
+              aria-label={`Sort order: ${sortDirection === 'asc' ? 'Ascending' : 'Descending'}`}
+              className="h-9 px-2.5 shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card text-xs font-semibold text-text-secondary hover:text-text hover:border-primary/40 cursor-pointer transition"
+            >
+              {sortDirection === 'asc' ? <ArrowUp size={13} className="text-primary" /> : <ArrowDown size={13} className="text-primary" />}
+              <span>{sortDirection === 'asc' ? 'Asc' : 'Desc'}</span>
+            </button>
+            <div className="relative flex-1 lg:w-72">
+              <Search size={15} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Search tasks, leads, assignee..."
+                aria-label="Search tasks"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full h-9 pl-8 pr-3 rounded-lg border border-border bg-card text-[13px] text-text placeholder:text-muted focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+              />
+            </div>
           </div>
         </div>
 
@@ -399,8 +543,18 @@ export default function TasksPage() {
           data={filteredTasks}
           rowKey="id"
           emptyMessage="No tasks found matching your filters."
+          embedded
         />
       </div>
+
+      {/* Assign Task Modal */}
+      <AssignTaskModal
+        key={isModalOpen ? 'open' : 'closed'}
+        isOpen={isModalOpen}
+        showTaskFields
+        onClose={() => setIsModalOpen(false)}
+        onSubmit={handleAssignTask}
+      />
 
       {/* Complete Task Modal */}
       <CompleteTaskModal
@@ -413,11 +567,12 @@ export default function TasksPage() {
       />
 
       {/* Success Toast */}
-      {successToast && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-4 duration-200">
+      {successToast && createPortal(
+        <div className="fixed bottom-6 right-6 z-[2147483000] flex items-center gap-2 bg-emerald-600 text-white px-4 py-3 rounded-xl shadow-lg text-[13px] font-semibold animate-in fade-in slide-in-from-bottom-4 duration-200 pointer-events-auto">
           <CheckCircle2 size={16} />
           {successToast}
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

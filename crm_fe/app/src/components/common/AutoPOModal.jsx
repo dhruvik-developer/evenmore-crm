@@ -5,6 +5,7 @@ import { getCurrentDateFormatted, getCurrentISODate } from '../../utils/dateUtil
 import { sanitizeNumberInput, handleNumberInputFocus } from '../../utils/stringUtils';
 import { Modal } from '../ui/Modal';
 import { generateShortagePOs } from '../../services/purchaseShortageService';
+import { tenantCurrencySymbol, formatTenantAmount } from '../../utils/currencyUtils';
 
 const cellInput = 'w-full p-1.5 border border-border rounded-lg bg-card text-text text-xs';
 
@@ -128,7 +129,7 @@ const ShortagePOModal = ({ isOpen, onClose, shortageLines, source, onCreated }) 
                 <th className="p-2 text-right">Net short</th>
                 <th className="p-2 text-left min-w-[160px]">Vendor</th>
                 <th className="p-2 text-right w-24">Order qty</th>
-                <th className="p-2 text-right w-24">Rate (₹)</th>
+                <th className="p-2 text-right w-24">Rate ({tenantCurrencySymbol()})</th>
                 <th className="p-2 w-8"></th>
               </tr>
             </thead>
@@ -412,7 +413,7 @@ const SingleItemAutoPOModal = ({
               />
             </div>
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">Unit Cost Price (₹)</label>
+              <label className="block font-semibold text-slate-700 mb-1">Unit Cost Price ({tenantCurrencySymbol()})</label>
               <input
                 type="number"
                 step="0.01"
@@ -451,7 +452,7 @@ const SingleItemAutoPOModal = ({
             <div className="font-mono text-xs text-slate-600">
               Total PO:{' '}
               <strong className="text-slate-900 font-bold">
-                {formatCurrency ? formatCurrency(totalPOAmount) : `₹${totalPOAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`}
+                {formatCurrency ? formatCurrency(totalPOAmount) : formatTenantAmount(totalPOAmount, { minDecimals: 2, maxDecimals: 2 })}
               </strong>
             </div>
             <div className="flex items-center gap-2">

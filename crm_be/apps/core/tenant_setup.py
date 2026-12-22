@@ -50,6 +50,7 @@ KEPT_MODELS = {
     "crm.StageTask",
     "crm.Form",
     "crm.UserAllocation",
+    "crm.GreetingTemplate",
     "pms.Department",
     "pms.StageConfig",
     "pms.Settings",
@@ -139,7 +140,13 @@ def bootstrap_configuration(client):
     ensure_default(
         CompanyProfile,
         client=client,
-        defaults={"legal_name": client.name, "trade_name": client.name},
+        defaults={
+            "legal_name": client.name,
+            "trade_name": client.name,
+            # Money is shown in the profile's currency (api.md §1.6), so it
+            # starts as the currency the tenant was created with.
+            "currency": (getattr(client, "currency", None) or "INR").upper(),
+        },
     )
     for key, value in (("preferences", DEFAULT_PREFERENCES), ("tax", DEFAULT_TAX_SETTINGS)):
         ensure_default(Setting, client=client, key=key, defaults={"value": value})
