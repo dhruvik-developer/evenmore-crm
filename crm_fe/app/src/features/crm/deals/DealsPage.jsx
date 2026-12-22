@@ -66,6 +66,20 @@ function uniqueLabels(values) {
   return [...new Set(values.map((v) => String(v || '').trim()).filter(Boolean))];
 }
 
+function isWonStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === 'won' || n === 'closed won';
+}
+
+function isLostStage(stage) {
+  const n = String(stage || '').trim().toLowerCase();
+  return n === 'lost' || n === 'closed lost' || n === 'deal lost';
+}
+
+function isSameStage(a, b) {
+  return String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+}
+
 /** Whether a deal's date falls inside one of the `DATE_RANGES` windows. */
 function inDateRange(deal, range) {
   if (!range || range === 'All Time') return true;
@@ -225,7 +239,12 @@ export default function DealsPage() {
   const KANBAN_STAGES = STAGES;
 
   const reopenTargetStage = useMemo(
-    () => STAGES.find((s) => !['won', 'lost'].includes(String(s).trim().toLowerCase())) || STAGES[0] || 'New Lead',
+    () => STAGES.find((s) => !isWonStage(s) && !isLostStage(s)) || STAGES[0] || 'New Lead',
+    [STAGES],
+  );
+
+  const lostTargetStage = useMemo(
+    () => STAGES.find((s) => isLostStage(s)) || 'Lost',
     [STAGES],
   );
 
@@ -423,14 +442,6 @@ export default function DealsPage() {
   const stats = useMemo(() => {
     const totalDeals = deals.length;
     const valueSum = deals.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0);
-    const isWonStage = (s) => {
-      const n = String(s || '').trim().toLowerCase();
-      return n === 'won' || n === 'closed won';
-    };
-    const isLostStage = (s) => {
-      const n = String(s || '').trim().toLowerCase();
-      return n === 'lost' || n === 'closed lost' || n === 'deal lost';
-    };
     const wonList = deals.filter((d) => isWonStage(resolveDealStage(d)));
     const lostDeals = deals.filter((d) => isLostStage(resolveDealStage(d))).length;
     const closedDeals = wonList.length + lostDeals;
@@ -667,17 +678,18 @@ export default function DealsPage() {
 
   const handleStageDrop = async (dealId, targetStage) => {
     const current = deals.find((d) => String(d.id) === String(dealId));
-    if (!current || resolveDealStage(current) === targetStage) {
+    const currentStage = current ? resolveDealStage(current) : '';
+    if (!current || isSameStage(currentStage, targetStage)) {
       setOpenMenuDealId(null);
       return;
     }
 
-    if (current.stage === 'Lost' && !isAdmin) {
+    if (isLostStage(currentStage) && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
       return;
     }
-    if (resolveDealStage(current) === 'Won' && targetStage === 'Lost') {
+    if (isWonStage(currentStage) && isLostStage(targetStage)) {
       setOpenMenuDealId(null);
       showNotification('A won deal cannot be moved to Lost.');
       return;
@@ -685,7 +697,7 @@ export default function DealsPage() {
 
     // Losing a deal also marks its lead Lost and only an admin can reopen it:
     // never a one-click move (QA 2026-11-26).
-    if (targetStage === 'Lost' && !(await confirmDialog({ title: 'Mark Deal Lost', message: `Mark deal "${current.name || current.title || ''}" as Lost?${current.leadId ? '\n\nIts lead is marked Lost too.' : ''} Only an admin can reopen it.`, confirmLabel: 'Mark Lost', danger: true }))) {
+    if (isLostStage(targetStage) && !(await confirmDialog({ title: 'Mark Deal Lost', message: `Mark deal "${current.name || current.title || ''}" as Lost?${current.leadId ? '\n\nIts lead is marked Lost too.' : ''} Only an admin can reopen it.`, confirmLabel: 'Mark Lost', danger: true }))) {
       setOpenMenuDealId(null);
       return;
     }
@@ -750,22 +762,23 @@ export default function DealsPage() {
 
   const handleMoveStage = async (dealId, targetStage, message, extraUpdates = {}) => {
     const current = deals.find((d) => String(d.id) === String(dealId));
-    if (!current || resolveDealStage(current) === targetStage) {
+    const currentStage = current ? resolveDealStage(current) : '';
+    if (!current || isSameStage(currentStage, targetStage)) {
       setOpenMenuDealId(null);
       return false;
     }
-    if (current.stage === 'Lost' && !isAdmin) {
+    if (isLostStage(currentStage) && !isAdmin) {
       setOpenMenuDealId(null);
       showNotification('Only an admin can reopen a lost deal.');
       return false;
     }
-    if (resolveDealStage(current) === 'Won' && targetStage === 'Lost') {
+    if (isWonStage(currentStage) && isLostStage(targetStage)) {
       setOpenMenuDealId(null);
       showNotification('A won deal cannot be moved to Lost.');
       return false;
     }
 
-    const nextTag = targetStage === 'Won' ? 'Won' : targetStage === 'Lost' ? 'Lost' : current.tag === 'Won' || current.tag === 'Lost' ? '' : current.tag;
+    const nextTag = isWonStage(targetStage) ? 'Won' : isLostStage(targetStage) ? 'Lost' : current.tag === 'Won' || current.tag === 'Lost' ? '' : current.tag;
     const updatedRecord = {
       ...current,
       ...extraUpdates,
@@ -1361,7 +1374,7 @@ export default function DealsPage() {
                                     <span>View Deal</span>
                                   </button>
 
-                                  {resolveDealStage(deal) === 'Lost' && isAdmin && (
+                                  {isLostStage(resolveDealStage(deal)) && isAdmin && (
                                     <button
                                       type="button"
                                       onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
@@ -1372,7 +1385,7 @@ export default function DealsPage() {
                                     </button>
                                   )}
 
-                                  {resolveDealStage(deal) === 'Lost' && !isAdmin ? (
+                                  {isLostStage(resolveDealStage(deal)) && !isAdmin ? (
                                     <p className="px-3.5 py-1.5 text-[11px] text-slate-400 border-t border-slate-100 mt-1">
                                       Only an admin can reopen a lost deal.
                                     </p>
@@ -1382,7 +1395,7 @@ export default function DealsPage() {
                                     Move to
                                   </div>
                                   <div className="grid grid-cols-2 gap-1 px-2 pb-1">
-                                    {KANBAN_STAGES.filter((s) => s !== resolveDealStage(deal) && !(resolveDealStage(deal) === 'Won' && s === 'Lost')).map((s) => (
+                                    {KANBAN_STAGES.filter((s) => !isSameStage(s, resolveDealStage(deal)) && !(isWonStage(resolveDealStage(deal)) && isLostStage(s))).map((s) => (
                                       <button
                                         key={s}
                                         type="button"
@@ -1420,17 +1433,17 @@ export default function DealsPage() {
 
                                   <div className="my-1 border-t border-slate-100" />
 
-                                  {resolveDealStage(deal) !== 'Lost' && resolveDealStage(deal) !== 'Won' && (
+                                  {!isLostStage(resolveDealStage(deal)) && !isWonStage(resolveDealStage(deal)) && (
                                     <button
                                       type="button"
-                                      onClick={() => handleStageDrop(deal.id, 'Lost')}
+                                      onClick={() => handleStageDrop(deal.id, lostTargetStage)}
                                       className="w-full px-3.5 py-2 text-left text-xs font-semibold text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
                                     >
                                       <XCircle size={13} className="text-rose-500" />
                                       <span>Mark as Lost</span>
                                     </button>
                                   )}
-                                  {resolveDealStage(deal) === 'Lost' && isAdmin && (
+                                  {isLostStage(resolveDealStage(deal)) && isAdmin && (
                                     <button
                                       type="button"
                                       onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
@@ -1604,10 +1617,10 @@ export default function DealsPage() {
                             <Edit2 size={13} />
                           </button>
                         )}
-                        {resolveDealStage(deal) !== 'Lost' && resolveDealStage(deal) !== 'Won' && (
+                        {!isLostStage(resolveDealStage(deal)) && !isWonStage(resolveDealStage(deal)) && (
                           <button
                             type="button"
-                            onClick={() => handleStageDrop(deal.id, 'Lost')}
+                            onClick={() => handleStageDrop(deal.id, lostTargetStage)}
                             className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 cursor-pointer"
                             title="Lost Deal (Mark as Lost)"
                             aria-label={`Mark deal ${deal.name} as lost`}
@@ -1615,7 +1628,7 @@ export default function DealsPage() {
                             <XCircle size={13} />
                           </button>
                         )}
-                        {resolveDealStage(deal) === 'Lost' && isAdmin && (
+                        {isLostStage(resolveDealStage(deal)) && isAdmin && (
                           <button
                             type="button"
                             onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
