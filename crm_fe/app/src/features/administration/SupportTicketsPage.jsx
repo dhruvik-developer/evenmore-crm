@@ -103,7 +103,7 @@ export default function SupportTicketsPage() {
 
   const handleUpdateTicket = async (e) => {
     e?.preventDefault();
-    if (!selectedTicket) return;
+    if (!selectedTicket || isTicketSolved(selectedTicket)) return;
     setUpdating(true);
     try {
       const updated = await api.patch(`/support/tickets/${selectedTicket.id}/`, {
@@ -308,13 +308,7 @@ export default function SupportTicketsPage() {
           <span className="text-xs text-muted-foreground mr-1 flex items-center gap-1 shrink-0">
             <Filter size={12} /> Status:
           </span>
-          {[
-            { label: 'ALL', count: kpis.total },
-            { label: 'Open', count: kpis.open },
-            { label: 'In Progress', count: kpis.inProgress },
-            { label: 'Resolved', count: tickets.filter((t) => (t.status || '').toLowerCase() === 'resolved').length },
-            { label: 'Closed', count: tickets.filter((t) => (t.status || '').toLowerCase() === 'closed').length },
-          ].map(({ label, count }) => (
+          {['ALL', 'Open', 'Resolved'].map((label) => (
             <button
               key={label}
               onClick={() => setStatusFilter(label)}
@@ -325,13 +319,6 @@ export default function SupportTicketsPage() {
               }`}
             >
               <span>{label}</span>
-              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${
-                statusFilter.toUpperCase() === label.toUpperCase()
-                  ? 'bg-white/20 text-white'
-                  : 'bg-white text-slate-600 border border-slate-200'
-              }`}>
-                {count}
-              </span>
             </button>
           ))}
         </div>
@@ -582,7 +569,9 @@ export default function SupportTicketsPage() {
       </div>
 
       {/* Review / Resolve Modal */}
-      {selectedTicket && (
+      {selectedTicket && (() => {
+        const isViewOnly = isTicketSolved(selectedTicket);
+        return (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-3 sm:p-4">
           <div {...ticketDialog.dialogProps} className="bg-white rounded-2xl border border-border shadow-2xl max-w-lg w-full max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
             {/* Modal Header */}
@@ -644,55 +633,87 @@ export default function SupportTicketsPage() {
                 )}
 
                 <div className="pt-2 border-t border-border">
-                  <label className="text-xs font-bold text-slate-700 block mb-1">Update Status</label>
-                  <select
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value)}
-                    className="w-full text-xs p-2 rounded-lg border border-border bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <option value="Open">Open</option>
-                    <option value="In Progress">In Progress</option>
-                    <option value="Resolved">Resolved</option>
-                    <option value="Closed">Closed</option>
-                  </select>
+                  <label className="text-xs font-bold text-slate-700 block mb-1">
+                    {isViewOnly ? 'Status' : 'Update Status'}
+                  </label>
+                  {isViewOnly ? (
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 border border-border">
+                      {getStatusBadge(selectedTicket.status)}
+                      {selectedTicket.resolved_at && (
+                        <span className="text-[11px] text-muted-foreground">
+                          Resolved on {formatDisplayDateTime(selectedTicket.resolved_at)}
+                        </span>
+                      )}
+                    </div>
+                  ) : (
+                    <select
+                      value={editStatus}
+                      onChange={(e) => setEditStatus(e.target.value)}
+                      className="w-full text-xs p-2 rounded-lg border border-border bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                    >
+                      <option value="Open">Open</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Resolved">Resolved</option>
+                      <option value="Closed">Closed</option>
+                    </select>
+                  )}
                 </div>
 
                 <div>
                   <label className="text-xs font-bold text-slate-700 block mb-1">
                     Resolution Notes / Answer to User
                   </label>
-                  <textarea
-                    rows={3}
-                    value={editResolution}
-                    onChange={(e) => setEditResolution(e.target.value)}
-                    placeholder="Provide resolution details or actions taken to help the requester..."
-                    className="w-full text-xs p-2.5 rounded-lg border border-border bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 resize-none"
-                  />
+                  {isViewOnly ? (
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-border text-xs text-slate-800 whitespace-pre-wrap max-h-36 overflow-y-auto leading-relaxed">
+                      {selectedTicket.resolution || 'No resolution notes provided.'}
+                    </div>
+                  ) : (
+                    <textarea
+                      rows={3}
+                      value={editResolution}
+                      onChange={(e) => setEditResolution(e.target.value)}
+                      placeholder="Provide resolution details or actions taken to help the requester..."
+                      className="w-full text-xs p-2.5 rounded-lg border border-border bg-white focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 resize-none"
+                    />
+                  )}
                 </div>
               </div>
 
               {/* Modal Footer */}
               <div className="p-3.5 sm:p-4 border-t border-border bg-slate-50/70 shrink-0 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedTicket(null)}
-                  className="px-3.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 hover:bg-slate-200/60 transition cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={updating}
-                  className="px-4 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition cursor-pointer shadow-2xs disabled:opacity-50"
-                >
-                  {updating ? <RotateCcw size={13} className="animate-spin" /> : <Send size={13} />}
-                  <span>Save Updates</span>
-                </button>
+                {isViewOnly ? (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTicket(null)}
+                    className="px-4 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 hover:bg-slate-900 text-white transition cursor-pointer"
+                  >
+                    Close
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedTicket(null)}
+                      className="px-3.5 py-1.5 text-xs font-medium rounded-lg text-slate-600 hover:bg-slate-200/60 transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={updating}
+                      className="px-4 py-1.5 text-xs font-bold rounded-lg bg-blue-600 hover:bg-blue-700 text-white flex items-center gap-1.5 transition cursor-pointer shadow-2xs disabled:opacity-50"
+                    >
+                      {updating ? <RotateCcw size={13} className="animate-spin" /> : <Send size={13} />}
+                      <span>Save Updates</span>
+                    </button>
+                  </>
+                )}
               </div>
             </form>
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

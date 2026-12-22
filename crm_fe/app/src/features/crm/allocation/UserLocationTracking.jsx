@@ -683,9 +683,9 @@ export default function UserLocationTracking() {
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><Timer size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Worked Time</p><strong className="text-xs text-slate-800">{selected.worked}</strong></div>
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><History size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Idle Time</p><strong className="text-xs text-slate-800">{selected.idle}</strong></div>
                 </div>
-                <div className="grid grid-cols-2 gap-2.5 text-[11px]">
-                  <div className="rounded-xl border border-slate-200 p-2.5"><p className="text-slate-400 text-[11px]">Location Status</p><strong className="text-emerald-600 flex items-center gap-1 mt-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{selected.atSite}</strong></div>
-                  <div className="rounded-xl border border-slate-200 p-2.5"><p className="text-slate-400 text-[11px]">Battery</p><strong className="text-slate-800 flex items-center gap-1 mt-0.5"><Battery size={13} className="text-emerald-500" />{selected.battery != null ? `${selected.battery}%` : '—'}</strong></div>
+                <div className="rounded-xl border border-slate-200 p-2.5 text-[11px]">
+                  <p className="text-slate-400 text-[11px]">Location Status</p>
+                  <strong className="text-emerald-600 flex items-center gap-1 mt-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{selected.atSite}</strong>
                 </div>
               </div>
             )}

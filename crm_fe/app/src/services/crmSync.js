@@ -503,6 +503,25 @@ export const CRM_RESOURCES = {
   projects: { path: '/crm/projects/', toApi: projectToApi, fromApi: projectFromApi },
 
   contracts: { path: '/crm/contracts/', toApi: contractToApi, fromApi: contractFromApi },
+
+  contractTemplates: {
+    path: '/crm/contract-templates/',
+    toApi: (t) => compact({
+      name: t.name,
+      contractType: t.contractType ?? '',
+      description: t.description ?? '',
+      terms: t.terms ?? '',
+      isActive: activeFlag(t),
+    }),
+    fromApi: (row) => ({
+      ...row,
+      contractType: row.contractType || row.contract_type || '',
+      description: row.description || '',
+      terms: row.terms || '',
+      isActive: row.isActive ?? row.is_active ?? true,
+      _synced: true,
+    }),
+  },
 };
 
 export const crmSync = createSync(CRM_RESOURCES, { label: 'crmSync' });
@@ -512,6 +531,7 @@ export const CRM_PULL_ORDER = [
   'stages', 'dealStages', 'sources', 'industries', 'lostReasons',
   'leads', 'deals', 'tasks', 'masterTasks', 'stageTasks',
   'taskAllocations', 'userAllocations', 'forms', 'projects', 'contracts',
+  'contractTemplates',
 ];
 
 // ── endpoints that are not plain collections ────────────────────────────────

@@ -47,6 +47,7 @@ const CRM_KEY_PERMISSIONS = {
   forms: '/crm/leads/forms',
   projects: '/crm/projects',
   contracts: '/crm/contracts',
+  contractTemplates: '/crm/contracts',
 };
 
 const CRM_KEY_FEATURES = {
@@ -71,6 +72,7 @@ const EMPTY = {
   forms: [],
   projects: [],
   contracts: [],
+  contractTemplates: [],
 };
 
 function canSeeAllCrmTasks() {

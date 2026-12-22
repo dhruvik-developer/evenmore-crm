@@ -220,3 +220,55 @@ export async function addDealActivity(dealId, entry = {}) {
     description: entry.description || '',
   });
 }
+
+export function loadContractTemplates() {
+  const templates = useCrmStore.getState().contractTemplates || [];
+  return [...templates]
+    .filter((t) => t.isActive !== false)
+    .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+}
+
+export async function createContractTemplate(input = {}) {
+  const name = String(input.name ?? '').trim();
+  if (!name) throw new Error('Template name is required.');
+  const saved = await useCrmStore.getState().createRecord('contractTemplates', {
+    name,
+    contractType: String(input.contractType ?? '').trim(),
+    description: String(input.description ?? '').trim(),
+    terms: String(input.terms ?? '').trim(),
+    isActive: true,
+  });
+  if (!saved) throw new Error('Sign in to save contract templates.');
+  notifyUpdated();
+  return saved;
+}
+
+export async function updateContractTemplate(templateId, patch = {}) {
+  const name = String(patch.name ?? '').trim();
+  if (!name) throw new Error('Template name is required.');
+  const saved = await useCrmStore.getState().updateRecord('contractTemplates', templateId, {
+    name,
+    contractType: String(patch.contractType ?? '').trim(),
+    description: String(patch.description ?? '').trim(),
+    terms: String(patch.terms ?? '').trim(),
+  });
+  notifyUpdated();
+  return saved;
+}
+
+export async function deleteContractTemplate(templateId) {
+  await useCrmStore.getState().deleteRecord('contractTemplates', templateId);
+  notifyUpdated();
+}
+
+export function applyContractTemplate(templateName, current = {}, customTemplates = loadContractTemplates()) {
+  const matched = customTemplates.find((t) => t.name === templateName);
+  if (!matched) return { ...current, template: templateName };
+  return {
+    ...current,
+    template: matched.name,
+    ...(matched.contractType ? { contractType: matched.contractType } : {}),
+    ...(matched.description ? { description: matched.description } : {}),
+    ...(matched.terms ? { terms: matched.terms } : {}),
+  };
+}

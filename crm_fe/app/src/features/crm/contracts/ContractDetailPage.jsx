@@ -24,7 +24,7 @@ import {
 
 import {
   CONTRACT_TYPES,
-  CONTRACT_TEMPLATES,
+  applyContractTemplate,
   findContract,
   updateContract,
   deleteContract,
@@ -34,6 +34,7 @@ import {
   formatContractDate,
   getContractDisplayStatus,
 } from '../../../services/contractService';
+import { ContractTemplateOptions } from './ContractTemplatesModal';
 
 /** `YYYY-MM-DD` of the day after `isoDate` (local calendar, no TZ shift). */
 function nextIsoDay(isoDate) {
@@ -712,24 +713,6 @@ export default function ContractDetailPage() {
               <>
                 <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Accept contract'} onClick={() => openWorkflow('Accepted')}><Check size={14} /> Accept</button>
                 <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Decline contract'} onClick={() => openWorkflow('Declined')}><XCircle size={14} /> Decline</button>
-                <button
-                  type="button"
-                  className="btn-outline btn-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  disabled={!canRenewContract}
-                  title={renewTitle}
-                  onClick={openRenew}
-                >
-                  <RefreshCw size={14} /> Renew Contract
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline btn-sm text-rose-600 border-rose-200 hover:bg-rose-50 disabled:opacity-50 disabled:cursor-not-allowed"
-                  disabled={!canCloseContract}
-                  title={isTerminalStatus ? `Contract is already ${contract.status}` : 'Close contract'}
-                  onClick={openCloseContract}
-                >
-                  <CheckCircle2 size={14} /> Close Contract
-                </button>
               </>
             )}
             <button
@@ -754,6 +737,28 @@ export default function ContractDetailPage() {
               <summary className="btn-outline btn-sm cursor-pointer list-none"><MoreHorizontal size={15} /> More</summary>
               <div className="absolute z-10 top-full right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs">
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openEdit(); }}><Pencil size={14} /> Edit Contract</button>
+                {canManageContracts && (
+                  <>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={!canRenewContract}
+                      title={renewTitle}
+                      onClick={() => { closeMoreMenu(); openRenew(); }}
+                    >
+                      <RefreshCw size={14} /> Renew Contract
+                    </button>
+                    <button
+                      type="button"
+                      className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                      disabled={!canCloseContract}
+                      title={isTerminalStatus ? `Contract is already ${contract.status}` : 'Close contract'}
+                      onClick={() => { closeMoreMenu(); openCloseContract(); }}
+                    >
+                      <CheckCircle2 size={14} /> Close Contract
+                    </button>
+                  </>
+                )}
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left" onClick={() => { closeMoreMenu(); setDeleteOpen(true); }}><Trash2 size={14} /> Delete Contract</button>
               </div>
             </details>
@@ -1093,10 +1098,10 @@ export default function ContractDetailPage() {
             </label>
             <label className="space-y-1.5 font-semibold text-slate-600 sm:col-span-2">
               Template
-              <select value={form.template || ''} onChange={(e) => setForm({ ...form, template: e.target.value })}
+              <select value={form.template || ''} onChange={(e) => setForm((current) => applyContractTemplate(e.target.value, current))}
                 className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
                 <option value="">Select template</option>
-                {CONTRACT_TEMPLATES.map((template) => <option key={template} value={template}>{template}</option>)}
+                <ContractTemplateOptions />
               </select>
             </label>
           </div>

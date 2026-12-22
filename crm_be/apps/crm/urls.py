@@ -27,6 +27,7 @@ router.register(
 router.register("calling-pools", views.CallingPoolViewSet, basename="crm-calling-pools")
 router.register("deals", views.DealViewSet, basename="crm-deals")
 router.register("contracts", views.ContractViewSet, basename="crm-contracts")
+router.register("contract-templates", views.ContractTemplateViewSet, basename="crm-contract-templates")
 router.register("projects", views.CrmProjectViewSet, basename="crm-projects")
 router.register("sources", views.SourceViewSet, basename="crm-sources")
 router.register("industries", views.IndustryViewSet, basename="crm-industries")

@@ -801,6 +801,8 @@ class SupportTicketViewSet(TenantModelViewSet):
         return {**super().create_defaults(), "raised_by": self.request.user}
 
     def perform_update(self, serializer):
+        if (serializer.instance.status or "").lower() in ("resolved", "closed"):
+            raise ValidationFailed("Resolved or closed tickets cannot be edited.")
         new_status = serializer.validated_data.get("status")
         resolution = serializer.validated_data.get(
             "resolution", serializer.instance.resolution

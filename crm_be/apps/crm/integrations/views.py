@@ -326,6 +326,14 @@ class IntegrationCatalogView(APIView):
         return Response({"categories": categories, "allowed_integrations": allowed})
 
 
+def _configured_credential_keys(item: LeadSourceIntegration) -> list[str]:
+    """Return names of non-empty credential keys configured on an integration."""
+    creds = decrypt_credentials(item.encrypted_credentials)
+    if not isinstance(creds, dict):
+        return []
+    return [k for k, v in creds.items() if v is not None and str(v).strip() != ""]
+
+
 class LeadSourceIntegrationViewSet(ViewSet):
     """
     Tenant-scoped CRUD for connected lead-source integrations.
@@ -375,6 +383,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
                     ),
                     "created_at": item.created_at.isoformat() if item.created_at else None,
                     "leads_count": provider_counts.get(item.provider, 0),
+                    "configured_credentials": _configured_credential_keys(item),
                 }
                 for item in qs
             ]
@@ -396,6 +405,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
                 "is_active": item.is_active,
                 "last_synced_at": item.last_synced_at.isoformat() if item.last_synced_at else None,
                 "settings": item.settings if isinstance(item.settings, dict) else {},
+                "configured_credentials": _configured_credential_keys(item),
             }
         return Response(data)
 
@@ -483,6 +493,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
             "webhook_url": request.build_absolute_uri(
                 f"/webhooks/leads/{item.provider}/?token={item.settings.get('webhook_token')}"
             ),
+            "configured_credentials": _configured_credential_keys(item),
         }, status=status.HTTP_201_CREATED)
 
     def partial_update(self, request, pk=None):
@@ -545,6 +556,7 @@ class LeadSourceIntegrationViewSet(ViewSet):
             "external_account_id": item.external_account_id,
             "is_active": item.is_active,
             "settings": item.settings if isinstance(item.settings, dict) else {},
+            "configured_credentials": _configured_credential_keys(item),
         })
 
     def destroy(self, request, pk=None):

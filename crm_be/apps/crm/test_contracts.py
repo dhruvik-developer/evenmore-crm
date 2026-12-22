@@ -126,3 +126,38 @@ class ContractTests(CrmBase):
         resp = self.post(self.url("send-email/"), {"email": "x@y.test"}, api=api)
         self.assertIn(resp.status_code, (403, 404), resp.content)
         self.assertEqual(len(mail.outbox), 0)
+
+    def test_tenant_can_crud_custom_contract_templates(self):
+        base = "/contract-templates/"
+        created = self.post(base, {
+            "name": "Enterprise SaaS SLA",
+            "contractType": "Service Contract",
+            "description": "Annual SaaS support and uptime SLA",
+            "terms": "99.9% uptime guarantee and 30-day net payment.",
+        })
+        self.assertEqual(created.status_code, 201, created.content)
+        tpl = created.json()
+        tpl_id = tpl["id"]
+        self.assertEqual(tpl["name"], "Enterprise SaaS SLA")
+        self.assertEqual(tpl["contractType"], "Service Contract")
+
+        listed = self.api.get("/api/v1/crm/contract-templates/")
+        self.assertEqual(listed.status_code, 200, listed.content)
+        rows = listed.json().get("data") or listed.json().get("results") or []
+        self.assertTrue(any(r["id"] == tpl_id for r in rows))
+
+        updated = self.patch(f"{base}{tpl_id}/", {
+            "name": "Enterprise SaaS SLA v2",
+            "terms": "Updated SLA terms.",
+        })
+        self.assertEqual(updated.status_code, 200, updated.content)
+        self.assertEqual(updated.json()["name"], "Enterprise SaaS SLA v2")
+
+        deleted = self.api.delete(f"/api/v1/crm/contract-templates/{tpl_id}/")
+        self.assertIn(deleted.status_code, (200, 204), deleted.content)
+
+    def test_read_only_user_cannot_create_custom_contract_template(self):
+        viewer = make_user(self.tenant, "tc10@crm.test", "Caller Ten", "TC")
+        api = as_user(viewer)
+        resp = self.post("/contract-templates/", {"name": "Unauthorized"}, api=api)
+        self.assertEqual(resp.status_code, 403, resp.content)

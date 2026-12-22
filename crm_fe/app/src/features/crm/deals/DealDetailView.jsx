@@ -12,7 +12,8 @@ import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useLeadDetailStore, EMPTY_DETAIL } from '../../../stores/leadDetailStore';
 import { describeError, pullDealActivities, pushDealActivity } from '../../../services/crmSync';
-import { CONTRACT_TYPES, createContract, getContractDisplayStatus } from '../../../services/contractService';
+import { CONTRACT_TYPES, applyContractTemplate, createContract, getContractDisplayStatus } from '../../../services/contractService';
+import { ContractTemplateOptions } from '../contracts/ContractTemplatesModal';
 import { inventoryService } from '../../../services/domainServices';
 import { hasPlanFeature } from '../../../utils/navAccess';
 import { formatTenantAmount, tenantCurrencySymbol } from '../../../utils/currencyUtils';
@@ -110,6 +111,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
       useCrmStore.getState().refresh('deals').catch(() => {});
       if (hasContracts) {
         useCrmStore.getState().refresh('contracts').catch(() => {});
+        useCrmStore.getState().refresh('contractTemplates').catch(() => {});
       }
     }
   }, [deal?.id, hasContracts]);
@@ -410,6 +412,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
         await createContract({
           dealId: deal.id, customerId: deal.customerId, customer: deal.client,
           contractType: editor.contractType || 'Other', startDate: editor.startDate, endDate: editor.endDate,
+          template: editor.template || '',
           description: title, terms: editor.terms || '', status: 'Draft',
         });
         loadActivities();
@@ -580,7 +583,7 @@ export default function DealDetailView({ deal, initialTab, onEdit, onNotify, onU
           </>
         )}
         {editor.type === 'Activity' && <><label>Activity type<select value={editor.activityType || 'Note Added'} onChange={(event) => setEditor({ ...editor, activityType: event.target.value })}>{['Note Added', 'Call Completed', 'Meeting', 'Follow-up', 'Email'].map((type) => <option key={type}>{type}</option>)}</select></label><label>Details<textarea rows={3} value={editor.description || ''} onChange={(event) => setEditor({ ...editor, description: event.target.value })} /></label></>}
-        {editor.type === 'Contract' && <><label>Contract type<select value={editor.contractType || 'Other'} onChange={(event) => setEditor({ ...editor, contractType: event.target.value })}>{CONTRACT_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label><div className="deal-form-grid"><label>Start date *<input required type="date" value={editor.startDate || ''} onChange={(event) => setEditor({ ...editor, startDate: event.target.value })} /></label><label>End date *<input required type="date" value={editor.endDate || ''} onChange={(event) => setEditor({ ...editor, endDate: event.target.value })} /></label></div><label>Terms *<textarea required rows={6} value={editor.terms || ''} onChange={(event) => setEditor({ ...editor, terms: event.target.value })} /></label></>}
+        {editor.type === 'Contract' && <><div className="deal-form-grid"><label>Contract type<select value={editor.contractType || 'Other'} onChange={(event) => setEditor({ ...editor, contractType: event.target.value })}>{CONTRACT_TYPES.map((type) => <option key={type}>{type}</option>)}</select></label><label>Template<select value={editor.template || ''} onChange={(event) => setEditor((current) => { const next = applyContractTemplate(event.target.value, current); return { ...next, title: next.description || current.title }; })}><option value="">Select template</option><ContractTemplateOptions /></select></label></div><div className="deal-form-grid"><label>Start date *<input required type="date" value={editor.startDate || ''} onChange={(event) => setEditor({ ...editor, startDate: event.target.value })} /></label><label>End date *<input required type="date" value={editor.endDate || ''} onChange={(event) => setEditor({ ...editor, endDate: event.target.value })} /></label></div><label>Terms *<textarea required rows={6} value={editor.terms || ''} onChange={(event) => setEditor({ ...editor, terms: event.target.value })} /></label></>}
         {error && <p role="alert" className="text-rose-600">{error}</p>}<div className="deal-form-footer"><button type="button" className="btn-outline btn-sm" onClick={() => setEditor(null)}>Cancel</button><button className="btn-primary btn-sm" type="submit">Save {editor.type === 'Contract' ? 'Draft' : editor.type}</button></div></form>}
     </Modal>
   </div>;

@@ -526,6 +526,18 @@ class SupportTicketApiTests(CoreBase):
         )
         self.assertEqual(patch_resp2.status_code, 200, patch_resp2.content)
 
+    def test_resolved_ticket_cannot_be_edited(self):
+        ticket = self._ticket(status="Resolved", resolution="Original fix")
+        resp = as_user(self.admin).patch(
+            f"{API}/support/tickets/{ticket.id}/",
+            {"status": "Open", "resolution": "Changed fix"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "Resolved")
+        self.assertEqual(ticket.resolution, "Original fix")
+
 
 class GlobalSearchApiTests(CoreBase):
     slug = "core-search"

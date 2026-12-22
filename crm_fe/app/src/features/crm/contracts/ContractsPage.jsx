@@ -16,13 +16,14 @@ import { useERP } from '../../../context/ERPContext';
 import { downloadContractAsPdf } from '../../../utils/contractPrint';
 import {
   CONTRACT_TYPES,
-  CONTRACT_TEMPLATES,
+  applyContractTemplate,
   loadContracts,
   createContract,
   formatContractMoney,
   formatContractDate,
   getContractDisplayStatus,
 } from '../../../services/contractService';
+import ContractTemplatesModal, { ContractTemplateOptions } from './ContractTemplatesModal';
 
 const DEFAULT_PAGE_SIZE = 10;
 const EMPTY_FORM = {
@@ -42,7 +43,7 @@ function statusTone(status) {
   return 'bg-slate-100 text-slate-600 border border-slate-200';
 }
 
-function ContractForm({ form, setForm, deals, availableCustomers = [] }) {
+function ContractForm({ form, setForm, deals, availableCustomers = [], onManageTemplates }) {
   return (
     <div className="space-y-4 text-xs">
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -113,11 +114,18 @@ function ContractForm({ form, setForm, deals, availableCustomers = [] }) {
 
         </label>
         <label className="space-y-1.5 font-semibold text-slate-600 sm:col-span-2">
-          Template
-          <select value={form.template} onChange={(e) => setForm({ ...form, template: e.target.value })}
+          <span className="flex items-center justify-between gap-2">
+            <span>Template</span>
+            {onManageTemplates && (
+              <button type="button" onClick={onManageTemplates} className="text-[11px] font-semibold text-blue-600 hover:underline">
+                + Custom Template
+              </button>
+            )}
+          </span>
+          <select value={form.template} onChange={(e) => setForm((current) => applyContractTemplate(e.target.value, current))}
             className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
             <option value="">Select template</option>
-            {CONTRACT_TEMPLATES.map((template) => <option key={template} value={template}>{template}</option>)}
+            <ContractTemplateOptions />
           </select>
         </label>
       </div>
@@ -156,6 +164,7 @@ export default function ContractsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const [createOpen, setCreateOpen] = useState(false);
+  const [templatesOpen, setTemplatesOpen] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState('');
@@ -194,7 +203,10 @@ export default function ContractsPage() {
   useEffect(() => { refresh(); }, [storeContracts, storeDeals]);
   // The server generates contracts on its own (an accepted estimate), so the
   // list is re-read from it whenever the page opens.
-  useEffect(() => { useCrmStore.getState().refresh('contracts').catch(() => {}); }, []);
+  useEffect(() => {
+    useCrmStore.getState().refresh('contracts').catch(() => {});
+    useCrmStore.getState().refresh('contractTemplates').catch(() => {});
+  }, []);
 
   useEffect(() => { setPage(1); }, [search, statusFilter, typeFilter, customerFilter, fromDate, toDate, pageSize]);
 
@@ -314,7 +326,12 @@ export default function ContractsPage() {
       <PageHeader
         title="Contracts"
         subtitle="Manage contracts, agreements and renewals."
-        actions={<button type="button" className="btn-primary" onClick={() => { setFormError(''); setForm(EMPTY_FORM); setCreateOpen(true); }}><Plus size={14} /> Create Contract</button>}
+        actions={
+          <div className="flex items-center gap-2">
+            <button type="button" className="btn-outline" onClick={() => setTemplatesOpen(true)}><FileText size={14} /> Templates</button>
+            <button type="button" className="btn-primary" onClick={() => { setFormError(''); setForm(EMPTY_FORM); setCreateOpen(true); }}><Plus size={14} /> Create Contract</button>
+          </div>
+        }
       />
 
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700">{error}</p>}
@@ -446,7 +463,7 @@ export default function ContractsPage() {
 
       <Modal isOpen={createOpen} onClose={() => !busy && setCreateOpen(false)} title="Create Contract" subtitle="Fill in the contract details" size="lg">
         <form onSubmit={submitCreate} noValidate className="space-y-4">
-          <ContractForm form={form} setForm={setForm} deals={deals} availableCustomers={availableCustomers} />
+          <ContractForm form={form} setForm={setForm} deals={deals} availableCustomers={availableCustomers} onManageTemplates={() => setTemplatesOpen(true)} />
           {formError && <p role="alert" className="text-xs text-rose-600">{formError}</p>}
           <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
             <button type="button" className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold" disabled={busy} onClick={() => setCreateOpen(false)}>Cancel</button>
@@ -454,6 +471,12 @@ export default function ContractsPage() {
           </div>
         </form>
       </Modal>
+
+      <ContractTemplatesModal
+        isOpen={templatesOpen}
+        onClose={() => setTemplatesOpen(false)}
+        onSelectTemplate={createOpen ? (tpl) => setForm((current) => applyContractTemplate(tpl.name, current, [tpl])) : undefined}
+      />
 
       <Modal isOpen={Boolean(created)} onClose={() => setCreated(null)}
         footer={created && (

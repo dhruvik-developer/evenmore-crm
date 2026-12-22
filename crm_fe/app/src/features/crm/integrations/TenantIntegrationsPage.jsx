@@ -192,9 +192,26 @@ export default function TenantIntegrationsPage() {
     });
   };
 
+  const isConnectionFormValid = (() => {
+    const item = connectModal.catalogItem;
+    if (!item) return false;
+    if (!String(connectModal.name || '').trim()) return false;
+    const extField = item.external_account_field;
+    if (extField && !String(connectModal.externalAccountId || '').trim()) return false;
+    const configuredCreds = Array.isArray(connectModal.existing?.configured_credentials)
+      ? connectModal.existing.configured_credentials
+      : [];
+    const requiredCreds = (item.requires || []).filter((field) => field !== extField);
+    return requiredCreds.every((field) => {
+      const hasInput = String(connectModal.credentials?.[field] || '').trim().length > 0;
+      const hasExisting = Boolean(connectModal.existing) && configuredCreds.includes(field);
+      return hasInput || hasExisting;
+    });
+  })();
+
   const handleSaveConnection = async (e) => {
     e.preventDefault();
-    if (!connectModal.catalogItem) return;
+    if (!connectModal.catalogItem || !isConnectionFormValid) return;
     setSaving(true);
     setError('');
     setNotice('');
@@ -651,7 +668,9 @@ export default function TenantIntegrationsPage() {
             </div>
             <form onSubmit={handleSaveConnection} className="p-6 space-y-4">
               <div className="space-y-1">
-                <label className="text-xs font-bold text-text-secondary block">Connection Name</label>
+                <label className="text-xs font-bold text-text-secondary block">
+                  Connection Name <span className="text-danger-text">*</span>
+                </label>
                 <input
                   required
                   value={connectModal.name}
@@ -662,8 +681,12 @@ export default function TenantIntegrationsPage() {
               <div className="space-y-1">
                 <label className="text-xs font-bold text-text-secondary block">
                   {connectModal.catalogItem.external_account_label || 'External Account / Page ID'}
+                  {connectModal.catalogItem.external_account_field && (
+                    <span className="text-danger-text"> *</span>
+                  )}
                 </label>
                 <input
+                  required={Boolean(connectModal.catalogItem.external_account_field)}
                   value={connectModal.externalAccountId}
                   onChange={(e) =>
                     setConnectModal((prev) => ({ ...prev, externalAccountId: e.target.value }))
@@ -674,12 +697,18 @@ export default function TenantIntegrationsPage() {
               </div>
               {(connectModal.catalogItem.requires || [])
                 .filter((field) => field !== connectModal.catalogItem.external_account_field)
-                .map((field) => (
+                .map((field) => {
+                  const isConfigured =
+                    Boolean(connectModal.existing) &&
+                    Array.isArray(connectModal.existing.configured_credentials) &&
+                    connectModal.existing.configured_credentials.includes(field);
+                  return (
                 <div key={field} className="space-y-1">
                   <label className="text-xs font-bold text-text-secondary block capitalize">
-                    {field.replace(/_/g, ' ')}
+                    {field.replace(/_/g, ' ')} <span className="text-danger-text">*</span>
                   </label>
                   <input
+                    required={!isConfigured}
                     type={
                       field.includes('secret') || field.includes('key') || field.includes('token')
                         ? 'password'
@@ -694,14 +723,15 @@ export default function TenantIntegrationsPage() {
                       }));
                     }}
                     placeholder={
-                      connectModal.existing && (field.includes('secret') || field.includes('key') || field.includes('token'))
+                      isConfigured && (field.includes('secret') || field.includes('key') || field.includes('token'))
                         ? 'Leave blank to keep existing secret'
                         : `Enter ${field.replace(/_/g, ' ')}`
                     }
                     className="w-full px-3.5 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
                   />
                 </div>
-              ))}
+                  );
+                })}
               {connectModal.catalogItem.supports_polling && (
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-text-secondary block">
@@ -877,8 +907,8 @@ export default function TenantIntegrationsPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
-                  className="px-5 py-2 rounded-[var(--btn-radius)] text-sm font-semibold bg-primary hover:bg-primary-hover text-white disabled:opacity-60 cursor-pointer"
+                  disabled={saving || !isConnectionFormValid}
+                  className="px-5 py-2 rounded-[var(--btn-radius)] text-sm font-semibold bg-primary hover:bg-primary-hover text-white disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {saving ? 'Saving...' : 'Save Connection'}
                 </button>
