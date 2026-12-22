@@ -455,6 +455,8 @@ export function UsersPage() {
   });
   // Inline error under the Phone Number field (create + edit modals).
   const [phoneError, setPhoneError] = useState('');
+  // Inline error under the Email Address field (create + edit modals).
+  const [emailError, setEmailError] = useState('');
   // The role's own permissions, so the modal can save the difference.
   const [rolePermissions, setRolePermissions] = useState([]);
   const [permissionsLoading, setPermissionsLoading] = useState(false);
@@ -565,6 +567,7 @@ export function UsersPage() {
   const openCreateModal = () => {
     setCreateModalError('');
     setPhoneError('');
+    setEmailError('');
     setShowCreatePassword(false);
     setUserForm({
       name: '',
@@ -611,6 +614,7 @@ export function UsersPage() {
 
     if (!userForm.email || !userForm.email.trim()) {
       const msg = 'Email Address is required.';
+      setEmailError(msg);
       setCreateModalError(msg);
       showNotification(msg);
       return;
@@ -618,10 +622,12 @@ export function UsersPage() {
 
     const emailRes = validateEmail(userForm.email, true);
     if (!emailRes.isValid) {
+      setEmailError(emailRes.message);
       setCreateModalError(emailRes.message);
       showNotification(emailRes.message);
       return;
     }
+    setEmailError('');
 
     if (!userForm.phone || !userForm.phone.trim() || userForm.phone.trim() === '+91') {
       const msg = 'Phone Number is required.';
@@ -684,6 +690,9 @@ export function UsersPage() {
         password: userForm.password,
       });
     } catch (err) {
+      const rawEmailErr = err?.payload?.field_errors?.email;
+      const emailErrMsg = Array.isArray(rawEmailErr) ? rawEmailErr[0] : rawEmailErr;
+      if (emailErrMsg) setEmailError(String(emailErrMsg));
       const msg = `User not created — ${describeError(err)}`;
       setCreateModalError(msg);
       showNotification(msg);
@@ -703,6 +712,7 @@ export function UsersPage() {
   const openEditModal = (user) => {
     setEditModalError('');
     setPhoneError('');
+    setEmailError('');
     const target = user || activeUser;
     if (!target) return;
     setUserToModify(target);
@@ -730,10 +740,12 @@ export function UsersPage() {
 
     const emailRes = validateEmail(userForm.email, true);
     if (!emailRes.isValid) {
+      setEmailError(emailRes.message);
       setEditModalError(emailRes.message);
       showNotification(emailRes.message);
       return;
     }
+    setEmailError('');
 
     const editPhone = validatePhone(userForm.phone);
     if (!editPhone.isValid) {
@@ -770,6 +782,9 @@ export function UsersPage() {
       setEditModalError('');
       showNotification(`User details updated for "${saved?.name || userForm.name}"!`);
     } catch (err) {
+      const rawEmailErr = err?.payload?.field_errors?.email;
+      const emailErrMsg = Array.isArray(rawEmailErr) ? rawEmailErr[0] : rawEmailErr;
+      if (emailErrMsg) setEmailError(String(emailErrMsg));
       const msg = `Change not saved — ${describeError(err)}`;
       setEditModalError(msg);
       showNotification(msg);
@@ -1458,9 +1473,19 @@ export function UsersPage() {
                     required
                     placeholder="xyz@gmail.com"
                     value={userForm.email}
-                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value });
+                      if (emailError) setEmailError('');
+                    }}
+                    aria-invalid={emailError ? 'true' : undefined}
+                    aria-describedby={emailError ? 'create-user-email-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 ${emailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-200 focus:ring-blue-500'}`}
                   />
+                  {emailError && (
+                    <p id="create-user-email-error" className="mt-1 text-[11px] font-semibold text-rose-600">
+                      {emailError}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -1705,9 +1730,19 @@ export function UsersPage() {
                     type="email"
                     required
                     value={userForm.email}
-                    onChange={(e) => setUserForm({ ...userForm, email: e.target.value })}
-                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    onChange={(e) => {
+                      setUserForm({ ...userForm, email: e.target.value });
+                      if (emailError) setEmailError('');
+                    }}
+                    aria-invalid={emailError ? 'true' : undefined}
+                    aria-describedby={emailError ? 'edit-user-email-error' : undefined}
+                    className={`w-full p-2.5 bg-slate-50 border rounded-xl focus:outline-none focus:ring-2 ${emailError ? 'border-rose-400 focus:ring-rose-500' : 'border-slate-200 focus:ring-blue-500'}`}
                   />
+                  {emailError && (
+                    <p id="edit-user-email-error" className="mt-1 text-[11px] font-semibold text-rose-600">
+                      {emailError}
+                    </p>
+                  )}
                 </div>
 
                 <div>

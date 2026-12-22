@@ -13,6 +13,10 @@ from apps.core.tenancy import bypass_rls_context
 from apps.core.validators import validate_email_format, validate_phone_number
 
 from .invites import send_invite_on_commit
+
+DUPLICATE_EMAIL_MESSAGE = (
+    "Please enter correct email address. This email address is already in use."
+)
 from .models import (
     Client,
     Department,
@@ -366,12 +370,12 @@ class UserSerializer(BaseModelSerializer):
 
     def validate_email(self, value):
         value = validate_email_format(value, "email", required=True)
-        client_id = self.context.get("client_id")
-        existing = User.objects.filter(client_id=client_id, email=value, deleted_at__isnull=True)
-        if self.instance is not None:
-            existing = existing.exclude(pk=self.instance.pk)
-        if existing.exists():
-            raise serializers.ValidationError("A user with this email already exists.")
+        with bypass_rls_context():
+            existing = User.objects.filter(email__iexact=value, deleted_at__isnull=True)
+            if self.instance is not None:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
         return value
 
     def validate_phone(self, value):

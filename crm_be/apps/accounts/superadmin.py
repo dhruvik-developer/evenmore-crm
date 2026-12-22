@@ -23,7 +23,7 @@ from .authentication import build_tokens
 from .models import Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
 from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
 from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans, get_subscription_state, serialize_renewal_request
-from .serializers import ClientSerializer, RoleSerializer, UserSerializer
+from .serializers import ClientSerializer, DUPLICATE_EMAIL_MESSAGE, RoleSerializer, UserSerializer
 
 
 FREE_PLAN_ERROR = (
@@ -343,9 +343,7 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
         cleaned = value.strip().lower()
         with bypass_rls_context():
             if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
-                raise serializers.ValidationError(
-                    "This email is already registered to another user or tenant. Please use a different email."
-                )
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
         return cleaned
 
 

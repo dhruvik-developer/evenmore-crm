@@ -73,6 +73,7 @@ except ImportError:  # hrms removed in the CRM-only build: no employee sync
 from .serializers import (
     ChangePasswordSerializer,
     ClientSerializer,
+    DUPLICATE_EMAIL_MESSAGE,
     ForgotPasswordSerializer,
     LoginSerializer,
     MeUserSerializer,
@@ -147,7 +148,7 @@ class TenantSignupSerializer(serializers.Serializer):
         cleaned = value.strip().lower()
         with bypass_rls_context():
             if User.objects.filter(email__iexact=cleaned, deleted_at__isnull=True).exists():
-                raise serializers.ValidationError("This email is already registered.")
+                raise serializers.ValidationError(DUPLICATE_EMAIL_MESSAGE)
         return cleaned
 
     def validate_slug(self, value):
