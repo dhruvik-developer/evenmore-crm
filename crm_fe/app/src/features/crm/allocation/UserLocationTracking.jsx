@@ -422,25 +422,46 @@ export default function UserLocationTracking() {
       showToast('Geolocation is not supported by this browser.');
       return;
     }
+    if (typeof window !== 'undefined' && window.isSecureContext === false) {
+      showToast('Location sharing requires HTTPS (or localhost).');
+      return;
+    }
     setSharingLocation(true);
+
+    const submitPosition = async (pos) => {
+      try {
+        await postUserLocation({
+          userId: currentUser?.id,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracy: pos.coords.accuracy,
+        });
+        await loadLocations();
+        showToast('Your live GPS location has been recorded!');
+      } catch (err) {
+        const msg = err?.message || err?.data?.detail || 'Failed to save your location ping.';
+        showToast(msg);
+      } finally {
+        setSharingLocation(false);
+      }
+    };
+
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        try {
-          await postUserLocation({
-            userId: currentUser?.id,
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracy: pos.coords.accuracy,
-          });
-          await loadLocations();
-          showToast('Your live GPS location has been recorded!');
-        } catch {
-          showToast('Failed to save your location ping.');
-        } finally {
-          setSharingLocation(false);
-        }
-      },
+      submitPosition,
       (err) => {
+        // High-accuracy GPS often times out or is unavailable on desktops/indoors;
+        // retry with standard network/Wi-Fi accuracy before failing.
+        if (err && (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE)) {
+          navigator.geolocation.getCurrentPosition(
+            submitPosition,
+            (fallbackErr) => {
+              setSharingLocation(false);
+              showToast(fallbackErr?.message || 'Unable to access browser location.');
+            },
+            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
+          );
+          return;
+        }
         setSharingLocation(false);
         showToast(err?.message || 'Unable to access browser location.');
       },

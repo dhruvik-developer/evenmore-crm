@@ -1,11 +1,15 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import basicSsl from '@vitejs/plugin-basic-ssl';
+
+const useDevHttps = process.env.VITE_DEV_HTTPS !== 'false';
 
 export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    ...(useDevHttps ? [basicSsl()] : []),
   ],
   server: {
     port: 5173,
