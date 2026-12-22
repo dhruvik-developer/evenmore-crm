@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, KeyRound, LayoutList, RefreshCw, Search, Shield } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -111,25 +111,33 @@ export function SuperAdminUsersPage() {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const requestSeqRef = useRef(0);
+  const didMountSearchRef = useRef(false);
+  const searchTimerRef = useRef(null);
 
   const load = async (overrides = {}) => {
+    const requestId = ++requestSeqRef.current;
     const targetPage = overrides.page ?? page;
     const targetPageSize = overrides.pageSize ?? pageSize;
     const targetTenant = overrides.tenantId ?? selectedTenant;
+    const targetSearch = overrides.search ?? search;
     setLoading(true);
     try {
       const params = {
-        search,
+        search: targetSearch,
         page: targetPage,
         page_size: targetPageSize,
       };
       if (targetTenant) params.clientId = targetTenant;
       const res = await superadminService.listUsers(params);
+      if (requestId !== requestSeqRef.current) return;
       const list = res.results || res.data || res || [];
       setUsers(Array.isArray(list) ? list : []);
       setTotalUsers(res.count ?? (Array.isArray(list) ? list.length : 0));
     } finally {
-      setLoading(false);
+      if (requestId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -148,6 +156,28 @@ export function SuperAdminUsersPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, pageSize]);
 
+  useEffect(() => {
+    if (!didMountSearchRef.current) {
+      didMountSearchRef.current = true;
+      return;
+    }
+    searchTimerRef.current = setTimeout(() => {
+      searchTimerRef.current = null;
+      if (page !== 1) {
+        setPage(1);
+      } else {
+        load({ page: 1, search });
+      }
+    }, 300);
+    return () => {
+      if (searchTimerRef.current) {
+        clearTimeout(searchTimerRef.current);
+        searchTimerRef.current = null;
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -162,6 +192,10 @@ export function SuperAdminUsersPage() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (searchTimerRef.current) {
+            clearTimeout(searchTimerRef.current);
+            searchTimerRef.current = null;
+          }
           if (page !== 1) {
             setPage(1);
           } else {
@@ -175,7 +209,7 @@ export function SuperAdminUsersPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by user name, email, or tenant..."
+            placeholder="Search by user name or email..."
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-border bg-card text-text text-sm focus:outline-none focus:border-primary"
           />
         </div>
