@@ -344,8 +344,8 @@ export default function ContractsPage() {
         <KpiCard label="Contract Value" value={formatContractMoney(stats.value)} icon={IndianRupee} tone="blue" />
       </div>
 
-      <div className="card p-4">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+      <div className="bg-card rounded-xl border border-border shadow-xs overflow-hidden">
+        <div className="p-3 border-b border-border-subtle grid grid-cols-1 sm:grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
           <div className="relative sm:col-span-2 md:flex-1 md:min-w-[220px]">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search contracts…" aria-label="Search contracts"
@@ -383,7 +383,7 @@ export default function ContractsPage() {
             <p className="mt-1 text-xs text-muted">Adjust the filters or create a new contract.</p>
           </div>
         ) : (
-          <div className="mt-3 overflow-x-auto rounded-xl border border-border">
+          <div className="overflow-x-auto">
             <table className="w-full min-w-[820px] text-xs">
               <thead>
                 <tr className="bg-table-head text-left text-[11px] uppercase tracking-wider text-text-secondary whitespace-nowrap">

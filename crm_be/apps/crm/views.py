@@ -465,6 +465,22 @@ class LeadViewSet(ApprovalActionsMixin, BulkDeleteMixin, TenantModelViewSet):
         services.annotate_lead_counters(request.client_id, leads)
         return Response(envelope(self.get_serializer(leads, many=True).data))
 
+    @action(detail=True, methods=["post"], url_path="reopen")
+    def reopen(self, request, pk=None):
+        """``POST /crm/leads/{id}/reopen/`` -- reopen a lost lead back to an
+        In Progress stage (admin only) and move its lost deal(s) back to
+        In Progress so it can be worked and converted to Won."""
+        lead = self.get_object()
+        lead, created_tasks = services.reopen_lead(lead, user=request.user)
+        lead.refresh_from_db()
+        services.annotate_lead_counters(request.client_id, [lead])
+        return Response(
+            {
+                "lead": self.get_serializer(lead).data,
+                "createdTasks": TaskSerializer(created_tasks, many=True).data,
+            }
+        )
+
     @action(detail=True, methods=["post"])
     def pin(self, request, pk=None):
         lead = self.get_object()

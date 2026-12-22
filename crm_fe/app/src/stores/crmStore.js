@@ -21,6 +21,7 @@ import {
   pullLeadStats,
   convertLead as convertLeadRequest,
   markLeadsLost as markLeadsLostRequest,
+  reopenLead as reopenLeadRequest,
   setLeadPinned,
   completeTask as completeTaskRequest,
   bulkDeleteLeads,
@@ -340,6 +341,14 @@ const useCrmStoreBase = create((set, get) => ({
       await get().refresh('leads');
       throw err;
     }
+  },
+
+  /** Reopen a lost lead back to In Progress; its deals follow, so both re-read. */
+  reopenLead: async (id) => {
+    const result = await reopenLeadRequest(id);
+    await Promise.all([get().refresh('leads'), get().refresh('deals')]);
+    window.dispatchEvent(new Event('crm:data-updated'));
+    return result;
   },
 
   /** The server creates the party and/or deal, so both collections re-read. */

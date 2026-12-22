@@ -176,8 +176,8 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
   }, [rows, page, pageSize]);
 
   return (
-    <div className="bg-card border border-border rounded-xl p-3 sm:p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="bg-card border border-border rounded-xl shadow-xs overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border-subtle">
         <div>
           <h3 className="text-sm font-bold text-text">{title}</h3>
           {subtitle && <p className="text-xs text-muted mt-0.5">{subtitle}</p>}
@@ -185,11 +185,11 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
         {actions && <div className="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">{actions}</div>}
       </div>
       {rows.length === 0 ? (
-        <div className="text-xs text-muted bg-card-alt border border-border-subtle rounded-lg px-3 py-6 text-center">
+        <div className="text-xs text-muted bg-card-alt px-3 py-8 text-center">
           {empty || 'No data available.'}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-border">
+        <>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs min-w-[480px]">
               <thead>
@@ -247,7 +247,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
               />
             </div>
           )}
-        </div>
+        </>
       )}
     </div>
   );
@@ -797,31 +797,31 @@ export default function CRMReportsPage() {
 
       {activeTab === 'conversion' && (
         <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+          <div className="bg-card border border-border rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div>
-                <h3 className="text-sm font-bold text-slate-800">Conversion Rate</h3>
-                <p className="text-[11px] text-slate-500 mt-0.5">Share of total leads converted into Won</p>
+                <h3 className="text-sm font-bold text-text">Conversion Rate</h3>
+                <p className="text-[11px] text-muted mt-0.5">Share of total leads converted into Won</p>
               </div>
               <ExportButtons onExport={exportConversion} />
             </div>
             <div>
-              <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600 mb-1.5">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-text-secondary mb-1.5">
                 <span>{wonLeads.length} of {totalLeads} leads won</span>
                 <span>{formatPct(conversionPct)}</span>
               </div>
-              <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+              <div className="h-2.5 rounded-full bg-soft overflow-hidden">
                 <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${Math.min(100, conversionPct)}%` }} />
               </div>
             </div>
-            <ReportBlock
-              title="Conversion Summary"
-              subtitle="Key conversion metrics"
-              columns={['Metric', 'Value']}
-              rows={conversionTableRows}
-              empty="No leads available yet."
-            />
           </div>
+          <ReportBlock
+            title="Conversion Summary"
+            subtitle="Key conversion metrics"
+            columns={['Metric', 'Value']}
+            rows={conversionTableRows}
+            empty="No leads available yet."
+          />
         </div>
       )}
 

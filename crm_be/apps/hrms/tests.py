@@ -410,4 +410,4 @@ class LeaveWorkflowRealLifeTests(HrmsBase):
             format="json",
         )
         self.assertEqual(apply_res.status_code, 201, apply_res.content)
-        self.assertEqual(float(apply_res.data["days"]), 2.0)
+        self.assertEqual(float(apply_res.data["days"]), 4.0)

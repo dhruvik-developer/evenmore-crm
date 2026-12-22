@@ -68,6 +68,7 @@ export function DataTable({
   getRowClassName,
   loading,
   compact = false,
+  embedded = false,
 }) {
   // While the rows are still loading, show placeholder rows instead of the
   // "no records" message. Left unset, an empty table follows the ERP
@@ -265,7 +266,7 @@ export function DataTable({
   }
 
   return (
-    <div className="table-card bg-card rounded-xl border border-border shadow-xs overflow-hidden">
+    <div className={embedded ? 'w-full overflow-hidden' : 'table-card bg-card rounded-xl border border-border shadow-xs overflow-hidden'}>
       {/* Optional Card Header with Title, Subtitle, and Search / Action */}
       {(title || isSearchEnabled || action) && (
         <div className="data-table-toolbar px-4 py-3 border-b border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-card-alt">

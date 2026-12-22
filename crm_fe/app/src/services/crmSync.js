@@ -671,6 +671,11 @@ export async function markLeadsLost(ids, lostReasonId = null) {
   return api.post('/crm/leads/mark-lost/', { ids, lostReasonId: lostReasonId || undefined });
 }
 
+/** `POST /crm/leads/{id}/reopen/` — reopen a lost lead back to In Progress. */
+export async function reopenLead(leadId) {
+  return crmSync.act('leads', leadId, 'reopen', {}, { raw: true });
+}
+
 /** `POST /crm/leads/{id}/convert/` — the lead becomes a party and/or a deal. */
 export async function convertLead(leadId, payload = {}) {
   return crmSync.act('leads', leadId, 'convert', payload, { raw: true });

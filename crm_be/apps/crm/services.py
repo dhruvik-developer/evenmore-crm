@@ -1376,6 +1376,74 @@ def mark_lead_lost(lead, *, lost_reason=None, user=None):
     return lead
 
 
+def reopen_in_progress_target(lead):
+    """Where an explicitly reopened lost lead goes: an active In Progress stage.
+
+    Prefers ``lead.reopen_stage`` when it maps to ``In Progress``, otherwise
+    picks the first active non-closed stage mapped to ``In Progress``, and
+    finally falls back to ``reopen_target(lead)``.
+    """
+    stage = lead.reopen_stage
+    if (
+        stage is not None
+        and stage.deleted_at is None
+        and stage.is_active
+        and not (stage.is_lost or stage.is_won)
+        and deal_stage_for_lead_stage(stage) == "In Progress"
+    ):
+        return stage
+
+    open_stages = list(
+        Stage.objects.filter(
+            client_id=lead.client_id,
+            deleted_at__isnull=True,
+            is_active=True,
+            is_lost=False,
+            is_won=False,
+        ).order_by("sequence")
+    )
+    for candidate in open_stages:
+        if (candidate.deal_stage or "").strip() == "In Progress":
+            return candidate
+    for candidate in open_stages:
+        if deal_stage_for_lead_stage(candidate) == "In Progress":
+            return candidate
+    return reopen_target(lead)
+
+
+@transaction.atomic
+def reopen_lead(lead, *, user=None):
+    """Reopen a lost lead back into an In Progress stage (and sync its deals)."""
+    if not (lead.stage and lead.stage.is_lost):
+        raise ValidationFailed("Only a lost lead can be reopened.")
+    if not is_crm_admin(user):
+        from apps.core.exceptions import PermissionDenied
+
+        raise PermissionDenied("Only an admin can reopen a lost lead.")
+    target = reopen_in_progress_target(lead)
+    if target is None:
+        raise ValidationFailed("No In Progress stage is configured. Add one in CRM System Setup.")
+    previous = lead.stage
+    lead.stage = target
+    lead.lost_reason = None
+    lead.reopen_stage = None
+    lead.save(update_fields=["stage", "lost_reason", "reopen_stage", "updated_at"])
+    record_audit(
+        client=lead.client_id,
+        actor=user,
+        action="stage_change",
+        entity_type="CrmLead",
+        entity_id=lead.id,
+        entity_label=lead.lead_number,
+        description="Lead reopened to In Progress",
+        from_value=previous.name if previous else None,
+        to_value=target.name,
+    )
+    created = run_stage_automation(lead, target, user=user)
+    sync_deals_after_lead_move(lead, previous, user=user)
+    return lead, created
+
+
 @transaction.atomic
 def mark_lead_won(lead, *, user=None):
     """The "Mark as Won" action: the lead moves to the Won stage (its stage

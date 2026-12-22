@@ -488,8 +488,8 @@ export default function TasksPage() {
         </CrmKpiCard>
       </div>
 
-      <div className="card bg-card rounded-xl border border-border p-3 sm:p-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-3">
+      <div className="bg-card rounded-xl border border-border shadow-xs overflow-hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 p-3 border-b border-border-subtle">
           <div
             role="tablist"
             aria-label="Filter tasks by status"
@@ -543,6 +543,7 @@ export default function TasksPage() {
           data={filteredTasks}
           rowKey="id"
           emptyMessage="No tasks found matching your filters."
+          embedded
         />
       </div>
 

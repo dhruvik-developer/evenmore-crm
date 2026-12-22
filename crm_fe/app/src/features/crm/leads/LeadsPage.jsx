@@ -168,6 +168,7 @@ export default function LeadsPage() {
   const createLeadRecord = useCrmStore((s) => s.createLead);
   const updateLeadRecord = useCrmStore((s) => s.updateLead);
   const markLeadsLost = useCrmStore((s) => s.markLeadsLost);
+  const reopenLeadRecord = useCrmStore((s) => s.reopenLead);
   const toggleLeadPin = useCrmStore((s) => s.toggleLeadPin);
   const convertLeadRecord = useCrmStore((s) => s.convertLead);
   const [convertTarget, setConvertTarget] = useState(null);
@@ -189,6 +190,8 @@ export default function LeadsPage() {
   const canDeleteLead = Boolean(isSuperOrAdmin || permissions.includes('delete_lead') || permissions.includes('*'));
   const canEditLead = Boolean(isSuperOrAdmin || permissions.includes('edit_lead') || permissions.includes('*'));
   const canMoveLead = Boolean(isSuperOrAdmin || permissions.includes('move_lead') || permissions.includes('*'));
+  // Matches backend is_crm_admin: only admins may reopen a lost lead.
+  const canReopenLead = Boolean(isSuperOrAdmin || permissions.includes('menu_admin') || permissions.includes('*'));
   // Same rule as the server: only these roles may hand a lead to someone else.
   const canReassignLead = canEditLead && Boolean(
     isSuperOrAdmin || ['reassign_crm_task', 'assign_task', 'manage_task_allocation', '*'].some((p) => permissions.includes(p))
@@ -429,6 +432,16 @@ export default function LeadsPage() {
   function editLeadDetails(lead) {
     if (!lead) return;
     navigate(`/crm/leads/${lead.id}?edit=1`);
+  }
+
+  async function handleReopenLead(lead) {
+    if (!lead) return;
+    try {
+      await reopenLeadRecord(lead.id);
+      showToast?.(`${lead.name} reopened and moved to In Progress.`);
+    } catch (err) {
+      showToast?.(`Lead not reopened — ${describeError(err)}`);
+    }
   }
 
   async function convertLeadToCustomer(lead) {
@@ -892,20 +905,21 @@ export default function LeadsPage() {
                 onEditLead={canEditLead ? editLeadDetails : undefined}
                 onConvertLead={canEditLead ? setConvertTarget : undefined}
                 onMarkLost={canMoveLead ? requestDeleteLead : undefined}
+                onReopenLead={canReopenLead ? handleReopenLead : undefined}
                 onUpdateLead={canEditLead ? updateLead : undefined}
                 canEditLead={canEditLead}
                 canDeleteLead={canDeleteLead}
+                footer={(
+                  <Pagination
+                    total={rows.length}
+                    page={page}
+                    pageSize={pageSize}
+                    onChange={setPage}
+                    pageSizeOptions={[10, 20, 50, 100]}
+                    onPageSizeChange={handlePageSizeChange}
+                  />
+                )}
               />
-              <div className="table-card pager-wrap px-3" style={{ marginTop: 10 }}>
-                <Pagination
-                  total={rows.length}
-                  page={page}
-                  pageSize={pageSize}
-                  onChange={setPage}
-                  pageSizeOptions={[10, 20, 50, 100]}
-                  onPageSizeChange={handlePageSizeChange}
-                />
-              </div>
             </>
           )}
         </div>

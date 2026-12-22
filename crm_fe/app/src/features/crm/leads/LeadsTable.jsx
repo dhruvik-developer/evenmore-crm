@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Activity, ArrowDown, ArrowUp, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, UserCheck, XCircle } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, ArrowUpDown, MoreVertical, NotebookPen, Pencil, Phone, Pin, RotateCcw, UserCheck, XCircle } from "lucide-react";
 import LeadAvatar from "./LeadAvatar";
 import { getLeadOrigin } from "../../../utils/leadOrigin";
 import "./LeadsTable.css";
@@ -125,7 +125,7 @@ function getLeadStatusBadge(lead, stages = []) {
   };
 }
 
-export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters.", footer = null }) {
+export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [], stages = [], sortField = '', sortDirection = 'ascending', onSort, onToggleOne, onToggleAll, onTogglePin, onAddNote, onOpenLead, onEditLead, onConvertLead, onMarkLost, onReopenLead, onUpdateLead, canEditLead = true, canDeleteLead = true, variant = "list", emptyText = "No leads match the current filters.", footer = null }) {
   const allChecked = rows.length > 0 && rows.every((row) => selected.includes(row.id));
   const [openMenuId, setOpenMenuId] = useState(null);
   // The menu is fixed to the viewport: inside the table's scroll box an
@@ -344,6 +344,20 @@ export default function LeadsTable({ rows = [], selected = [], pinnedLeadIds = [
                                   >
                                     <UserCheck size={16} />
                                     Convert to Customer
+                                  </button>
+                                )}
+                                {Boolean(onReopenLead) && isAlreadyLost && !isConvertedOrWon && (
+                                  <button
+                                    type="button"
+                                    title="Reopen lead (moves lead back to In Progress)"
+                                    style={{ color: "#2563eb" }}
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      onReopenLead?.(row);
+                                    }}
+                                  >
+                                    <RotateCcw size={16} />
+                                    Reopen Lead
                                   </button>
                                 )}
                                 {Boolean(onMarkLost) && !isConvertedOrWon && !isAlreadyLost && (

@@ -201,6 +201,37 @@ class LeadCrudTests(CrmBase):
         self.assertEqual(deal.stage, "Lost")
         self.assertIsNotNone(deal.closed_at)
 
+    def test_reopen_lost_lead_to_in_progress_then_convert(self):
+        lead = self.make_lead("Factory", company="Factory Co", stage=self.qualified)
+        resp = self.post("/leads/mark-lost/", {"ids": [str(lead.id)]})
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+        # Non-admin cannot reopen a lost lead.
+        denied_resp = self.post(f"/leads/{lead.id}/reopen/", {})
+        self.assertEqual(denied_resp.status_code, 403, denied_resp.content)
+
+        # Admin can reopen a lost lead back to In Progress, then convert to Won.
+        admin_user = User.objects.create_user(
+            email="reopen-admin@example.com", password="Pass-12345!", client=self.tenant,
+            name="Admin", is_superuser=True,
+        )
+        admin_api = as_user(admin_user)
+        reopen_resp = admin_api.post(f"{API}/leads/{lead.id}/reopen/", {}, format="json")
+        self.assertEqual(reopen_resp.status_code, 200, reopen_resp.content)
+        lead.refresh_from_db()
+        self.assertFalse(lead.stage.is_lost)
+        self.assertEqual(lead.stage_id, self.qualified.id)
+        deal = Deal.objects.get(lead=lead)
+        self.assertEqual(deal.stage, "In Progress")
+        self.assertIsNone(deal.closed_at)
+
+        convert_resp = admin_api.post(f"{API}/leads/{lead.id}/convert/", {"createCustomer": True}, format="json")
+        self.assertEqual(convert_resp.status_code, 201, convert_resp.content)
+        lead.refresh_from_db()
+        self.assertTrue(lead.stage.is_won)
+        deal.refresh_from_db()
+        self.assertEqual(deal.stage, "Won")
+
 
 # =====================================================================
 # Stage / lookup configuration

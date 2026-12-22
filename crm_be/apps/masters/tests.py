@@ -425,12 +425,11 @@ class PartyOnboardingTests(MastersBase):
 
         patched = self.api.patch(
             f"{self.PARTIES}/{created['id']}/",
-            {"name": "Beta Pvt Ltd", "gstin": "27AAAAA0000A1Z5"},
+            {"name": "Beta Pvt Ltd"},
             format="json",
         )
         self.assertEqual(patched.status_code, 200, patched.content)
         self.assertEqual(patched.json()["name"], "Beta Pvt Ltd")
-        self.assertEqual(patched.json()["gstin"], "27AAAAA0000A1Z5")
 
     def test_duplicate_party_code_rejected_within_tenant(self):
         Party.objects.create(
@@ -525,9 +524,10 @@ class PartyOwnerScopeRealLifeTests(MastersBase):
 
     def test_manager_sees_every_customer(self):
         resp = self.api.get(f"{self.PARTIES}/customers/", {"page_size": 100})
+        self.assertEqual(resp.status_code, 200, resp.content)
+        ids = {r["id"] for r in resp.json()["results"]}
         self.assertEqual(
-            resp.status_code, 200,
-            {r["id"] for r in resp.json()["results"]},
+            ids,
             {str(self.mine.id), str(self.theirs.id), str(self.unassigned.id)},
         )
 

@@ -277,21 +277,21 @@ class ReportsRealLifeTests(TestCase):
 
     def test_export_job_created_queued_and_download_url_returned(self):
         resp = self.api.post(
-            "/api/v1/reports/leads/export/",
+            "/api/v1/reports/crm-pipeline/export/",
             {"format": "csv", "params": {"stage": "Won"}},
             format="json",
         )
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertIn("downloadUrl", resp.data)
 
-        job = ExportJob.objects.filter(client=self.tenant, report_key="leads").first()
+        job = ExportJob.objects.filter(client=self.tenant, report_key="crm-pipeline").first()
         self.assertIsNotNone(job)
         self.assertEqual(job.format, "csv")
         self.assertEqual(job.status, "queued")
 
     def test_export_is_tenant_scoped(self):
         self.api.post(
-            "/api/v1/reports/leads/export/",
+            "/api/v1/reports/crm-pipeline/export/",
             {"format": "csv"}, format="json",
         )
         own_jobs = ExportJob.objects.filter(client=self.tenant).count()
@@ -300,8 +300,11 @@ class ReportsRealLifeTests(TestCase):
         other_jobs = ExportJob.objects.filter(client=self.other).count()
         self.assertEqual(other_jobs, 0)
         other_api = as_user(self.other_manager)
-        resp = other_api.get("/api/v1/reports/leads/export/")
+        resp = other_api.post(
+            "/api/v1/reports/crm-pipeline/export/",
+            {"format": "csv"}, format="json",
+        )
         self.assertEqual(resp.status_code, 200, resp.content)
 
     def test_unauthenticated_export_is_401(self):
-        self.assertEqual(APIClient().post("/api/v1/reports/leads/export/", {}).status_code, 401)
+        self.assertEqual(APIClient().post("/api/v1/reports/crm-pipeline/export/", {}).status_code, 401)
