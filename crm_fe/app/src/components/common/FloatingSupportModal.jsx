@@ -195,7 +195,7 @@ export function FloatingSupportModal() {
       const ticket = await api.post('/support/tickets/', {
         subject: subject.trim(),
         message: message.trim(),
-        page_url: window.location.href,
+        page_url: `${window.location.pathname}${window.location.search}${window.location.hash}`,
         app_version: '1.0.0',
       });
       setCreatedTicket(ticket);

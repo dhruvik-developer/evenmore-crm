@@ -63,6 +63,27 @@ const normalizeTicket = (t) => (t ? {
   raised_by_email: t.raised_by_email ?? t.raisedByEmail,
 } : t);
 
+/**
+ * Resolve a stored ticket `page_url` to a same-app relative path
+ * (`pathname + search + hash`) so links work even if the ticket was raised
+ * on a different origin, port, or scheme (e.g. localhost vs ngrok vs prod).
+ */
+function getPageContextPath(pageUrl) {
+  if (!pageUrl || typeof pageUrl !== 'string') return null;
+  const trimmed = pageUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? null : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` || '/';
+  } catch {
+    return null;
+  }
+}
+
 export default function SupportTicketsPage() {
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -537,22 +558,22 @@ export default function SupportTicketsPage() {
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        {ticket.page_url ? (
-                          <a
-                            href={ticket.page_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-600 truncate max-w-[180px]"
-                            title={ticket.page_url}
-                          >
-                            <ExternalLink size={12} className="shrink-0 text-slate-400" />
-                            <span className="truncate">
-                              {ticket.page_url.replace(/https?:\/\/[^/]+/, '') || '/'}
-                            </span>
-                          </a>
-                        ) : (
-                          <span className="text-slate-400">—</span>
-                        )}
+                        {(() => {
+                          const contextPath = getPageContextPath(ticket.page_url);
+                          if (!contextPath) return <span className="text-slate-400">—</span>;
+                          return (
+                            <a
+                              href={contextPath}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-slate-600 hover:text-blue-600 truncate max-w-[180px]"
+                              title={contextPath}
+                            >
+                              <ExternalLink size={12} className="shrink-0 text-slate-400" />
+                              <span className="truncate">{contextPath}</span>
+                            </a>
+                          );
+                        })()}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         {getStatusBadge(ticket.status)}
