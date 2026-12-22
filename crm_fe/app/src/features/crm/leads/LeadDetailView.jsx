@@ -1426,15 +1426,27 @@ function FilesTab({ lead, onCountsChange, onActivity }) {
       {viewFile && (
         <div className="modal-overlay" role="presentation" onClick={() => setViewFile(null)}>
           <div className="card p-4" style={{ maxWidth: viewFileIsPdf ? 860 : 560, width: '90%' }} onClick={(e) => e.stopPropagation()}>
-            <h4 className="font-bold text-sm">{viewFile.name}</h4>
-            <p className="text-xs text-slate-500">{viewFile.description}</p>
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-sm">{viewFile.name}</h4>
+                <p className="text-xs text-slate-500">{viewFile.description}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewFile(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
             {viewFileIsPdf && viewFileUrl ? (
               <iframe src={viewFileUrl} title={viewFile.name} className="w-full rounded-lg mt-2 border border-slate-200" style={{ height: '70vh' }} />
             ) : (
               viewFile.preview && <img src={viewFile.preview} alt={viewFile.name} style={{ width: '100%', borderRadius: 8, marginTop: 8 }} />
             )}
             <div className="flex justify-end gap-2" style={{ marginTop: 12 }}>
-              <button type="button" className="btn-ghost btn-sm" onClick={() => setViewFile(null)}>Close</button>
               <button type="button" className="btn-primary btn-sm" onClick={() => handleDownloadFile(viewFile)}>Download</button>
             </div>
           </div>

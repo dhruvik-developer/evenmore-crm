@@ -16,6 +16,7 @@ import {
   CheckCircle2,
   XCircle,
   RefreshCw,
+  X,
 } from 'lucide-react';
 import {
   createGreetingTemplate,
@@ -1065,9 +1066,11 @@ export default function GreetingTemplatesPage() {
               <button
                 type="button"
                 onClick={() => setEditing(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
               >
-                Close
+                <X size={18} />
               </button>
             </div>
 
@@ -1292,9 +1295,11 @@ export default function GreetingTemplatesPage() {
               <button
                 type="button"
                 onClick={() => setPreviewData(null)}
-                className="text-sm text-slate-500 hover:text-slate-700 cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
               >
-                Close
+                <X size={18} />
               </button>
             </div>
             <div className="p-4 bg-slate-50 space-y-3">
@@ -1329,9 +1334,11 @@ export default function GreetingTemplatesPage() {
               <button
                 type="button"
                 onClick={() => setCelebrationModal(null)}
-                className="text-slate-400 hover:text-slate-600 text-sm cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
               >
-                Close
+                <X size={18} />
               </button>
             </div>
 

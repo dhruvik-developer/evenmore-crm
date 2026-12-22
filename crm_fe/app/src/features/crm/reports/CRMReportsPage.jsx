@@ -14,6 +14,7 @@ import {
   AlertTriangle,
   IndianRupee,
   UserPlus,
+  UserCheck,
   TrendingUp,
 } from 'lucide-react';
 import PageHeader from '../../../components/ui/PageHeader';
@@ -26,7 +27,7 @@ import { CRM_EVENT } from '../../../services/leadStageAutomation';
 import { useCrmStore } from '../../../stores/crmStore';
 import { fetchWonRevenueAttribution } from '../../../services/upgradeService';
 import { formatTenantAmount, tenantCurrencySymbol } from '../../../utils/currencyUtils';
-import { computeCrmKpis, isLeadWon, isLeadLost } from '../common/crmKpis';
+import { computeCrmKpis, isLeadWon, isLeadStageWon, isLeadLost, leadStage } from '../common/crmKpis';
 import { isTaskOpen, isTaskOverdue, taskDueISO } from '../common/crmTaskStatus';
 
 
@@ -64,10 +65,38 @@ function groupRows(list, keyFn, valueFn) {
   return Array.from(map.values());
 }
 
+function isLeadConverted(lead) {
+  return (
+    Boolean(
+      lead?.convertedDealId ||
+      lead?.converted_deal ||
+      lead?.party ||
+      lead?.customerId ||
+      lead?.conversionDate
+    ) || /convert/i.test(leadStage(lead))
+  );
+}
+
 function isRightAlignedHeader(header) {
   if (!header) return false;
   const h = String(header).trim().toLowerCase();
-  return ['value', 'lead count', 'leads', 'pipeline value', 'share %', 'deals', 'price', 'amount', 'days overdue', 'metric value'].some((k) => h.includes(k));
+  return [
+    'value',
+    'lead count',
+    'leads',
+    'pipeline value',
+    'share %',
+    'deals',
+    'price',
+    'amount',
+    'days overdue',
+    'metric value',
+    'converted',
+    'won',
+    'lost',
+    'open',
+    '%',
+  ].some((k) => h.includes(k));
 }
 
 function isRightAlignedCell(cell, header) {
@@ -225,6 +254,7 @@ function ReportBlock({ title, subtitle, actions, columns, rows, empty, pageSize:
 
 const TABS = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'userWise', label: 'User-wise Report', icon: UserCheck },
   { id: 'byEmployee', label: 'Leads by Employee', icon: Users },
   { id: 'bySource', label: 'Leads by Source', icon: Globe },
   { id: 'byStage', label: 'Leads by Stage', icon: Layers },
@@ -345,9 +375,72 @@ export default function CRMReportsPage() {
   const lostDeals = deals.filter((d) => /lost|decline/i.test(String(d.stage || '')));
   const dealWinRate = wonDeals.length + lostDeals.length > 0 ? (wonDeals.length / (wonDeals.length + lostDeals.length)) * 100 : 0;
 
+  const wonDealLeadIds = useMemo(
+    () =>
+      new Set(
+        deals
+          .filter((d) => /^won$/i.test(String(d.stage || '').trim()))
+          .map((d) => String(d?.leadId ?? d?.lead ?? ''))
+          .filter(Boolean)
+      ),
+    [deals]
+  );
+
+  const userWiseReport = useMemo(() => {
+    const map = new Map();
+    const ensureUser = (name) => {
+      const key = name || 'Unassigned';
+      if (!map.has(key)) {
+        map.set(key, {
+          name: key,
+          totalLeads: 0,
+          openLeads: 0,
+          convertedLeads: 0,
+          wonLeads: 0,
+          lostLeads: 0,
+          pipelineValue: 0,
+          totalDeals: 0,
+          wonDeals: 0,
+          wonDealValue: 0,
+        });
+      }
+      return map.get(key);
+    };
+
+    leads.forEach((l) => {
+      const row = ensureUser(l.owner);
+      row.totalLeads += 1;
+      row.pipelineValue += Number(l.amount) || 0;
+      const converted = isLeadConverted(l);
+      const won = isLeadStageWon(l) || wonDealLeadIds.has(String(l?.id ?? ''));
+      const lost = !won && isLeadLost(l);
+      if (converted) row.convertedLeads += 1;
+      if (won) row.wonLeads += 1;
+      if (lost) row.lostLeads += 1;
+      if (!won && !lost) row.openLeads += 1;
+    });
+
+    deals.forEach((d) => {
+      const row = ensureUser(d.assignedUser);
+      row.totalDeals += 1;
+      if (/^won$/i.test(String(d.stage || '').trim())) {
+        row.wonDeals += 1;
+        row.wonDealValue += Number(d.value) || Number(d.price) || 0;
+      }
+    });
+
+    return Array.from(map.values())
+      .map((u) => ({
+        ...u,
+        conversionPct: u.totalLeads > 0 ? (u.convertedLeads / u.totalLeads) * 100 : 0,
+        wonPct: u.totalLeads > 0 ? (u.wonLeads / u.totalLeads) * 100 : 0,
+      }))
+      .sort((a, b) => b.totalLeads - a.totalLeads || b.wonLeads - a.wonLeads);
+  }, [leads, deals, wonDealLeadIds]);
+
   const byEmployee = useMemo(
-    () => groupRows(leads, (l) => l.owner, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
-    [leads]
+    () => userWiseReport.filter((u) => u.totalLeads > 0),
+    [userWiseReport]
   );
   const bySource = useMemo(
     () => groupRows(leads, (l) => l.source, (l) => Number(l.amount) || 0).sort((a, b) => b.count - a.count),
@@ -371,7 +464,29 @@ export default function CRMReportsPage() {
     [deals]
   );
 
-  const leadTableRows = byEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.count / (totalLeads || 1)) * 100)]);
+  const leadTableRows = byEmployee.map((e) => [
+    e.name,
+    e.totalLeads,
+    e.convertedLeads,
+    e.wonLeads,
+    formatPct(e.conversionPct),
+    formatPct(e.wonPct),
+    formatINR(e.pipelineValue),
+    formatPct((e.totalLeads / (totalLeads || 1)) * 100),
+  ]);
+  const userWiseTableRows = userWiseReport.map((u) => [
+    u.name,
+    u.totalLeads,
+    u.openLeads,
+    u.convertedLeads,
+    u.wonLeads,
+    u.lostLeads,
+    formatPct(u.conversionPct),
+    formatPct(u.wonPct),
+    formatINR(u.pipelineValue),
+    u.wonDeals,
+    formatINR(u.wonDealValue),
+  ]);
   const sourceTableRows = bySource.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
   const stageTableRows = byStage.map((s) => [s.name, s.count, formatINR(s.value), formatPct((s.count / (totalLeads || 1)) * 100)]);
   const wonLostTableRows = wonLostLeads.map((l) => [l.name, l.company, l.status, l.owner, l.createdOn]);
@@ -395,7 +510,40 @@ export default function CRMReportsPage() {
   const dealEmployeeRows = dealByEmployee.map((e) => [e.name, e.count, formatINR(e.value), formatPct((e.value / (dealValue || 1)) * 100)]);
 
   const exportByEmployee = (fmt) =>
-    runExport(fmt, 'CRM_Leads_By_Employee', ['Employee', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], byEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
+    runExport(
+      fmt,
+      'CRM_Leads_By_Employee',
+      ['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value (INR)', 'Share %'],
+      byEmployee.map((e) => [
+        e.name,
+        e.totalLeads,
+        e.convertedLeads,
+        e.wonLeads,
+        e.conversionPct.toFixed(1) + '%',
+        e.wonPct.toFixed(1) + '%',
+        (Number(e.pipelineValue) || 0).toFixed(2),
+        ((e.totalLeads / (totalLeads || 1)) * 100).toFixed(1) + '%',
+      ])
+    );
+  const exportUserWise = (fmt) =>
+    runExport(
+      fmt,
+      'CRM_User_Wise_Report',
+      ['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value (INR)', 'Won Deals', 'Won Value (INR)'],
+      userWiseReport.map((u) => [
+        u.name,
+        u.totalLeads,
+        u.openLeads,
+        u.convertedLeads,
+        u.wonLeads,
+        u.lostLeads,
+        u.conversionPct.toFixed(1) + '%',
+        u.wonPct.toFixed(1) + '%',
+        (Number(u.pipelineValue) || 0).toFixed(2),
+        u.wonDeals,
+        (Number(u.wonDealValue) || 0).toFixed(2),
+      ])
+    );
   const exportBySource = (fmt) =>
     runExport(fmt, 'CRM_Leads_By_Source', ['Source', 'Lead Count', 'Pipeline Value (INR)', 'Share %'], bySource.map((s) => [s.name, s.count, (Number(s.value) || 0).toFixed(2), ((s.count / (totalLeads || 1)) * 100).toFixed(1) + '%']));
   const exportByStage = (fmt) =>
@@ -418,7 +566,8 @@ export default function CRMReportsPage() {
     runExport(fmt, 'CRM_Deal_Value_By_Employee', ['Employee', 'Deals', 'Value (INR)', 'Share %'], dealByEmployee.map((e) => [e.name, e.count, (Number(e.value) || 0).toFixed(2), ((e.value / (dealValue || 1)) * 100).toFixed(1) + '%']));
 
   const printSections = [
-    { title: 'Leads by Employee', columns: ['Employee', 'Lead Count', 'Pipeline Value', 'Share %'], rows: leadTableRows },
+    { title: 'User-wise Lead & Conversion Report', columns: ['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value', 'Won Deals', 'Won Value'], rows: userWiseTableRows },
+    { title: 'Leads by Employee', columns: ['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %'], rows: leadTableRows },
     { title: 'Leads by Source', columns: ['Source', 'Lead Count', 'Pipeline Value', 'Share %'], rows: sourceTableRows },
     { title: 'Leads by Stage', columns: ['Stage', 'Lead Count', 'Pipeline Value', 'Share %'], rows: stageTableRows },
     { title: 'Won / Lost', columns: ['Lead', 'Company', 'Status', 'Owner', 'Created On'], rows: wonLostTableRows },
@@ -571,9 +720,9 @@ export default function CRMReportsPage() {
         <div className="space-y-5">
           <ReportBlock
             title="Top Employees"
-            subtitle="Leads assigned per employee"
+            subtitle="Leads assigned per employee with converted and won breakdown"
             actions={<ExportButtons onExport={exportByEmployee} />}
-            columns={['Employee', 'Leads', 'Pipeline Value', 'Share %']}
+            columns={['Employee', 'Leads', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %']}
             rows={leadTableRows}
             empty="No leads available yet."
           />
@@ -588,13 +737,26 @@ export default function CRMReportsPage() {
         </div>
       )}
 
+      {activeTab === 'userWise' && (
+        <div className="space-y-4">
+          <ReportBlock
+            title="User-wise Lead & Conversion Report"
+            subtitle="Per-user breakdown of total leads, open, converted, won, lost, conversion %, and won deal value"
+            actions={<ExportButtons onExport={exportUserWise} />}
+            columns={['User', 'Total Leads', 'Open', 'Converted', 'Won', 'Lost', 'Conversion %', 'Won %', 'Pipeline Value', 'Won Deals', 'Won Value']}
+            rows={userWiseTableRows}
+            empty="No leads or deals available yet."
+          />
+        </div>
+      )}
+
       {activeTab === 'byEmployee' && (
         <div className="space-y-4">
           <ReportBlock
             title="Leads by Employee"
-            subtitle="How many leads each sales person owns and their pipeline value"
+            subtitle="How many leads each sales person owns, converted, won, and their pipeline value"
             actions={<ExportButtons onExport={exportByEmployee} />}
-            columns={['Employee', 'Lead Count', 'Pipeline Value', 'Share %']}
+            columns={['Employee', 'Lead Count', 'Converted', 'Won', 'Conversion %', 'Won %', 'Pipeline Value', 'Share %']}
             rows={leadTableRows}
             empty="No leads available yet."
           />

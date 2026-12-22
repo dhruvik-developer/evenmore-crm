@@ -21,6 +21,7 @@ import {
   HelpCircle,
   Check,
   Sparkles,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { login as loginRequest } from '../../services/authService';
@@ -675,23 +676,25 @@ export default function LoginPage() {
           onClick={(e) => { if (e.target === e.currentTarget) setLegalDoc(null); }}
         >
           <div className="w-full max-w-md bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 sm:p-6 shadow-2xl">
-            <h3 className="text-base font-bold text-[var(--text)] mb-2">
-              {legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
-            </h3>
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <h3 className="text-base font-bold text-[var(--text)]">
+                {legalDoc === 'privacy' ? 'Privacy Policy' : 'Terms of Service'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setLegalDoc(null)}
+                className="p-1 rounded-lg text-[var(--muted)] hover:text-[var(--text)] hover:bg-[var(--soft)] transition cursor-pointer"
+                aria-label="Close"
+                title="Close"
+              >
+                <X size={18} />
+              </button>
+            </div>
             <p className="text-xs text-[var(--muted)] leading-relaxed">
               {legalDoc === 'privacy'
                 ? 'All workspace data is isolated per organization tenant. Access is audited and restricted to authorized members of your organization.'
                 : 'Use of the Evenmore CRM platform is governed by your organization workspace agreement and role-based access policies.'}
             </p>
-            <div className="mt-5">
-              <button
-                type="button"
-                onClick={() => setLegalDoc(null)}
-                className="w-full py-2.5 rounded-xl bg-[var(--soft)] text-[var(--text)] text-xs font-semibold hover:bg-[var(--border)] transition cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
           </div>
         </div>
       )}

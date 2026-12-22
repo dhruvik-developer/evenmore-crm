@@ -281,8 +281,8 @@ export default function SupportTicketsPage() {
       </div>
 
       {/* Search & Filters */}
-      <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 bg-white p-2.5 sm:p-3 rounded-xl border border-border shadow-2xs">
-        <div className="relative flex-1 min-w-[200px] max-w-full md:max-w-md lg:max-w-lg">
+      <div className="flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-3 bg-white p-2.5 sm:p-3 rounded-xl border border-border shadow-2xs">
+        <div className="relative flex-1 min-w-[220px]">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
           <input
             type="text"
