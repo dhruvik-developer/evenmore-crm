@@ -31,7 +31,7 @@ const STAGE_THEMES = [
     badgeNumber: 1,
   },
   {
-    headerBg: "bg-[#f0fdf4] border-[#bbf7d0] dark:emerald-900/20 dark:border-emerald-500/30",
+    headerBg: "bg-[#f0fdf4] border-[#bbf7d0] dark:bg-emerald-900/20 dark:border-emerald-500/30",
     badgeBg: "bg-emerald-600 text-white dark:bg-emerald-500",
     ribbonBg: "bg-[#ccfbf1] text-[#0f766e] dark:bg-emerald-600 dark:text-white",
     badgeNumber: 2,
