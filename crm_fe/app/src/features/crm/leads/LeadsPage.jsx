@@ -17,7 +17,7 @@ import BulkAssignModal from './components/BulkAssignModal';
 import InfoBanner from '../common/InfoBanner';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAppStore } from '../../../stores/appStore';
-import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee } from 'lucide-react';
+import { Users, UserPlus, Clock, TrendingUp, Download, Printer, IndianRupee, Layers } from 'lucide-react';
 import { computeCrmKpis, isLeadNew } from '../common/crmKpis';
 import { isTaskOpen, taskDueISO } from '../common/crmTaskStatus';
 import { toISODate, getCurrentISODate } from '../../../utils/dateUtils';
@@ -152,6 +152,7 @@ export default function LeadsPage() {
     // Same selector as the CRM Dashboard and CRM Reports (BUG-030).
     const k = computeCrmKpis({ leads: leadRows, tasks: crmTasks, deals: crmDeals });
     return {
+      total: k.totalLeads,
       active: k.activeLeads,
       fresh: k.newLeads,
       pendingTasks: k.pendingTasks,
@@ -738,6 +739,10 @@ export default function LeadsPage() {
       />
 
       <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+        <CrmKpiCard label="Total Leads" value={leadKpis.total} icon={Layers} tone="teal">
+          <div className="text-[11px] mt-0.5 text-muted">{leadKpis.active} active</div>
+        </CrmKpiCard>
+
         <CrmKpiCard label="Active Leads" value={leadKpis.active} icon={Users} tone="blue">
           <div className="text-[11px] mt-0.5 text-muted">{leadRows.length} total leads</div>
         </CrmKpiCard>

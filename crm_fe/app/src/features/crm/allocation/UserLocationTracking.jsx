@@ -8,7 +8,7 @@ import { useCrmStore } from '../../../stores/crmStore';
 import { useLocationSharingStore } from '../../../stores/locationSharingStore';
 import { activeDepartmentNames, useDepartmentStore } from '../../../stores/departmentStore';
 import { avatarColorFor } from '../../../services/crmSync';
-import { listUserLocations } from '../../../services/userLocationService';
+import { deleteUserLocation, listUserLocations } from '../../../services/userLocationService';
 import { canUse, isTenantAdmin } from '../../../utils/navAccess';
 import {
   Search,
@@ -34,6 +34,7 @@ import {
   CalendarDays,
   CheckCircle2,
   Download,
+  Trash2,
 } from 'lucide-react';
 
 const PER_PAGE_OPTIONS = [5, 10, 20];
@@ -259,9 +260,15 @@ export default function UserLocationTracking() {
   const stopLocationSharing = useLocationSharingStore((s) => s.stop);
 
   const canViewAllLocations = useMemo(
-    () => isTenantAdmin(currentUser) || canUse(['view_user_locations', 'manage_user_allocations'], permissions),
+    () => isTenantAdmin(currentUser) || canUse(['view_user_locations', 'edit_user_locations', 'manage_user_allocations'], permissions),
     [currentUser, permissions]
   );
+  const canEditLocations = useMemo(
+    () => isTenantAdmin(currentUser) || canUse(['edit_user_locations', 'manage_user_allocations'], permissions),
+    [currentUser, permissions]
+  );
+  const isViewOnly = canViewAllLocations && !canEditLocations;
+  const canShareOwnLocation = !isViewOnly;
 
   const [search, setSearch] = useState('');
   const [dept, setDept] = useState('All');
@@ -275,8 +282,9 @@ export default function UserLocationTracking() {
   const [reportsOpen, setReportsOpen] = useState(false);
   const [updatedAt, setUpdatedAt] = useState(nowLabel);
 
+  const effectiveDate = canViewAllLocations ? date : todayISO();
   const [toastMessage, setToastMessage] = useState(null);
-  const isToday = date === todayISO();
+  const isToday = effectiveDate === todayISO();
   const isLiveActive = isToday;
   const [activeMessageStaff, setActiveMessageStaff] = useState(null);
   const [messageText, setMessageText] = useState('');
@@ -286,13 +294,13 @@ export default function UserLocationTracking() {
 
   const loadLocations = useCallback(async () => {
     try {
-      const rows = await listUserLocations({ date });
+      const rows = await listUserLocations({ date: effectiveDate });
       setPings(rows);
       setUpdatedAt(nowLabel());
     } catch {
       // Keep existing pings visible if a background poll fails.
     }
-  }, [date]);
+  }, [effectiveDate]);
 
   useEffect(() => {
     const crm = useCrmStore.getState();
@@ -322,7 +330,8 @@ export default function UserLocationTracking() {
       return undefined;
     }
     let cancelled = false;
-    listUserLocations({ userId: historyModalStaff.id, date: historyDate })
+    const queryDate = canViewAllLocations ? historyDate : todayISO();
+    listUserLocations({ userId: historyModalStaff.id, date: queryDate })
       .then((rows) => {
         if (!cancelled) setHistoryRows(rows);
       })
@@ -332,7 +341,7 @@ export default function UserLocationTracking() {
     return () => {
       cancelled = true;
     };
-  }, [historyModalStaff, historyDate]);
+  }, [historyModalStaff, historyDate, canViewAllLocations]);
 
   const historySummary = useMemo(() => {
     if (!historyModalStaff) return null;
@@ -481,8 +490,20 @@ export default function UserLocationTracking() {
 
   function handleOpenHistory(staff) {
     if (!staff && !selected) return;
-    setHistoryDate(date);
+    setHistoryDate(effectiveDate);
     setHistoryModalStaff(staff || selected);
+  }
+
+  async function handleDeletePing(pingId) {
+    if (!canEditLocations || !pingId) return;
+    try {
+      await deleteUserLocation(pingId);
+      setHistoryRows((prev) => (Array.isArray(prev) ? prev.filter((r) => r.id !== pingId) : prev));
+      await loadLocations();
+      showToast('Location record deleted.');
+    } catch (err) {
+      showToast(err?.message || 'Failed to delete location record.');
+    }
   }
 
   function handleShareMyLocation() {
@@ -548,17 +569,30 @@ export default function UserLocationTracking() {
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">User Location Tracking</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            {canViewAllLocations
+            {canEditLocations
               ? "Track your team's live location, activity and working hours in real time."
-              : 'Share and view your own live location, activity and working hours.'}
+              : isViewOnly
+                ? "View-only access: monitor your team's live location, activity and working hours."
+                : 'Share and view your own live location and current day activity.'}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-600">
+          <label
+            className={`inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs font-medium text-slate-600 ${!canViewAllLocations ? 'opacity-75' : ''}`}
+            title={!canViewAllLocations ? 'Employees can only view current day data' : undefined}
+          >
             <CalendarDays size={14} className="text-slate-400" />
-            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="outline-none bg-transparent text-xs text-slate-700" />
+            <input
+              type="date"
+              value={effectiveDate}
+              disabled={!canViewAllLocations}
+              onChange={(e) => {
+                if (canViewAllLocations) setDate(e.target.value);
+              }}
+              className="outline-none bg-transparent text-xs text-slate-700 disabled:cursor-not-allowed"
+            />
           </label>
-          {!isTrackingSelf ? (
+          {canShareOwnLocation && (!isTrackingSelf ? (
             <button
               type="button"
               onClick={handleShareMyLocation}
@@ -581,7 +615,7 @@ export default function UserLocationTracking() {
                 <X size={14} /> Stop Sharing Location
               </button>
             </div>
-          )}
+          ))}
           <button
             type="button"
             onClick={() => setReportsOpen(true)}
@@ -644,7 +678,7 @@ export default function UserLocationTracking() {
               selectedId={selected?.id || ''}
               mapType={mapType}
               focusRequest={focusRequest}
-              fitKey={`${date}|${dept}|${status}`}
+              fitKey={`${effectiveDate}|${dept}|${status}`}
               onSelectStaff={handleLocateStaff}
             />
           </div>
@@ -687,7 +721,9 @@ export default function UserLocationTracking() {
                       <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                         <span className="flex items-center justify-end gap-1">
                           <button type="button" onClick={() => handleLocateStaff(s)} title="Locate on Map" className="p-1.5 text-blue-500 hover:bg-blue-50 rounded-lg cursor-pointer"><LocateFixed size={14} /></button>
-                          <button type="button" onClick={() => handleOpenMessage(s)} title="Send WhatsApp Message" className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer"><MessageCircle size={14} /></button>
+                          {canEditLocations && (
+                            <button type="button" onClick={() => handleOpenMessage(s)} title="Send WhatsApp Message" className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg cursor-pointer"><MessageCircle size={14} /></button>
+                          )}
                         </span>
                       </td>
                     </tr>
@@ -886,7 +922,15 @@ export default function UserLocationTracking() {
                 <div className="flex items-center gap-2 text-xs text-blue-900 font-semibold">
                   <CalendarDays size={16} className="text-blue-600" />
                   <span>Log Date:</span>
-                  <input type="date" value={historyDate} onChange={(e) => setHistoryDate(e.target.value)} className="bg-white border border-blue-200 rounded-lg px-2 py-1 text-xs text-slate-700 outline-none" />
+                  <input
+                    type="date"
+                    value={canViewAllLocations ? historyDate : todayISO()}
+                    disabled={!canViewAllLocations}
+                    onChange={(e) => {
+                      if (canViewAllLocations) setHistoryDate(e.target.value);
+                    }}
+                    className="bg-white border border-blue-200 rounded-lg px-2 py-1 text-xs text-slate-700 outline-none disabled:opacity-75 disabled:cursor-not-allowed"
+                  />
                 </div>
                 <span className="text-[11px] font-bold text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full">
                   Status: {historySummary?.atSite ?? historyModalStaff.atSite}
@@ -967,14 +1011,15 @@ export default function UserLocationTracking() {
                         <th className="px-3 py-2">Activity Stage</th>
                         <th className="px-3 py-2">Location Point</th>
                         <th className="px-3 py-2 text-right">Battery</th>
+                        {canEditLocations && <th className="px-3 py-2 text-right">Action</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-[11px]">
                       {(historySummary?.logs ?? historyModalStaff.logs).length === 0 && (
-                        <tr><td colSpan={4} className="px-3 py-6 text-center text-slate-400">No location history for this date.</td></tr>
+                        <tr><td colSpan={canEditLocations ? 5 : 4} className="px-3 py-6 text-center text-slate-400">No location history for this date.</td></tr>
                       )}
                       {(historySummary?.logs ?? historyModalStaff.logs).map((log, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/70">
+                        <tr key={log.id || idx} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 font-mono text-slate-500 font-semibold">{log.time}</td>
                           <td className="px-3 py-2.5 font-bold text-slate-800">{log.status}</td>
                           <td className="px-3 py-2.5 text-slate-600">
@@ -987,6 +1032,18 @@ export default function UserLocationTracking() {
                             )}
                           </td>
                           <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-600">{log.battery}</td>
+                          {canEditLocations && (
+                            <td className="px-3 py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePing(log.id)}
+                                title="Delete location record"
+                                className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1010,7 +1067,7 @@ export default function UserLocationTracking() {
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4" role="presentation" onMouseDown={() => setReportsOpen(false)}>
           <div onMouseDown={(e) => e.stopPropagation()} className="bg-white rounded-2xl shadow-xl w-full max-w-md border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-              <h2 className="text-sm font-bold text-slate-900">Tracking Report — {date}</h2>
+              <h2 className="text-sm font-bold text-slate-900">Tracking Report — {effectiveDate}</h2>
               <button type="button" onClick={() => setReportsOpen(false)} className="text-slate-400 hover:text-slate-600 p-1 cursor-pointer"><X size={18} /></button>
             </div>
             <div className="p-5 space-y-2.5 text-xs">

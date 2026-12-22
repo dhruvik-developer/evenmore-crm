@@ -136,6 +136,7 @@ const useCrmStoreBase = create((set, get) => ({
         'view_task',
         'view_pms',
         'view_user_locations',
+        'edit_user_locations',
         'view_staff',
       ]);
 

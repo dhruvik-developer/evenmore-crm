@@ -54,7 +54,7 @@ const ROUTE_PERMISSIONS = [
   ['/crm/leads/tasks-master', ['manage_pipeline', 'manage_task_allocation']],
   ['/crm/leads/stage-tasks', ['manage_pipeline', 'manage_task_allocation']],
   ['/crm/leads', 'view_lead'],
-  ['/crm/user-allocation', ['view_user_locations', 'view_staff']],
+  ['/crm/user-allocation', ['view_user_locations', 'edit_user_locations', 'manage_user_allocations', 'view_staff', 'menu_crm']],
   ['/crm/integrations', ['manage_integrations', 'manage_pipeline']],
   ['/crm/greetings', ['view_greetings', 'manage_greetings', 'manage_pipeline']],
   ['/crm/system-setup', ['manage_pipeline', 'menu_admin']],

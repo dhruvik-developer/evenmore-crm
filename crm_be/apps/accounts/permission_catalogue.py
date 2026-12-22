@@ -93,6 +93,7 @@ CATALOGUE = [
         [
             ("manage_user_allocations", "Manage user & industry allocations"),
             ("view_user_locations", "View field-user live locations"),
+            ("edit_user_locations", "Edit & manage field-user locations"),
         ],
     ),
     (
@@ -253,6 +254,7 @@ PERMISSION_FEATURE_MAP = {
     "manage_crm_projects": "projects",
     # User Location Tracking
     "view_user_locations": "user_locations",
+    "edit_user_locations": "user_locations",
     # Communication & Engagement
     "use_live_chat": "live_chat",
     "use_team_chat": "live_chat",
@@ -432,7 +434,7 @@ DEFAULT_ROLES = [
             "manage_calling_pool", "reassign_crm_task", "view_calling_report",
             "manage_deals", "view_contracts", "manage_contracts", "manage_crm_projects",
             "approve_lead", "approve_deal", "approve_crm_task",
-            "manage_user_allocations", "view_user_locations",
+            "manage_user_allocations", "view_user_locations", "edit_user_locations",
             "use_live_chat", "use_team_chat", "view_greetings", "manage_greetings",
             "manage_integrations",
             "view_masters", "view_parties", "manage_parties", "view_inventory",

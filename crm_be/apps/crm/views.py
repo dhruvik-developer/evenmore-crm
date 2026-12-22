@@ -1630,7 +1630,7 @@ class TeamRosterView(APIView):
     required_feature = None
     # Any CRM/PMS user who can view/create leads, deals, tasks, or projects may list assignees.
     required_permissions = [
-        ("view_lead", "create_lead", "manage_deals", "view_task", "view_pms", "view_user_locations", "view_staff")
+        ("view_lead", "create_lead", "manage_deals", "view_task", "view_pms", "view_user_locations", "edit_user_locations", "manage_user_allocations", "view_staff")
     ]
 
     def get(self, request):
@@ -2576,18 +2576,33 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
     status_field = None
     filter_map = {"userId": "user_id"}
     ordering = ["-recorded_at"]
-    permission_map = {"read": [("view_user_locations", "view_staff")]}
+    permission_map = {"read": [("view_user_locations", "edit_user_locations", "manage_user_allocations", "view_staff", "menu_crm")]}
 
     @staticmethod
     def tracks_team(user):
-        """Who sees (and records) the whole team's locations. Everyone else --
-        the Sales Person and Telecaller roles hold ``view_staff`` only for the
-        HR screens -- sees just their own trail."""
+        """Who sees the whole team's locations and historical dates."""
         return bool(
             getattr(user, "is_superuser", False)
             or access.is_admin(user)
-            or has_permission(user, ("view_user_locations", "manage_user_allocations"))
+            or has_permission(
+                user,
+                ("view_user_locations", "edit_user_locations", "manage_user_allocations"),
+            )
         )
+
+    @staticmethod
+    def can_edit_locations(user):
+        """Who can edit/delete location records and record for others."""
+        return bool(
+            getattr(user, "is_superuser", False)
+            or access.is_admin(user)
+            or has_permission(user, ("edit_user_locations", "manage_user_allocations"))
+        )
+
+    @classmethod
+    def is_view_only(cls, user):
+        """Has view-all permission without edit permission."""
+        return cls.tracks_team(user) and not cls.can_edit_locations(user)
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -2595,13 +2610,36 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
             queryset = queryset.filter(user=self.request.user)
         return queryset
 
-    def filter_queryset(self, queryset):
+    @staticmethod
+    def _filter_by_date(queryset, target_date, offset_mins):
         from datetime import datetime, time, timedelta
+        from datetime import timezone as dt_timezone
+
+        if offset_mins is not None:
+            start_utc = datetime.combine(target_date, time.min, tzinfo=dt_timezone.utc) + timedelta(minutes=offset_mins)
+            end_utc = start_utc + timedelta(days=1)
+            return queryset.filter(recorded_at__gte=start_utc, recorded_at__lt=end_utc)
+        return queryset.filter(recorded_at__date=target_date)
+
+    def filter_queryset(self, queryset):
+        from datetime import datetime, timedelta
         from datetime import timezone as dt_timezone
         from django.utils.dateparse import parse_date
 
         queryset = super().filter_queryset(queryset)
+        tz_offset = self.request.query_params.get("tzOffset")
+        offset_mins = None
+        if tz_offset is not None and tz_offset != "":
+            try:
+                offset_mins = int(tz_offset)
+            except (TypeError, ValueError):
+                raise ValidationFailed(
+                    "Invalid tzOffset.",
+                    field_errors={"tzOffset": ["Must be an integer number of minutes."]},
+                )
+
         on_date = self.request.query_params.get("date")
+        parsed_date = None
         if on_date:
             parsed_date = parse_date(on_date)
             if parsed_date is None:
@@ -2609,20 +2647,21 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
                     "Invalid date format. Expected YYYY-MM-DD.",
                     field_errors={"date": ["Use YYYY-MM-DD format."]},
                 )
-            tz_offset = self.request.query_params.get("tzOffset")
-            if tz_offset is not None and tz_offset != "":
-                try:
-                    offset_mins = int(tz_offset)
-                except (TypeError, ValueError):
-                    raise ValidationFailed(
-                        "Invalid tzOffset.",
-                        field_errors={"tzOffset": ["Must be an integer number of minutes."]},
-                    )
-                start_utc = datetime.combine(parsed_date, time.min, tzinfo=dt_timezone.utc) + timedelta(minutes=offset_mins)
-                end_utc = start_utc + timedelta(days=1)
-                queryset = queryset.filter(recorded_at__gte=start_utc, recorded_at__lt=end_utc)
+
+        if not self.tracks_team(self.request.user):
+            if offset_mins is not None:
+                user_today = (datetime.now(dt_timezone.utc) - timedelta(minutes=offset_mins)).date()
             else:
-                queryset = queryset.filter(recorded_at__date=parsed_date)
+                user_today = timezone.localdate()
+            if parsed_date is not None and parsed_date != user_today:
+                raise PermissionDenied(
+                    "Employees can only view current day location data.",
+                    code="view_user_locations",
+                )
+            return self._filter_by_date(queryset, user_today, offset_mins)
+
+        if parsed_date is not None:
+            queryset = self._filter_by_date(queryset, parsed_date, offset_mins)
         return queryset
 
     def create(self, request):
@@ -2684,13 +2723,19 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
         else:
             recorded_at = timezone.now()
 
+        if self.is_view_only(request.user):
+            raise PermissionDenied(
+                "You have view-only permission for user locations.",
+                code="edit_user_locations",
+            )
+
         user_id = request.data.get("userId") or request.user.id
         if str(user_id) != str(request.user.id):
             # Recording someone else's position is a manager's action, and the
             # person must belong to this tenant.
-            if not self.tracks_team(request.user):
+            if not self.can_edit_locations(request.user):
                 raise PermissionDenied(
-                    "You can only share your own location.", code="view_user_locations"
+                    "You can only share your own location.", code="edit_user_locations"
                 )
             from apps.accounts.models import User
 
@@ -2711,6 +2756,16 @@ class UserLocationViewSet(ReadOnlyTenantViewSet):
         return Response(
             UserLocationSerializer(row).data, status=status.HTTP_201_CREATED
         )
+
+    def destroy(self, request, *args, **kwargs):
+        if not self.can_edit_locations(request.user):
+            raise PermissionDenied(
+                "You do not have permission to delete location records.",
+                code="edit_user_locations",
+            )
+        instance = self.get_object()
+        instance.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class FormViewSet(TenantModelViewSet):

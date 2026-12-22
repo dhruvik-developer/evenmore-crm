@@ -36,3 +36,7 @@ export function postUserLocation({ userId, lat, lng, accuracy, recordedAt } = {}
   if (recordedAt) payload.recordedAt = recordedAt;
   return api.post('/crm/user-locations/', payload);
 }
+
+export function deleteUserLocation(id) {
+  return api.delete(`/crm/user-locations/${id}/`);
+}
