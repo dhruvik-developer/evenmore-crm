@@ -738,7 +738,7 @@ export default function LeadsPage() {
         text="These are potential customers tracked across stages. You capture a lead once, then calls, tasks, quotations and deals stay linked to it."
       />
 
-      <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
+      <div className="grid gap-3 my-4 grid-cols-2 sm:grid-cols-3 xl:grid-cols-6">
         <CrmKpiCard label="Total Leads" value={leadKpis.total} icon={Layers} tone="teal">
           <div className="text-[11px] mt-0.5 text-muted">{leadKpis.active} active</div>
         </CrmKpiCard>

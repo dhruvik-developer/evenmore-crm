@@ -420,7 +420,7 @@ DEFAULT_ROLES = [
     (
         "SMH",
         "Sales & Marketing Head",
-        "SWEVEN B2B Revenue Engine Handbook: Funnel Discipline, Lead Qualification, Strict Quote Follow-Up, Rate Card Compliance, and Agency ROI.",
+        "Evenmore B2B Revenue Engine Handbook: Funnel Discipline, Lead Qualification, Strict Quote Follow-Up, Rate Card Compliance, and Agency ROI.",
         [
             "menu_crm",
             "show_crm_dashboard",
@@ -448,7 +448,7 @@ DEFAULT_ROLES = [
     (
         "SE",
         "Sales Person",
-        "SWEVEN ERP Operational Handbook for Deal Pipeline Management, Quotation Drafting, Order Booking, Proforma Invoicing, and Customer Payment Tracking.",
+        "Evenmore ERP Operational Handbook for Deal Pipeline Management, Quotation Drafting, Order Booking, Proforma Invoicing, and Customer Payment Tracking.",
         [
             "menu_crm",
             "show_crm_dashboard",
@@ -470,7 +470,7 @@ DEFAULT_ROLES = [
     (
         "TC",
         "Telecaller",
-        "SWEVEN ERP Operational Handbook for Multi-Channel Lead Triage, Rapid 60-Minute SLA Outreach, BANT Qualification, Systematic Follow-Up Cadence, and Pipeline Handoff.",
+        "Evenmore ERP Operational Handbook for Multi-Channel Lead Triage, Rapid 60-Minute SLA Outreach, BANT Qualification, Systematic Follow-Up Cadence, and Pipeline Handoff.",
         [
             "menu_crm",
             "show_crm_dashboard",

@@ -104,6 +104,7 @@ function renderInput(field, draftData, lookups = {}) {
     return (
       <div className="relative flex items-center">
         <select
+          aria-label={field.label}
           defaultValue={hasDraftVal ? draftVal : ""}
           data-dynamic-field={field.id}
           className="w-full bg-white border border-slate-200 rounded-lg px-3 py-2 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 appearance-none pr-8 cursor-pointer"

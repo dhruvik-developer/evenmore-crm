@@ -353,7 +353,7 @@ export function SuperAdminLeadsPage() {
         params.page_size = pageSize;
       } else {
         params.page = 1;
-        params.page_size = 200;
+        params.page_size = 500;
       }
       const res = await superadminService.listLeads(params);
       const list = res?.results || res?.data || res || [];

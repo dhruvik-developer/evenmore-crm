@@ -96,3 +96,7 @@ class Command(BaseCommand):
             admin.set_password(options["password"])
             admin.save()
             self.stdout.write(f"  administrator: {admin.email}")
+        if admin.department:
+            from apps.accounts.models import ensure_department
+
+            ensure_department(client.id, admin.department, user=admin)

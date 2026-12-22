@@ -1000,7 +1000,7 @@ export default function SuperAdminTenantsPage() {
 
           <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[980px] text-left border-collapse">
                 <thead>
                   <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
                     <th className="py-3.5 px-5">Tenant</th>
@@ -1159,7 +1159,7 @@ export default function SuperAdminTenantsPage() {
       {/* Tenants Table */}
       <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[980px] text-left border-collapse">
             <thead>
               <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
                 <th className="py-3.5 px-3">Tenant / Customer</th>
@@ -1380,6 +1380,7 @@ export default function SuperAdminTenantsPage() {
               </h2>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={closeCreateModal}
                 className="p-2 rounded-xl hover:bg-soft text-muted cursor-pointer"
               >
@@ -2073,7 +2074,7 @@ export default function SuperAdminTenantsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add New Tenant & Customer"
+          aria-label={`Subscription: ${planModalTenant.name}`}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
@@ -2083,6 +2084,7 @@ export default function SuperAdminTenantsPage() {
               </h2>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setPlanModalTenant(null)}
                 className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
               >
@@ -2245,9 +2247,9 @@ export default function SuperAdminTenantsPage() {
                         </div>
                         {includedUsers > 0 && ratePerExtra > 0 && (
                           <div className="text-[11px] text-muted mt-0.5">
-                            Extra staff: ₹{ratePerExtra.toLocaleString('en-IN')}/user/mo
+                            Extra staff: {formatMoney(ratePerExtra, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })}/user/mo
                             {extraSeatCost > 0
-                              ? ` • +₹${extraSeatCost.toLocaleString('en-IN')}/mo`
+                              ? ` • +${formatMoney(extraSeatCost, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })}/mo`
                               : ''}
                           </div>
                         )}
@@ -2255,7 +2257,7 @@ export default function SuperAdminTenantsPage() {
                       <div className="text-right">
                         <div className="text-[11px] text-muted">Total Monthly</div>
                         <div className="text-sm font-extrabold text-primary">
-                          ₹{effectiveTotal.toLocaleString('en-IN')}/mo
+                          {formatMoney(effectiveTotal, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })}/mo
                         </div>
                       </div>
                     </div>
@@ -2281,8 +2283,8 @@ export default function SuperAdminTenantsPage() {
                             Extra / Add-On Features (optional):
                           </span>
                           <span className="text-[11px] font-semibold text-primary">
-                            Total: ₹{(baseMonthly + addonTotal).toLocaleString('en-IN')}/mo
-                            {addonTotal > 0 ? ` (+₹${addonTotal.toLocaleString('en-IN')})` : ''}
+                            Total: {formatMoney(baseMonthly + addonTotal, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })}/mo
+                            {addonTotal > 0 ? ` (+${formatMoney(addonTotal, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })})` : ''}
                           </span>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-44 overflow-y-auto pr-1">
@@ -2315,7 +2317,7 @@ export default function SuperAdminTenantsPage() {
                                   <span className="truncate">{mod.label}</span>
                                 </span>
                                 <span className="shrink-0 text-[10px] font-semibold text-muted">
-                                  +₹{price.toLocaleString('en-IN')}
+                                  +{formatMoney(price, planCurrencyOf(selectedPlan), { maximumFractionDigits: 0 })}
                                 </span>
                               </label>
                             );
@@ -2352,7 +2354,7 @@ export default function SuperAdminTenantsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add New Tenant & Customer"
+          aria-label={`Users in ${usersModal.tenant?.name || 'tenant'}`}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden">
@@ -2374,6 +2376,7 @@ export default function SuperAdminTenantsPage() {
                 </button>
                 <button
                   type="button"
+                  aria-label="Close"
                   onClick={() => setUsersModal({ open: false, tenant: null, users: [], roles: [] })}
                   className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
                 >
@@ -2405,9 +2408,9 @@ export default function SuperAdminTenantsPage() {
                     </div>
                     <div className="text-[11px] font-semibold text-primary">
                       {extraCost > 0
-                        ? `Extra Staff Payment: +₹${extraCost.toLocaleString('en-IN')}/mo`
+                        ? `Extra Staff Payment: +${formatMoney(extraCost, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/mo`
                         : maxU > 0 && rate > 0
-                        ? `Extra seat rate: ₹${rate.toLocaleString('en-IN')}/user/mo`
+                        ? `Extra seat rate: ${formatMoney(rate, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/user/mo`
                         : ''}
                     </div>
                   </div>
@@ -2513,7 +2516,7 @@ export default function SuperAdminTenantsPage() {
                         <div className="font-semibold text-amber-700 dark:text-amber-300">
                           Plan seat limit reached ({activeCount}/{totalAllowed}). Adding a new staff
                           member will add +1 extra staff seat
-                          {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo)` : ''}.
+                          {rate > 0 ? ` (+${formatMoney(rate, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/mo)` : ''}.
                         </div>
                         <label className="flex items-center gap-2 font-semibold text-text cursor-pointer">
                           <input
@@ -2527,7 +2530,7 @@ export default function SuperAdminTenantsPage() {
                           />
                           <span>
                             Confirm +1 extra staff seat
-                            {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo extra payment)` : ''}
+                            {rate > 0 ? ` (+${formatMoney(rate, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/mo extra payment)` : ''}
                           </span>
                         </label>
                       </div>
@@ -2575,7 +2578,7 @@ export default function SuperAdminTenantsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add New Tenant & Customer"
+          aria-label={`Roles & Permissions — ${rolesModal.tenant?.name || 'tenant'}`}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
@@ -2602,6 +2605,7 @@ export default function SuperAdminTenantsPage() {
                 </button>
                 <button
                   type="button"
+                  aria-label="Close"
                   onClick={() =>
                     setRolesModal({ open: false, tenant: null, roles: [], selectedRoleId: null, loading: false })
                   }
@@ -2879,7 +2883,7 @@ export default function SuperAdminTenantsPage() {
                     <div className="text-[11px] font-bold uppercase text-muted">MRR</div>
                     <div className="text-sm font-bold text-text mt-0.5">
                       {sub
-                        ? `₹${Number(sub.effectiveMonthlyPrice || 0).toLocaleString('en-IN')}`
+                        ? formatMoney(Number(sub.effectiveMonthlyPrice || 0), detailTenant.currency || 'INR', { maximumFractionDigits: 0 })
                         : '—'}
                     </div>
                   </div>
@@ -3111,7 +3115,7 @@ export default function SuperAdminTenantsPage() {
                         <div className="font-semibold text-amber-700 dark:text-amber-300">
                           Plan seat limit reached ({activeCount}/{totalAllowed}). Adding a new staff
                           member will add +1 extra staff seat
-                          {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo)` : ''}.
+                          {rate > 0 ? ` (+${formatMoney(rate, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/mo)` : ''}.
                         </div>
                         <label className="flex items-center gap-2 font-semibold text-text cursor-pointer">
                           <input
@@ -3125,7 +3129,7 @@ export default function SuperAdminTenantsPage() {
                           />
                           <span>
                             Confirm +1 extra staff seat
-                            {rate > 0 ? ` (+₹${rate.toLocaleString('en-IN')}/mo extra payment)` : ''}
+                            {rate > 0 ? ` (+${formatMoney(rate, usersModal.tenant?.currency || 'INR', { maximumFractionDigits: 0 })}/mo extra payment)` : ''}
                           </span>
                         </label>
                       </div>
@@ -3230,7 +3234,7 @@ export default function SuperAdminTenantsPage() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Add New Tenant & Customer"
+          aria-label={`Grant Extra Time — ${extraTimeModalTenant.name}`}
           className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
         >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
@@ -3245,6 +3249,7 @@ export default function SuperAdminTenantsPage() {
               </div>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setExtraTimeModalTenant(null)}
                 className="p-1.5 rounded-lg hover:bg-soft text-muted cursor-pointer"
               >

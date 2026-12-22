@@ -824,7 +824,7 @@ export default function Sidebar() {
               >
                 <div className="flex items-center gap-2.5">
                   <LogOut size={13} className="text-rose-400 group-hover:scale-110 transition-transform" />
-                  <span className="text-[11px] font-medium">Log Out / Switch Account</span>
+                  <span className="text-[11px] font-medium">Sign Out</span>
                 </div>
                 <span className="text-[11px] px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 font-medium">
                   Login

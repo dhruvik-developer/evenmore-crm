@@ -310,6 +310,7 @@ export default function LeavePage() {
         </div>
         {tab === 'requests' && (
           <select
+            aria-label="Filter leave requests by status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className={`${inputCls} mb-2`}
@@ -489,7 +490,12 @@ export default function LeavePage() {
 
       {/* Apply Leave Modal */}
       {applyOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Apply for Leave"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
           <div className="w-full max-w-md rounded-2xl bg-card border border-border shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h3 className="text-sm font-bold text-text">Apply for Leave</h3>
@@ -591,13 +597,18 @@ export default function LeavePage() {
 
       {/* Leave Type Modal */}
       {typeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingType ? 'Edit Leave Type' : 'New Leave Type'}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
           <div className="w-full max-w-md rounded-2xl bg-card border border-border shadow-xl overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-border">
               <h3 className="text-sm font-bold text-text">
                 {editingType ? 'Edit Leave Type' : 'New Leave Type'}
               </h3>
-              <button type="button" onClick={() => setTypeModalOpen(false)} className="text-muted hover:text-text cursor-pointer">
+              <button type="button" aria-label="Close" onClick={() => setTypeModalOpen(false)} className="text-muted hover:text-text cursor-pointer">
                 <X size={16} />
               </button>
             </div>

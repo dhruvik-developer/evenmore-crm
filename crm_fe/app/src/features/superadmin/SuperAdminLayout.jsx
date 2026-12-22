@@ -55,6 +55,15 @@ export default function SuperAdminLayout() {
     };
   }, [menuOpen]);
 
+  useEffect(() => {
+    if (!mobileSidebarOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setMobileSidebarOpen(false);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileSidebarOpen, setMobileSidebarOpen]);
+
   const activeItem =
     NAV_ITEMS.find((item) => location.pathname.startsWith(item.to)) || NAV_ITEMS[0];
 

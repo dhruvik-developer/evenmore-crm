@@ -134,6 +134,7 @@ class FileUploadView(APIView):
                 "This file is larger than the declared size.",
                 field_errors={"file": [f"Exceeds {limit // (1024 * 1024)} MB."]},
             )
+        file_service.verify_magic_bytes(row.content_type, data)
 
         file_service.write_bytes(row.storage_key, data)
         row.file_size = len(data)
@@ -223,12 +224,14 @@ class FileDownloadView(APIView):
                 except Exception:
                     pass
 
-        # 3. Authenticated tenant user access (via Bearer token or session)
+        # 3. Authenticated tenant user access (via TenantJWTAuthentication or session).
+        # Using TenantJWTAuthentication ensures revoked sessions, deleted/inactive
+        # users, and suspended/cancelled tenants cannot download private files.
         if not allowed:
-            from rest_framework_simplejwt.authentication import JWTAuthentication
+            from apps.accounts.authentication import TenantJWTAuthentication
             from rest_framework.authentication import SessionAuthentication
             user_auth = None
-            for auth in [JWTAuthentication, SessionAuthentication]:
+            for auth in [TenantJWTAuthentication, SessionAuthentication]:
                 try:
                     user_auth = auth().authenticate(request)
                     if user_auth:
@@ -239,26 +242,6 @@ class FileDownloadView(APIView):
                 user, _ = user_auth
                 if user and user.is_authenticated and _bearer_may_open(user, row):
                     allowed = True
-
-        # 4. Check JWT in auth_token query parameter for direct browser links
-        if not allowed:
-            raw_jwt = (
-                request.query_params.get("auth_token")
-                or request.query_params.get("jwt")
-                or request.query_params.get("bearer")
-                or request.query_params.get("token")
-            )
-            if raw_jwt:
-                try:
-                    from rest_framework_simplejwt.tokens import AccessToken
-                    validated_token = AccessToken(raw_jwt)
-                    from django.contrib.auth import get_user_model
-                    User = get_user_model()
-                    user = User.objects.filter(id=validated_token["user_id"]).first()
-                    if user and user.is_active and _bearer_may_open(user, row):
-                        allowed = True
-                except Exception:
-                    pass
 
         if not allowed:
             raise NotFound("Invalid link.")

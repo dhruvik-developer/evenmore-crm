@@ -785,7 +785,9 @@ export default function SuperAdminIntegrationsPage() {
               ) : allIntegrations.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-muted">
-                    No integrations configured yet. Click &ldquo;Assign Integration to Tenant&rdquo; to set up Meta Ads or another provider.
+                    {search || providerFilter || statusFilter
+                      ? 'No integrations match your current filters.'
+                      : 'No integrations configured yet. Click “Assign Integration to Tenant” to set up Meta Ads or another provider.'}
                   </td>
                 </tr>
               ) : (
@@ -860,12 +862,18 @@ export default function SuperAdminIntegrationsPage() {
 
       {/* Assign Integration Modal (Provision new integration + API keys for any tenant) */}
       {assignModal.open && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Assign Integration & API Keys"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">Assign Integration &amp; API Keys</h2>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() => setAssignModal((prev) => ({ ...prev, open: false }))}
                 className="p-2 rounded-xl hover:bg-soft text-muted cursor-pointer"
               >
@@ -1007,12 +1015,18 @@ export default function SuperAdminIntegrationsPage() {
 
       {/* Credentials / API Key Modal (Update existing) */}
       {credentialsModal.open && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Set API Credentials"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-lg max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">Set API Credentials</h2>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() =>
                   setCredentialsModal({
                     open: false,

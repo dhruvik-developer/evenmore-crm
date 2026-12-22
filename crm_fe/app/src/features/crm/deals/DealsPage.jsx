@@ -976,7 +976,7 @@ export default function DealsPage() {
       })() : <>
       <PageHeader
         title="Manage Deals"
-        breadcrumb={[{ label: 'Dashboard', path: '/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Deals' }]}
+        breadcrumb={[{ label: 'Dashboard', path: '/crm/dashboard' }, { label: 'CRM', path: '/crm/dashboard' }, { label: 'Deals' }]}
         subtitle={(
           <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
             <span>Track pipeline stages, deal values, conversion rates, and client opportunities.</span>

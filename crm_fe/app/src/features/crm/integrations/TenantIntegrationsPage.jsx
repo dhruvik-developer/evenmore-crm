@@ -35,7 +35,7 @@ import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 const CATEGORY_LABELS = {
   leads_ads: 'LEADS & ADS',
   business_directories: 'BUSINESS DIRECTORIES',
-  real_estate_builders: 'REAL ESTATE & BUILDERS',
+  real_estate_builders: 'REAL ESTATE, WEB & AUTOMATION',
 };
 
 const PROVIDER_ICONS = {
