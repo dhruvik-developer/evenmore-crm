@@ -25,6 +25,20 @@ def _currency_symbol(client=None) -> str:
     return _CURRENCY_SYMBOLS.get(code, f"{code} ")
 
 
+def _resolve_sender(company_email: str | None, company_name: str = "Evenmore ERP"):
+    """Return ``(from_email, reply_to)`` using the tenant's configured company email when set."""
+    host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
+    clean_company_email = (company_email or "").strip()
+    if clean_company_email and "@" in clean_company_email:
+        label = (company_name or "").strip()
+        from_email = f"{label} <{clean_company_email}>" if label else clean_company_email
+        return from_email, [clean_company_email]
+    default_from = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
+        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
+    )
+    return default_from, None
+
+
 def send_password_reset_otp_email(
     email: str, otp: str, user_name: str = "", expiry_minutes: int = 15, workspace: str = ""
 ) -> bool:
@@ -430,7 +444,7 @@ def send_challan_waybill_email(
 
     host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
     host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (f"Evenmore ERP <{host_user}>" if host_user else "Evenmore ERP <noreply@evenmore.io>")
+    from_email, reply_to = _resolve_sender(company_email if "@" in str(company_email or "") and "<" not in str(company_email or "") else "", company_name)
 
     backend_to_use = None
     if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
@@ -451,6 +465,7 @@ def send_challan_waybill_email(
         from_email=from_email,
         to=recipients,
         cc=cc_list,
+        reply_to=reply_to,
         connection=backend_to_use,
     )
     msg.attach_alternative(html_content, "text/html")
@@ -649,9 +664,7 @@ def send_customer_portal_credentials_email(
 
     host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
     host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
-        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
-    )
+    from_email, reply_to = _resolve_sender(company_email if "@" in str(company_email or "") and "<" not in str(company_email or "") else "", company_name)
 
     backend_to_use = None
     if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
@@ -671,6 +684,7 @@ def send_customer_portal_credentials_email(
         body=plain_text,
         from_email=from_email,
         to=[clean_email],
+        reply_to=reply_to,
         connection=backend_to_use,
     )
     msg.attach_alternative(html_content, "text/html")
@@ -803,9 +817,7 @@ def send_estimate_notification_email(estimate, party, client=None) -> dict:
 
     host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
     host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
-        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
-    )
+    from_email, reply_to = _resolve_sender(company_email if "@" in str(company_email or "") and "<" not in str(company_email or "") else "", company_name)
 
     backend_to_use = None
     if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
@@ -825,6 +837,7 @@ def send_estimate_notification_email(estimate, party, client=None) -> dict:
         body=plain_text,
         from_email=from_email,
         to=[clean_email],
+        reply_to=reply_to,
         connection=backend_to_use,
     )
     msg.attach_alternative(html_content, "text/html")
@@ -856,6 +869,7 @@ def send_lead_direct_email(to_addresses, subject, body, lead=None, client=None) 
 
     client_obj = client or (getattr(lead, "client", None) if lead else None)
     company_name = "Evenmore ERP"
+    company_email = ""
 
     if client_obj:
         profile = getattr(client_obj, "company_profile", None)
@@ -863,6 +877,7 @@ def send_lead_direct_email(to_addresses, subject, body, lead=None, client=None) 
             profile = CompanyProfile.objects.filter(client=client_obj).first()
         if profile:
             company_name = profile.trade_name or profile.legal_name or getattr(client_obj, "name", company_name)
+            company_email = profile.email or ""
         else:
             company_name = getattr(client_obj, "name", company_name)
 
@@ -893,9 +908,7 @@ def send_lead_direct_email(to_addresses, subject, body, lead=None, client=None) 
 
     host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
     host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
-        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
-    )
+    from_email, reply_to = _resolve_sender(company_email, company_name)
 
     backend_to_use = None
     if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
@@ -915,6 +928,7 @@ def send_lead_direct_email(to_addresses, subject, body, lead=None, client=None) 
         body=plain_text,
         from_email=from_email,
         to=recipients,
+        reply_to=reply_to,
         connection=backend_to_use,
     )
     msg.attach_alternative(html_content, "text/html")
@@ -1078,9 +1092,7 @@ def send_contract_email(contract, recipient_email, client=None, request=None, me
 
     host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
     host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
-    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
-        f"{company_name} <{host_user}>" if host_user else f"{company_name} <noreply@evenmore.io>"
-    )
+    from_email, reply_to = _resolve_sender(company_email, company_name)
 
     backend_to_use = None
     if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
@@ -1100,6 +1112,7 @@ def send_contract_email(contract, recipient_email, client=None, request=None, me
         body=plain_text,
         from_email=from_email,
         to=[clean_email],
+        reply_to=reply_to,
         connection=backend_to_use,
     )
     msg.attach_alternative(html_content, "text/html")

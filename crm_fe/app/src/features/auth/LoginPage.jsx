@@ -113,50 +113,74 @@ export default function LoginPage() {
   }, [isHelpOpen, legalDoc]);
 
   // Dynamic IT Helpdesk support info configured from System Settings
+  const DEFAULT_HELPDESK = {
+    title: 'Help & Support',
+    email: 'support@evenmore.io',
+    phone: '+91 800 425 9000',
+    hours: 'Mon–Sat, 9 AM – 7 PM IST',
+    slaNote: 'Evenmore Cloud SLA',
+    description: 'Support team online',
+  };
+
   const [helpdeskInfo, setHelpdeskInfo] = useState(() => {
     try {
       const stored = localStorage.getItem('evenmore_it_helpdesk');
       if (stored) {
-        return {
-          title: 'Help & Support',
-          email: 'support@evenmore.io',
-          phone: '+91 800 425 9000',
-          hours: 'Mon–Sat, 9 AM – 7 PM IST',
-          slaNote: 'Evenmore Cloud SLA',
-          description: 'For immediate credentials assistance, account lockouts, or role authorization requests:',
-          ...JSON.parse(stored),
-        };
+        return { ...DEFAULT_HELPDESK, ...JSON.parse(stored) };
       }
     } catch (e) {}
-    return {
-      title: 'Help & Support',
-      email: 'support@evenmore.io',
-      phone: '+91 800 425 9000',
-      hours: 'Mon–Sat, 9 AM – 7 PM IST',
-      slaNote: 'Evenmore Cloud SLA',
-      description: 'For immediate credentials assistance, account lockouts, or role authorization requests:',
-    };
+    return DEFAULT_HELPDESK;
   });
 
   useEffect(() => {
     let cancelled = false;
-    // `/login?tenant=<slug>` shows that workspace's own helpdesk; without it
-    // the server answers the install's (single tenant) or the defaults.
-    const tenant = new URLSearchParams(window.location.search).get('tenant');
-    loadOnce(`helpdesk:${tenant || ''}`, () => api.get('/public/helpdesk/', tenant ? { query: { tenant } } : undefined))
-      .then((data) => {
-        if (!cancelled && data && typeof data === 'object') {
-          setHelpdeskInfo((prev) => {
-            const updated = { ...prev, ...data };
-            try {
-              localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
-            } catch (e) {}
-            return updated;
-          });
+    const syncFromStorage = () => {
+      try {
+        const stored = localStorage.getItem('evenmore_it_helpdesk');
+        if (stored) {
+          setHelpdeskInfo((prev) => ({ ...prev, ...DEFAULT_HELPDESK, ...JSON.parse(stored) }));
         }
-      })
-      .catch(() => {});
-    return () => { cancelled = true; };
+      } catch (e) {}
+    };
+    window.addEventListener('helpdesk_settings_updated', syncFromStorage);
+    window.addEventListener('storage', syncFromStorage);
+
+    // `/login?tenant=<slug>` shows that workspace's own helpdesk. Without it,
+    // keep the helpdesk saved from Settings on this device; only ask the
+    // server when nothing is cached (single-tenant installs return their own
+    // contacts, multi-tenant installs return defaults). Never overwrite a
+    // saved workspace's settings with the server's generic defaults.
+    const tenant = new URLSearchParams(window.location.search).get('tenant');
+    let hasCached = false;
+    try {
+      hasCached = Boolean(localStorage.getItem('evenmore_it_helpdesk'));
+    } catch (e) {}
+
+    if (tenant || !hasCached) {
+      loadOnce(`helpdesk:${tenant || ''}`, () =>
+        api.get('/public/helpdesk/', tenant ? { query: { tenant } } : undefined)
+      )
+        .then((data) => {
+          if (!cancelled && data && typeof data === 'object') {
+            setHelpdeskInfo((prev) => {
+              const updated = { ...prev, ...data };
+              if (!tenant) {
+                try {
+                  localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
+                } catch (e) {}
+              }
+              return updated;
+            });
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('helpdesk_settings_updated', syncFromStorage);
+      window.removeEventListener('storage', syncFromStorage);
+    };
   }, []);
 
   // If already authenticated with a valid token, auto-forward to appropriate landing page
@@ -713,27 +737,27 @@ export default function LoginPage() {
             </div>
 
             <h3 className="text-base font-bold text-[var(--text)]">
-              {helpdeskInfo.title || 'Enterprise IT Helpdesk'}
+              {helpdeskInfo.title || DEFAULT_HELPDESK.title}
             </h3>
             <div className="text-xs text-[var(--muted)] mt-2 space-y-2.5 leading-relaxed">
-              <p className="break-words">{helpdeskInfo.description || 'For immediate credentials assistance, account lockouts, or role authorization requests:'}</p>
+              <p className="break-words">{helpdeskInfo.description || DEFAULT_HELPDESK.description}</p>
               <div className="p-3 rounded-xl bg-[var(--soft)] border border-[var(--border)] space-y-1.5 text-[11px] font-mono">
                 <p className="break-all">
                   <span className="text-[var(--text)] font-semibold">Email:</span>{' '}
                   <a
-                    href={`mailto:${helpdeskInfo.email || 'support@evenmore.io'}`}
+                    href={`mailto:${helpdeskInfo.email || DEFAULT_HELPDESK.email}`}
                     className="hover:underline text-blue-600 dark:text-blue-400"
                   >
-                    {helpdeskInfo.email || 'support@evenmore.io'}
+                    {helpdeskInfo.email || DEFAULT_HELPDESK.email}
                   </a>
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Ext:</span>{' '}
-                  <span>{helpdeskInfo.phone || '+91 (022) 4800-CRM1'}</span>
+                  <span>{helpdeskInfo.phone || DEFAULT_HELPDESK.phone}</span>
                 </p>
                 <p className="break-words">
                   <span className="text-[var(--text)] font-semibold">Hours:</span>{' '}
-                  <span>{helpdeskInfo.hours || '24/7 Operations Desk'}</span>
+                  <span>{helpdeskInfo.hours || DEFAULT_HELPDESK.hours}</span>
                 </p>
               </div>
               {helpdeskInfo.slaNote && (

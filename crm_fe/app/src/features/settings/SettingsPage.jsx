@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useERP } from '../../context/ERPContext';
 import { Button } from '../../components/ui/Button';
 import { Building, ImagePlus, Trash2, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
-import { validatePhone, validateGSTIN, validatePAN } from '../../utils/validators';
+import { validatePhone, validateGSTIN, validatePAN, validateEmail } from '../../utils/validators';
 import { api } from '../../services/api';
 import { uploadFileToBackend } from '../../services/fileUploadService';
 import { CompanyAvatar } from '../../components/common/CompanyBrand';
@@ -59,6 +59,7 @@ export const SettingsPage = () => {
     const [pan, setPan] = useState(companyProfile?.pan || '');
     const [address, setAddress] = useState(companyProfile?.address || '');
     const [phone, setPhone] = useState(companyProfile?.phone || '');
+    const [companyEmail, setCompanyEmail] = useState(companyProfile?.email || '');
     const [companyState, setCompanyState] = useState(companyProfile?.state || '');
     const [currency, setCurrency] = useState(globalCurrency || 'INR (₹)');
     const [fiscalYear, setFiscalYear] = useState('Apr - Mar');
@@ -123,6 +124,7 @@ export const SettingsPage = () => {
         gstin: useRef(null),
         pan: useRef(null),
         phone: useRef(null),
+        email: useRef(null),
         address: useRef(null),
     };
 
@@ -137,6 +139,7 @@ export const SettingsPage = () => {
             setPan(companyProfile.pan || (currentGstin.length >= 12 ? currentGstin.substring(2, 12) : ''));
             setAddress(companyProfile.address || '');
             setPhone(companyProfile.phone || '');
+            setCompanyEmail(companyProfile.email || '');
             setCompanyState(companyProfile.state || '');
             if (companyProfile.currency) {
                 // Keep the tenant's currency; saving settings writes it back.
@@ -221,6 +224,15 @@ export const SettingsPage = () => {
             }
         }
 
+        // 6. Company Email (Optional, used as sender / reply-to for outgoing emails)
+        const cleanEmail = values.email ? values.email.trim() : '';
+        if (cleanEmail) {
+            const emailRes = validateEmail(cleanEmail, false);
+            if (!emailRes.isValid) {
+                errs.email = emailRes.message;
+            }
+        }
+
         return errs;
     };
 
@@ -245,7 +257,7 @@ export const SettingsPage = () => {
     const handleSave = async (e) => {
         e.preventDefault();
         setSubmitAttempted(true);
-        const formErrors = validateForm({ companyName, fiscalYear, gstin, pan, phone, state: companyState });
+        const formErrors = validateForm({ companyName, fiscalYear, gstin, pan, phone, email: companyEmail, state: companyState });
         setErrors(formErrors);
         if (Object.keys(formErrors).length > 0) {
             showToast(Object.values(formErrors)[0], 'error');
@@ -284,6 +296,7 @@ export const SettingsPage = () => {
                     state: companyState,
                     address: address.trim(),
                     phone: phone.trim(),
+                    email: companyEmail.trim(),
                     currency,
                 });
             } catch (err) {
@@ -602,6 +615,34 @@ export const SettingsPage = () => {
                 <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
                   <AlertCircle size={12} className="shrink-0" />
                   {errors.phone}
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-text mb-1.5">Company Email (Sender Email)</label>
+              <input
+                ref={inputRefs.email}
+                type="email"
+                value={companyEmail}
+                onChange={(e) => {
+                  setCompanyEmail(e.target.value);
+                  if (errors.email) setErrors((prev) => ({ ...prev, email: undefined }));
+                }}
+                placeholder="e.g. info@yourcompany.com"
+                className={`w-full h-9 px-3 border rounded-lg text-[13px] transition-colors ${
+                  errors.email
+                    ? 'border-rose-400 bg-rose-50/30 text-slate-900 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-400'
+                    : 'border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card'
+                }`}
+              />
+              {errors.email ? (
+                <p className="text-[11px] text-rose-600 font-medium mt-1 flex items-center gap-1">
+                  <AlertCircle size={12} className="shrink-0" />
+                  {errors.email}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted mt-1">
+                  Outgoing company emails are sent from this address (with Reply-To set to it).
                 </p>
               )}
             </div>

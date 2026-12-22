@@ -1480,6 +1480,7 @@ export async function pushCompanyProfile(profile) {
     // The state decides CGST+SGST vs IGST on every document.
     if (profile.state !== undefined) payload.state = profile.state;
     if (profile.phone !== undefined) payload.phone = profile.phone;
+    if (profile.email !== undefined) payload.email = profile.email;
     if (profile.currency) {
       const match = String(profile.currency).match(/^[A-Z]{3}/);
       payload.currency = match ? match[0] : String(profile.currency).slice(0, 3);
