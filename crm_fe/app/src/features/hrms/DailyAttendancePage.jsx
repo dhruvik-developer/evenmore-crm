@@ -548,7 +548,13 @@ export default function DailyAttendancePage() {
         <KpiCard label="Half Day" value={aggregates.halfDay ?? 0} icon={Clock} tone="sky" loading={loading} />
         <KpiCard label="Absent" value={aggregates.absent ?? 0} icon={AlertTriangle} tone="rose" loading={loading} />
         <KpiCard label="On Leave" value={aggregates.onLeave ?? 0} icon={Calendar} tone="purple" loading={loading} />
-        <KpiCard label="Total Hours" value={`${aggregates.totalWorkingHours ?? 0}h`} icon={Clock} tone="blue" loading={loading} />
+        <KpiCard
+          label="Total Hours"
+          value={formatDuration(Math.round((Number(aggregates.totalWorkingHours) || 0) * 60))}
+          icon={Clock}
+          tone="blue"
+          loading={loading}
+        />
       </div>
 
       {/* Filters & Table */}
@@ -650,9 +656,11 @@ export default function DailyAttendancePage() {
                     <td className="px-4 py-3 tabular-nums font-medium text-text">
                       {row.checkIn && !row.checkOut
                         ? `${formatDuration(computeLiveMinutes(row, nowClock.getTime()))} (live)`
-                        : row.workingHours != null
-                          ? `${row.workingHours}h`
-                          : '0h'}
+                        : row.workingMinutes != null
+                          ? formatDuration(row.workingMinutes)
+                          : row.workingHours != null
+                            ? formatDuration(Math.round(Number(row.workingHours) * 60))
+                            : formatDuration(0)}
                     </td>
                     <td className="px-4 py-3 text-muted">{row.workLocation || 'Office'}</td>
                     <td className="px-4 py-3 text-muted max-w-[200px] truncate" title={row.notes || ''}>
