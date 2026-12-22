@@ -18,6 +18,7 @@ from .models import (
     CallingPoolConfig,
     CallingPoolMember,
     Contract,
+    ContractTemplate,
     CrmProject,
     Deal,
     DealActivity,
@@ -1265,6 +1266,35 @@ class ContractSerializer(BaseModelSerializer):
         return data
 
 
+class ContractTemplateSerializer(BaseModelSerializer):
+    """Tenant-defined custom contract template."""
+
+    contractType = serializers.CharField(source="contract_type", required=False, allow_blank=True)
+    isActive = serializers.BooleanField(source="is_active", required=False)
+
+    class Meta:
+        model = ContractTemplate
+        fields = [
+            "id",
+            "name",
+            "contractType",
+            "contract_type",
+            "description",
+            "terms",
+            "isActive",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["created_at", "updated_at"]
+        extra_kwargs = {
+            "contract_type": {"required": False, "allow_blank": True},
+            "description": {"required": False, "allow_blank": True},
+            "terms": {"required": False, "allow_blank": True},
+            "is_active": {"required": False},
+        }
+
+
 class CrmProjectSerializer(BaseModelSerializer):
     customerId = TenantPrimaryKeyRelatedField(
         source="party", model="masters.Party", required=False, allow_null=True
@@ -1437,6 +1467,10 @@ class GreetingTemplateSerializer(BaseModelSerializer):
             "channel",
             "trigger_mode",
             "scheduled_date",
+            "recipient_scope",
+            "target_user_ids",
+            "target_party_ids",
+            "target_contact_ids",
             "subject",
             "body_html",
             "body_text",

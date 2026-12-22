@@ -21,6 +21,7 @@ import {
   createGreetingTemplate,
   deleteGreetingTemplate,
   fetchGreetingLogs,
+  fetchGreetingRecipients,
   fetchGreetingTemplates,
   fetchGreetingVariables,
   fetchUpcomingCelebrations,
@@ -30,6 +31,7 @@ import {
   sendTestGreeting,
   updateGreetingTemplate,
 } from '../../../services/greetingService';
+import { useAppStore } from '../../../stores/appStore';
 import { Pagination } from '../../../components/ui/Pagination';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
@@ -68,6 +70,10 @@ const EMPTY_FORM = {
   channel: 'email',
   triggerMode: 'manual',
   scheduledDate: '',
+  recipientScope: 'all',
+  targetUserIds: [],
+  targetPartyIds: [],
+  targetContactIds: [],
   subject: '',
   bodyHtml: '',
   bodyText: '',
@@ -75,6 +81,183 @@ const EMPTY_FORM = {
   accentColor: '#2563eb',
   isActive: true,
 };
+
+function RecipientSelector({
+  audience,
+  recipientScope,
+  onScopeChange,
+  targetUserIds,
+  targetPartyIds,
+  targetContactIds,
+  onChangeIds,
+  recipients,
+}) {
+  const [search, setSearch] = useState('');
+  const q = search.trim().toLowerCase();
+
+  const toggleId = (field, currentIds, id) => {
+    const exists = currentIds.includes(id);
+    onChangeIds(
+      field,
+      exists ? currentIds.filter((item) => item !== id) : [...currentIds, id]
+    );
+  };
+
+  const showEmployees = audience === 'employee' || audience === 'both';
+  const showCustomers = audience === 'customer' || audience === 'both';
+
+  const filteredEmployees = useMemo(
+    () =>
+      (recipients.employees || []).filter(
+        (e) =>
+          !q ||
+          (e.name || '').toLowerCase().includes(q) ||
+          (e.email || '').toLowerCase().includes(q) ||
+          (e.department || '').toLowerCase().includes(q)
+      ),
+    [recipients.employees, q]
+  );
+
+  const filteredCustomers = useMemo(
+    () =>
+      (recipients.customers || []).filter(
+        (c) =>
+          !q ||
+          (c.name || '').toLowerCase().includes(q) ||
+          (c.email || '').toLowerCase().includes(q)
+      ),
+    [recipients.customers, q]
+  );
+
+  const filteredMembers = useMemo(
+    () =>
+      (recipients.members || []).filter(
+        (m) =>
+          !q ||
+          (m.name || '').toLowerCase().includes(q) ||
+          (m.email || '').toLowerCase().includes(q) ||
+          (m.partyName || '').toLowerCase().includes(q)
+      ),
+    [recipients.members, q]
+  );
+
+  const renderGroup = (title, items, selectedIds, field, subtitleFn) => (
+    <div className="border border-slate-200 rounded-lg overflow-hidden">
+      <div className="flex items-center justify-between px-3 py-2 bg-slate-50 border-b border-slate-200">
+        <span className="text-xs font-semibold text-slate-700">
+          {title} ({selectedIds.length}/{items.length})
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onChangeIds(field, items.map((i) => i.id))}
+            className="text-[11px] font-medium text-blue-600 hover:underline cursor-pointer"
+          >
+            Select All
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeIds(field, [])}
+            className="text-[11px] font-medium text-slate-500 hover:underline cursor-pointer"
+          >
+            Clear
+          </button>
+        </div>
+      </div>
+      <div className="max-h-36 overflow-y-auto divide-y divide-slate-100 bg-white">
+        {items.length === 0 ? (
+          <div className="px-3 py-2.5 text-xs text-slate-400">No matching records</div>
+        ) : (
+          items.map((item) => {
+            const checked = selectedIds.includes(item.id);
+            return (
+              <label
+                key={item.id}
+                className="flex items-center gap-2.5 px-3 py-2 text-xs hover:bg-slate-50 cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleId(field, selectedIds, item.id)}
+                  className="rounded border-slate-300 text-blue-600"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="font-medium text-slate-800 truncate">{item.name}</div>
+                  <div className="text-[11px] text-slate-500 truncate">{subtitleFn(item)}</div>
+                </div>
+              </label>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3 p-3.5 bg-slate-50/70 border border-slate-200 rounded-xl">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="text-xs font-semibold text-slate-700">Forward Automatically To</span>
+        <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5">
+          {[
+            { id: 'all', label: 'All Recipients' },
+            { id: 'selected', label: 'Selected Only' },
+          ].map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => onScopeChange(opt.id)}
+              className={`px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                recipientScope === opt.id
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {recipientScope === 'selected' && (
+        <div className="space-y-2.5">
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search employees, customers, or members..."
+            className="w-full px-3 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+          />
+          <div className="grid grid-cols-1 gap-2.5">
+            {showEmployees &&
+              renderGroup(
+                'Employees',
+                filteredEmployees,
+                targetUserIds,
+                'targetUserIds',
+                (e) => e.email || e.department || 'No email'
+              )}
+            {showCustomers &&
+              renderGroup(
+                'Customers',
+                filteredCustomers,
+                targetPartyIds,
+                'targetPartyIds',
+                (c) => c.email || 'No email'
+              )}
+            {showCustomers &&
+              renderGroup(
+                'Customer Members / Contacts',
+                filteredMembers,
+                targetContactIds,
+                'targetContactIds',
+                (m) => `${m.partyName}${m.email ? ` • ${m.email}` : ''}`
+              )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 function badgeClass(audience) {
   if (audience === 'customer') return 'bg-blue-50 text-blue-700 border-blue-200';
@@ -87,11 +270,15 @@ function labelFor(options, val) {
 }
 
 export default function GreetingTemplatesPage() {
+  const hasPermission = useAppStore((s) => s.hasPermission);
+  const canManage = hasPermission('manage_greetings') || hasPermission('manage_pipeline');
+
   const [tab, setTab] = useState('templates');
   const [audienceFilter, setAudienceFilter] = useState('all');
   const [templates, setTemplates] = useState([]);
   const [variables, setVariables] = useState([]);
   const [celebrations, setCelebrations] = useState([]);
+  const [recipients, setRecipients] = useState({ employees: [], customers: [], members: [] });
   const [logs, setLogs] = useState([]);
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(10);
@@ -102,6 +289,9 @@ export default function GreetingTemplatesPage() {
   const [editing, setEditing] = useState(null); // null | 'new' | template object
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+
+  const [celebrationModal, setCelebrationModal] = useState(null);
+  const [savingCelebration, setSavingCelebration] = useState(false);
 
   const [previewData, setPreviewData] = useState(null); // { subject, bodyHtml, template }
   const [sendingId, setSendingId] = useState(null);
@@ -114,22 +304,26 @@ export default function GreetingTemplatesPage() {
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [tpls, vars, upc, logRows] = await Promise.all([
+      const [tpls, vars, upc, logRows, recips] = await Promise.all([
         fetchGreetingTemplates({ audience: audienceFilter }),
         fetchGreetingVariables(),
         fetchUpcomingCelebrations(14),
         fetchGreetingLogs(),
+        canManage
+          ? fetchGreetingRecipients().catch(() => ({ employees: [], customers: [], members: [] }))
+          : Promise.resolve({ employees: [], customers: [], members: [] }),
       ]);
       setTemplates(tpls);
       setVariables(vars);
       setCelebrations(upc);
       setLogs(Array.isArray(logRows) ? logRows : []);
+      setRecipients(recips);
     } catch (err) {
       showToast(err?.message || 'Failed to load greeting data', 'error');
     } finally {
       setLoading(false);
     }
-  }, [audienceFilter, showToast]);
+  }, [audienceFilter, canManage, showToast]);
 
   useEffect(() => {
     loadAll();
@@ -164,6 +358,10 @@ export default function GreetingTemplatesPage() {
       channel: tpl.channel || 'email',
       triggerMode: tpl.triggerMode || 'manual',
       scheduledDate: tpl.scheduledDate || '',
+      recipientScope: tpl.recipientScope || 'all',
+      targetUserIds: Array.isArray(tpl.targetUserIds) ? tpl.targetUserIds : [],
+      targetPartyIds: Array.isArray(tpl.targetPartyIds) ? tpl.targetPartyIds : [],
+      targetContactIds: Array.isArray(tpl.targetContactIds) ? tpl.targetContactIds : [],
       subject: tpl.subject || '',
       bodyHtml: tpl.bodyHtml || '',
       bodyText: tpl.bodyText || '',
@@ -174,17 +372,42 @@ export default function GreetingTemplatesPage() {
     setEditing(tpl);
   };
 
+  const openCelebrationModal = () => {
+    const defaultTpl =
+      templates.find((t) => t.greetingType === 'festival' || t.greetingType === 'custom') ||
+      templates[0] ||
+      null;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    setCelebrationModal({
+      mode: defaultTpl ? 'existing' : 'new',
+      templateId: defaultTpl?.id || '',
+      name: '',
+      audience: defaultTpl?.audience || 'both',
+      greetingType: 'festival',
+      channel: defaultTpl?.channel || 'email',
+      scheduledDate: defaultTpl?.scheduledDate || todayStr,
+      subject: '',
+      bodyHtml: '',
+      bodyText: '',
+      recipientScope: defaultTpl?.recipientScope || 'all',
+      targetUserIds: Array.isArray(defaultTpl?.targetUserIds) ? defaultTpl.targetUserIds : [],
+      targetPartyIds: Array.isArray(defaultTpl?.targetPartyIds) ? defaultTpl.targetPartyIds : [],
+      targetContactIds: Array.isArray(defaultTpl?.targetContactIds) ? defaultTpl.targetContactIds : [],
+    });
+  };
+
   useEffect(() => {
-    if (!editing && !previewData) return undefined;
+    if (!editing && !previewData && !celebrationModal) return undefined;
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (previewData) setPreviewData(null);
+        else if (celebrationModal) setCelebrationModal(null);
         else if (editing) setEditing(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, previewData]);
+  }, [editing, previewData, celebrationModal]);
 
   const handleSave = async (e) => {
     e.preventDefault();
@@ -219,6 +442,83 @@ export default function GreetingTemplatesPage() {
       showToast(err?.message || 'Failed to save template', 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSaveCelebration = async (e) => {
+    e.preventDefault();
+    if (!celebrationModal) return;
+    if (!celebrationModal.scheduledDate) {
+      showToast('Please select a celebration date', 'error');
+      return;
+    }
+    if (celebrationModal.recipientScope === 'selected') {
+      const totalSelected =
+        (celebrationModal.targetUserIds?.length || 0) +
+        (celebrationModal.targetPartyIds?.length || 0) +
+        (celebrationModal.targetContactIds?.length || 0);
+      if (totalSelected === 0) {
+        showToast('Please select at least one employee, customer, or member', 'error');
+        return;
+      }
+    }
+
+    setSavingCelebration(true);
+    try {
+      const targetingPayload = {
+        audience: celebrationModal.audience,
+        channel: celebrationModal.channel,
+        triggerMode: 'auto_daily',
+        scheduledDate: celebrationModal.scheduledDate,
+        recipientScope: celebrationModal.recipientScope,
+        targetUserIds: celebrationModal.recipientScope === 'selected' ? celebrationModal.targetUserIds : [],
+        targetPartyIds: celebrationModal.recipientScope === 'selected' ? celebrationModal.targetPartyIds : [],
+        targetContactIds: celebrationModal.recipientScope === 'selected' ? celebrationModal.targetContactIds : [],
+        isActive: true,
+      };
+
+      if (celebrationModal.mode === 'existing') {
+        if (!celebrationModal.templateId) {
+          showToast('Please select a template', 'error');
+          setSavingCelebration(false);
+          return;
+        }
+        const selectedTpl = templates.find((t) => t.id === celebrationModal.templateId);
+        await updateGreetingTemplate(celebrationModal.templateId, {
+          ...targetingPayload,
+          greetingType:
+            selectedTpl?.greetingType === 'festival' || selectedTpl?.greetingType === 'custom'
+              ? selectedTpl.greetingType
+              : 'custom',
+        });
+      } else {
+        if (!celebrationModal.name.trim()) {
+          showToast('Celebration title is required', 'error');
+          setSavingCelebration(false);
+          return;
+        }
+        await createGreetingTemplate({
+          ...targetingPayload,
+          name: celebrationModal.name.trim(),
+          greetingType: celebrationModal.greetingType || 'festival',
+          subject: celebrationModal.subject || `Warm wishes for ${celebrationModal.name.trim()}!`,
+          bodyHtml:
+            celebrationModal.bodyHtml ||
+            `<p>Dear <strong>{{name}}</strong>,</p><p>Wishing you a wonderful ${celebrationModal.name.trim()} from {{company_name}}!</p>`,
+          bodyText:
+            celebrationModal.bodyText ||
+            `Dear {{name}}, wishing you a wonderful ${celebrationModal.name.trim()} from {{company_name}}!`,
+          accentColor: '#2563eb',
+        });
+      }
+      showToast('Upcoming celebration date scheduled');
+      setCelebrationModal(null);
+      setTab('upcoming');
+      await loadAll();
+    } catch (err) {
+      showToast(err?.message || 'Failed to schedule celebration', 'error');
+    } finally {
+      setSavingCelebration(false);
     }
   };
 
@@ -385,24 +685,34 @@ export default function GreetingTemplatesPage() {
             Create dynamic, editable greeting templates for customers and employees across Email &amp; In-App notifications.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleSeedDefaults}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Load Starters
-          </button>
-          <button
-            type="button"
-            onClick={openNew}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700"
-          >
-            <Plus className="w-4 h-4" />
-            New Template
-          </button>
-        </div>
+        {canManage && (
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              type="button"
+              onClick={openCelebrationModal}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 cursor-pointer"
+            >
+              <Calendar className="w-4 h-4" />
+              Set Celebration Date
+            </button>
+            <button
+              type="button"
+              onClick={handleSeedDefaults}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Load Starters
+            </button>
+            <button
+              type="button"
+              onClick={openNew}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Template
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Tabs */}
@@ -493,12 +803,13 @@ export default function GreetingTemplatesPage() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleToggleActive(tpl)}
+                        disabled={!canManage}
+                        onClick={() => canManage && handleToggleActive(tpl)}
                         className={`text-xs px-2.5 py-1 rounded-full font-medium border ${
                           tpl.isActive
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-slate-100 text-slate-500 border-slate-200'
-                        }`}
+                        } ${!canManage ? 'cursor-default opacity-80' : 'cursor-pointer'}`}
                       >
                         {tpl.isActive ? 'Active' : 'Paused'}
                       </button>
@@ -516,14 +827,16 @@ export default function GreetingTemplatesPage() {
 
                   <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => openEdit(tpl)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        Edit
-                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(tpl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          Edit
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => handlePreview(tpl)}
@@ -532,35 +845,39 @@ export default function GreetingTemplatesPage() {
                         <Eye className="w-3.5 h-3.5" />
                         Preview
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(tpl)}
-                        className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg"
-                        title="Delete"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {canManage && (
+                        <button
+                          type="button"
+                          onClick={() => handleDelete(tpl)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={sendingId === tpl.id}
-                        onClick={() => handleSendTest(tpl)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50"
-                      >
-                        <Mail className="w-3.5 h-3.5" />
-                        Send Test
-                      </button>
-                      <button
-                        type="button"
-                        disabled={sendingId === tpl.id || !tpl.isActive}
-                        onClick={() => handleSendAudience(tpl)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        Send All
-                      </button>
-                    </div>
+                    {canManage && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={sendingId === tpl.id}
+                          onClick={() => handleSendTest(tpl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 disabled:opacity-50"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          Send Test
+                        </button>
+                        <button
+                          type="button"
+                          disabled={sendingId === tpl.id || !tpl.isActive}
+                          onClick={() => handleSendAudience(tpl)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Send All
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               ))}
@@ -572,6 +889,21 @@ export default function GreetingTemplatesPage() {
       {/* Tab 2: Upcoming Celebrations */}
       {tab === 'upcoming' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          {canManage && (
+            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-xs text-slate-600">
+                Birthdays, anniversaries, and scheduled celebrations for the next 14 days.
+              </p>
+              <button
+                type="button"
+                onClick={openCelebrationModal}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 cursor-pointer"
+              >
+                <Calendar className="w-3.5 h-3.5" />
+                Set Celebration Date
+              </button>
+            </div>
+          )}
           {celebrations.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               No birthdays or anniversaries in the next 14 days. Add <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">dateOfBirth</code> or{' '}
@@ -595,7 +927,11 @@ export default function GreetingTemplatesPage() {
                       <div className="font-medium text-slate-900">{item.name}</div>
                       <div className="text-xs text-slate-500">
                         {item.recipientType === 'template'
-                          ? `Scheduled automatic greeting (${item.date})`
+                          ? `Scheduled automatic greeting (${item.date}) • ${
+                              item.recipientScope === 'selected'
+                                ? `${item.targetCount || 0} selected recipient(s)`
+                                : 'All recipients'
+                            }`
                           : item.partyName || item.department || item.email || 'No email'}
                       </div>
                     </td>
@@ -617,15 +953,24 @@ export default function GreetingTemplatesPage() {
                       )}
                     </td>
                     <td className="px-4 py-3 text-right">
-                      <button
-                        type="button"
-                        disabled={sendingId === item.id}
-                        onClick={() => handleQuickCelebrate(item)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                        Send Greeting
-                      </button>
+                      {item.alreadySent ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Sent
+                        </span>
+                      ) : canManage ? (
+                        <button
+                          type="button"
+                          disabled={sendingId === item.id}
+                          onClick={() => handleQuickCelebrate(item)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Send className="w-3.5 h-3.5" />
+                          Send Greeting
+                        </button>
+                      ) : (
+                        <span className="text-xs text-slate-400">Pending</span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -823,6 +1168,20 @@ export default function GreetingTemplatesPage() {
                 </div>
               </div>
 
+              {form.triggerMode === 'auto_daily' &&
+                (form.greetingType === 'festival' || form.greetingType === 'custom') && (
+                  <RecipientSelector
+                    audience={form.audience}
+                    recipientScope={form.recipientScope || 'all'}
+                    onScopeChange={(scope) => setForm({ ...form, recipientScope: scope })}
+                    targetUserIds={form.targetUserIds || []}
+                    targetPartyIds={form.targetPartyIds || []}
+                    targetContactIds={form.targetContactIds || []}
+                    onChangeIds={(field, ids) => setForm({ ...form, [field]: ids })}
+                    recipients={recipients}
+                  />
+                )}
+
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Subject / Notification Title</label>
                 <input
@@ -949,6 +1308,197 @@ export default function GreetingTemplatesPage() {
                 className="w-full h-96 bg-white rounded-lg border border-slate-200"
               />
             </div>
+          </div>
+        </div>,
+        document.body
+      )}
+      {celebrationModal && createPortal(
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Set Upcoming Celebration Date"
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={(e) => { if (e.target === e.currentTarget) setCelebrationModal(null); }}
+        >
+          <div className="bg-white rounded-2xl shadow-xl max-w-2xl w-full flex flex-col max-h-[90vh] overflow-hidden">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 shrink-0">
+              <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-blue-600" />
+                Set Upcoming Celebration Date
+              </h2>
+              <button
+                type="button"
+                onClick={() => setCelebrationModal(null)}
+                className="text-slate-400 hover:text-slate-600 text-sm cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCelebration} className="flex flex-col flex-1 min-h-0">
+              <div className="p-6 space-y-4 overflow-y-auto flex-1">
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                  {[
+                    { id: 'existing', label: 'Use Existing Template' },
+                    { id: 'new', label: 'Create New Celebration' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setCelebrationModal((prev) => ({ ...prev, mode: opt.id }))}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        celebrationModal.mode === opt.id
+                          ? 'bg-white text-blue-700 shadow-sm'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {celebrationModal.mode === 'existing' ? (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Greeting Template *</label>
+                      <select
+                        value={celebrationModal.templateId}
+                        onChange={(e) => {
+                          const tpl = templates.find((t) => t.id === e.target.value);
+                          setCelebrationModal((prev) => ({
+                            ...prev,
+                            templateId: e.target.value,
+                            audience: tpl?.audience || prev.audience,
+                            channel: tpl?.channel || prev.channel,
+                            scheduledDate: tpl?.scheduledDate || prev.scheduledDate,
+                            recipientScope: tpl?.recipientScope || 'all',
+                            targetUserIds: Array.isArray(tpl?.targetUserIds) ? tpl.targetUserIds : [],
+                            targetPartyIds: Array.isArray(tpl?.targetPartyIds) ? tpl.targetPartyIds : [],
+                            targetContactIds: Array.isArray(tpl?.targetContactIds) ? tpl.targetContactIds : [],
+                          }));
+                        }}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      >
+                        {templates.length === 0 && <option value="">No templates available</option>}
+                        {templates.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} ({labelFor(AUDIENCE_OPTIONS, t.audience)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Celebration Name *</label>
+                      <input
+                        type="text"
+                        required
+                        value={celebrationModal.name}
+                        onChange={(e) => setCelebrationModal((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder="e.g. New Year Celebration"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Celebration Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={celebrationModal.scheduledDate}
+                      onChange={(e) => setCelebrationModal((prev) => ({ ...prev, scheduledDate: e.target.value }))}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Audience</label>
+                    <select
+                      value={celebrationModal.audience}
+                      onChange={(e) => setCelebrationModal((prev) => ({ ...prev, audience: e.target.value }))}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {AUDIENCE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Channel</label>
+                    <select
+                      value={celebrationModal.channel}
+                      onChange={(e) => setCelebrationModal((prev) => ({ ...prev, channel: e.target.value }))}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {CHANNEL_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {celebrationModal.mode === 'new' && (
+                  <div className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Subject / Notification Title</label>
+                      <input
+                        type="text"
+                        value={celebrationModal.subject}
+                        onChange={(e) => setCelebrationModal((prev) => ({ ...prev, subject: e.target.value }))}
+                        placeholder="Warm wishes, {{name}}!"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">Message</label>
+                      <textarea
+                        rows={3}
+                        value={celebrationModal.bodyText}
+                        onChange={(e) =>
+                          setCelebrationModal((prev) => ({
+                            ...prev,
+                            bodyText: e.target.value,
+                            bodyHtml: `<p>${e.target.value.replace(/\n/g, '<br/>')}</p>`,
+                          }))
+                        }
+                        placeholder="Dear {{name}}, wishing you all the best from {{company_name}}!"
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <RecipientSelector
+                  audience={celebrationModal.audience}
+                  recipientScope={celebrationModal.recipientScope}
+                  onScopeChange={(scope) => setCelebrationModal((prev) => ({ ...prev, recipientScope: scope }))}
+                  targetUserIds={celebrationModal.targetUserIds}
+                  targetPartyIds={celebrationModal.targetPartyIds}
+                  targetContactIds={celebrationModal.targetContactIds}
+                  onChangeIds={(field, ids) => setCelebrationModal((prev) => ({ ...prev, [field]: ids }))}
+                  recipients={recipients}
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-slate-100 bg-slate-50/70 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setCelebrationModal(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingCelebration}
+                  className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingCelebration ? 'Scheduling...' : 'Save Celebration Date'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>,
         document.body

@@ -150,3 +150,114 @@ class GreetingTemplateTests(TestCase):
         repeat_summary = run_daily_greetings(target_date=festival_date, client_id=self.client_obj.id)
         self.assertEqual(repeat_summary["sent"], 0)
         self.assertEqual(repeat_summary["skipped"], 2)
+
+        # Upcoming celebrations now marks this scheduled template as alreadySent=True
+        upcoming_after = api.get("/api/v1/crm/greetings/upcoming/")
+        self.assertEqual(upcoming_after.status_code, 200)
+        tpl_row = next(
+            row for row in upcoming_after.data["results"]
+            if row["recipientType"] == "template" and row["name"] == "Diwali Auto Greeting"
+        )
+        self.assertTrue(tpl_row["alreadySent"])
+
+    def test_selected_recipients_auto_forward_and_already_sent_flag(self):
+        from apps.accounts.models import Role, RolePermission
+        from apps.masters.models import Party, PartyContact
+
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(self.employee)['access']}")
+
+        other_emp = User.objects.create_user(
+            client=self.client_obj,
+            name="Other Employee",
+            email="other-emp@example.com",
+            password="Password123!",
+            status="Active",
+            is_active=True,
+        )
+        party = Party.objects.create(
+            client=self.client_obj,
+            code="CUST-SEL",
+            name="Selected Customer Co",
+            email="custco@example.com",
+            type="Customer",
+            status="Active",
+        )
+        contact = PartyContact.objects.create(
+            client=self.client_obj,
+            party=party,
+            name="Selected Member",
+            email="member@example.com",
+        )
+        unselected_contact = PartyContact.objects.create(
+            client=self.client_obj,
+            party=party,
+            name="Unselected Member",
+            email="unselected@example.com",
+        )
+
+        # Verify recipients endpoint
+        rec_res = api.get("/api/v1/crm/greeting-templates/recipients/")
+        self.assertEqual(rec_res.status_code, 200)
+        self.assertTrue(any(e["id"] == str(self.employee.id) for e in rec_res.data["employees"]))
+        self.assertTrue(any(c["id"] == str(party.id) for c in rec_res.data["customers"]))
+        self.assertTrue(any(m["id"] == str(contact.id) for m in rec_res.data["members"]))
+
+        # Schedule celebration for selected employee + selected customer + selected member only
+        target_date = timezone.localdate() + timedelta(days=2)
+        create_res = api.post(
+            "/api/v1/crm/greeting-templates/",
+            {
+                "name": "VIP Celebration",
+                "audience": "both",
+                "greetingType": "custom",
+                "channel": "email",
+                "triggerMode": "auto_daily",
+                "scheduledDate": target_date.isoformat(),
+                "recipientScope": "selected",
+                "targetUserIds": [str(self.employee.id)],
+                "targetPartyIds": [str(party.id)],
+                "targetContactIds": [str(contact.id)],
+                "subject": "VIP Wish, {{name}}!",
+                "bodyHtml": "<p>Cheers {{name}}</p>",
+                "bodyText": "Cheers {{name}}",
+            },
+            format="json",
+        )
+        self.assertEqual(create_res.status_code, 201)
+        self.assertEqual(create_res.data["recipientScope"], "selected")
+
+        summary = run_daily_greetings(target_date=target_date, client_id=self.client_obj.id)
+        # Should send only to self.employee (1) + party (1) + contact (1) = 3, NOT other_emp or unselected_contact
+        self.assertEqual(summary["sent"], 3)
+        self.assertEqual(summary["failed"], 0)
+        sent_emails = set(
+            GreetingLog.objects.filter(
+                client=self.client_obj, template_id=create_res.data["id"], status="sent"
+            ).values_list("recipient_email", flat=True)
+        )
+        self.assertEqual(sent_emails, {self.employee.email, party.email, contact.email})
+        self.assertNotIn(other_emp.email, sent_emails)
+        self.assertNotIn(unselected_contact.email, sent_emails)
+
+        # Viewer-only user (without manage_greetings) cannot create/schedule celebrations
+        viewer_role = Role.objects.create(client=self.client_obj, name="Greeting Viewer", code="greeting_viewer")
+        viewer = User.objects.create_user(
+            client=self.client_obj,
+            name="Viewer",
+            email="viewer@example.com",
+            password="Password123!",
+            role=viewer_role,
+            status="Active",
+            is_active=True,
+        )
+        RolePermission.objects.get_or_create(role=viewer_role, permission_id="view_greetings")
+        viewer_api = APIClient()
+        viewer_api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(viewer)['access']}")
+        self.assertEqual(viewer_api.get("/api/v1/crm/greetings/upcoming/").status_code, 200)
+        denied = viewer_api.post(
+            "/api/v1/crm/greeting-templates/",
+            {"name": "Unauthorized", "audience": "both", "greetingType": "custom"},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, 403)

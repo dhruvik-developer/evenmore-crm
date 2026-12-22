@@ -68,3 +68,12 @@ export async function fetchUpcomingCelebrations(days = 14) {
   const body = await api.get('/crm/greetings/upcoming/', { query: { days } });
   return Array.isArray(body?.results) ? body.results : [];
 }
+
+export async function fetchGreetingRecipients() {
+  const body = await api.get('/crm/greeting-templates/recipients/');
+  return {
+    employees: Array.isArray(body?.employees) ? body.employees : [],
+    customers: Array.isArray(body?.customers) ? body.customers : [],
+    members: Array.isArray(body?.members) ? body.members : [],
+  };
+}

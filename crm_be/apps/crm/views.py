@@ -22,6 +22,7 @@ from . import access, allocation, conversion, greetings, services
 from .models import (
     CallingPoolConfig,
     Contract,
+    ContractTemplate,
     CrmProject,
     Deal,
     DealActivity,
@@ -60,6 +61,7 @@ from .serializers import (
     LeadReassignSerializer,
     TaskReassignSerializer,
     ContractSerializer,
+    ContractTemplateSerializer,
     CrmProjectSerializer,
     DealActivitySerializer,
     DealSerializer,
@@ -2086,6 +2088,20 @@ class DealViewSet(ApprovalActionsMixin, TenantModelViewSet):
 
 
 
+class ContractTemplateViewSet(TenantModelViewSet):
+    """Tenant-customizable contract templates."""
+
+    required_feature = "contracts"
+    queryset = ContractTemplate.objects.all()
+    serializer_class = ContractTemplateSerializer
+    audit_entity_type = "ContractTemplate"
+    audit_label_field = "name"
+    status_field = None
+    search_fields = ["name", "contract_type", "description"]
+    ordering = ["name"]
+    permission_map = {"read": [], "write": ["manage_contracts"]}
+
+
 class ContractViewSet(TenantModelViewSet):
     required_feature = "contracts"
     queryset = Contract.objects.select_related("party", "deal")
@@ -2098,7 +2114,7 @@ class ContractViewSet(TenantModelViewSet):
     ordering = ["-start_date"]
     filter_map = {"customerId": "party_id", "dealId": "deal_id"}
     # Read is scoped by ``get_queryset``: the contracts of deals the user sees.
-    permission_map = {"read": [], "write": [("manage_contracts", "manage_deals")]}
+    permission_map = {"read": [], "write": ["manage_contracts"]}
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -3244,6 +3260,85 @@ class GreetingTemplateViewSet(TenantModelViewSet):
             greetings.seed_default_templates(request.client_id, user=request.user)
         return super().list(request, *args, **kwargs)
 
+    def _maybe_dispatch_if_today(self, instance):
+        today = timezone.localdate()
+        if (
+            instance.is_active
+            and instance.trigger_mode == "auto_daily"
+            and instance.greeting_type in ("festival", "custom")
+            and instance.scheduled_date == today
+        ):
+            greetings.run_daily_greetings(target_date=today, client_id=instance.client_id)
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._maybe_dispatch_if_today(serializer.instance)
+
+    def perform_update(self, serializer):
+        super().perform_update(serializer)
+        self._maybe_dispatch_if_today(serializer.instance)
+
+    @action(detail=False, methods=["get"], url_path="recipients")
+    def recipients(self, request):
+        from apps.accounts.models import User
+        from apps.masters.models import Party, PartyContact
+
+        client_id = request.client_id
+        employees = [
+            {
+                "id": str(u.id),
+                "name": u.name,
+                "email": u.email,
+                "department": u.department or "",
+            }
+            for u in User.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                is_active=True,
+                status="Active",
+                party__isnull=True,
+            ).order_by("name")
+        ]
+        customers = [
+            {
+                "id": str(p.id),
+                "name": p.name,
+                "email": p.email or "",
+            }
+            for p in Party.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                status="Active",
+                type__in=["Customer", "Both"],
+            ).order_by("name")
+        ]
+        members = [
+            {
+                "id": str(c.id),
+                "name": c.name or c.party.name,
+                "email": c.email or c.party.email or "",
+                "partyId": str(c.party_id),
+                "partyName": c.party.name,
+                "role": c.role or "",
+            }
+            for c in PartyContact.objects.filter(
+                client_id=client_id,
+                deleted_at__isnull=True,
+                party__deleted_at__isnull=True,
+                party__status="Active",
+                party__type__in=["Customer", "Both"],
+            )
+            .select_related("party")
+            .order_by("name")
+        ]
+        return Response(
+            {
+                "employees": employees,
+                "customers": customers,
+                "members": members,
+            }
+        )
+
     @action(detail=False, methods=["post"], url_path="seed-defaults")
     def seed_defaults(self, request):
         created = greetings.seed_default_templates(request.client_id, user=request.user)
@@ -3308,26 +3403,38 @@ class GreetingTemplateViewSet(TenantModelViewSet):
 
         logs = []
         if send_all_audience:
-            if template.audience in ("employee", "both"):
-                users_qs = User.objects.filter(
-                    client_id=client_id,
-                    deleted_at__isnull=True,
-                    is_active=True,
-                    status="Active",
-                    greeting_opt_out=False,
-                    party__isnull=True,
-                )
-                user_ids = list(users_qs.values_list("id", flat=True))
-            if template.audience in ("customer", "both"):
-                contacts_qs = PartyContact.objects.filter(
-                    client_id=client_id,
-                    deleted_at__isnull=True,
-                    greeting_opt_out=False,
-                    party__deleted_at__isnull=True,
-                    party__status="Active",
-                    party__type__in=["Customer", "Both"],
-                )
-                contact_ids = list(contacts_qs.values_list("id", flat=True))
+            if (
+                template.recipient_scope == "selected"
+                and not user_ids
+                and not contact_ids
+                and not party_ids
+            ):
+                if template.audience in ("employee", "both"):
+                    user_ids = [uid for uid in (template.target_user_ids or []) if uid]
+                if template.audience in ("customer", "both"):
+                    contact_ids = [cid_val for cid_val in (template.target_contact_ids or []) if cid_val]
+                    party_ids = [pid for pid in (template.target_party_ids or []) if pid]
+            else:
+                if template.audience in ("employee", "both"):
+                    users_qs = User.objects.filter(
+                        client_id=client_id,
+                        deleted_at__isnull=True,
+                        is_active=True,
+                        status="Active",
+                        greeting_opt_out=False,
+                        party__isnull=True,
+                    )
+                    user_ids = list(users_qs.values_list("id", flat=True))
+                if template.audience in ("customer", "both"):
+                    contacts_qs = PartyContact.objects.filter(
+                        client_id=client_id,
+                        deleted_at__isnull=True,
+                        greeting_opt_out=False,
+                        party__deleted_at__isnull=True,
+                        party__status="Active",
+                        party__type__in=["Customer", "Both"],
+                    )
+                    contact_ids = list(contacts_qs.values_list("id", flat=True))
 
         if user_ids:
             for u in User.objects.filter(
@@ -3430,7 +3537,27 @@ class UpcomingCelebrationsView(APIView):
         client_id = request.client_id
         days = min(max(int(request.query_params.get("days", 14)), 1), 60)
         today = timezone.localdate()
+        end_date = today + timedelta(days=days)
         window = {(today + timedelta(days=offset)).strftime("%m-%d"): offset for offset in range(days + 1)}
+
+        relevant_years = {today.year, end_date.year}
+        sent_person_keys = set()
+        sent_template_keys = set()
+        for log in GreetingLog.objects.filter(
+            client_id=client_id,
+            status="sent",
+            occasion_year__in=relevant_years,
+        ).select_related("template"):
+            if log.template_id and log.occasion_year is not None:
+                sent_template_keys.add((str(log.template_id), log.occasion_year))
+                if log.recipient_id:
+                    sent_person_keys.add(
+                        (log.recipient_type, str(log.recipient_id), log.template.greeting_type, log.occasion_year)
+                    )
+
+        def _is_person_sent(recipient_type, obj_id, occasion, days_until):
+            occ_year = (today + timedelta(days=days_until)).year
+            return (recipient_type, str(obj_id), occasion, occ_year) in sent_person_keys
 
         items = []
         for u in User.objects.filter(
@@ -3455,6 +3582,7 @@ class UpcomingCelebrationsView(APIView):
                             "date": u.date_of_birth.isoformat(),
                             "daysUntil": window[md],
                             "years": None,
+                            "alreadySent": _is_person_sent("user", u.id, "birthday", window[md]),
                         }
                     )
             if u.joined_date and u.joined_date < today:
@@ -3472,6 +3600,7 @@ class UpcomingCelebrationsView(APIView):
                             "date": u.joined_date.isoformat(),
                             "daysUntil": window[md],
                             "years": today.year - u.joined_date.year,
+                            "alreadySent": _is_person_sent("user", u.id, "work_anniversary", window[md]),
                         }
                     )
 
@@ -3498,6 +3627,7 @@ class UpcomingCelebrationsView(APIView):
                             "date": c.date_of_birth.isoformat(),
                             "daysUntil": window[md],
                             "years": None,
+                            "alreadySent": _is_person_sent("party_contact", c.id, "birthday", window[md]),
                         }
                     )
             if c.anniversary_date:
@@ -3515,10 +3645,10 @@ class UpcomingCelebrationsView(APIView):
                             "date": c.anniversary_date.isoformat(),
                             "daysUntil": window[md],
                             "years": today.year - c.anniversary_date.year,
+                            "alreadySent": _is_person_sent("party_contact", c.id, "wedding_anniversary", window[md]),
                         }
                     )
 
-        end_date = today + timedelta(days=days)
         for tpl in GreetingTemplate.objects.filter(
             client_id=client_id,
             deleted_at__isnull=True,
@@ -3528,6 +3658,11 @@ class UpcomingCelebrationsView(APIView):
             scheduled_date__gte=today,
             scheduled_date__lte=end_date,
         ):
+            target_count = (
+                len(tpl.target_user_ids or [])
+                + len(tpl.target_party_ids or [])
+                + len(tpl.target_contact_ids or [])
+            )
             items.append(
                 {
                     "id": str(tpl.id),
@@ -3539,6 +3674,9 @@ class UpcomingCelebrationsView(APIView):
                     "date": tpl.scheduled_date.isoformat(),
                     "daysUntil": (tpl.scheduled_date - today).days,
                     "years": None,
+                    "recipientScope": tpl.recipient_scope,
+                    "targetCount": target_count,
+                    "alreadySent": (str(tpl.id), tpl.scheduled_date.year) in sent_template_keys,
                 }
             )
 

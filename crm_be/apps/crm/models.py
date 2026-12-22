@@ -871,6 +871,30 @@ class Contract(TenantModel, LegacyIdMixin):
         return self.contract_number
 
 
+class ContractTemplate(TenantModel):
+    """Tenant-customizable contract template (name, default type, description, terms)."""
+
+    name = models.TextField()
+    contract_type = models.TextField(blank=True, default="")
+    description = models.TextField(blank=True, default="")
+    terms = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = "crm_contract_templates"
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["client", "name"],
+                condition=models.Q(deleted_at__isnull=True),
+                name="uq_crm_contract_tpl_name",
+            )
+        ]
+
+    def __str__(self):
+        return self.name
+
+
 class CrmProject(TenantModel, LegacyIdMixin):
     """Deliberately separate from ``pms_projects`` (db.md §9.4).
 
@@ -1179,6 +1203,11 @@ GREETING_TRIGGER_MODES = [
     ("manual", "Manual / Campaign"),
 ]
 
+GREETING_RECIPIENT_SCOPES = [
+    ("all", "All Audience"),
+    ("selected", "Selected Recipients"),
+]
+
 
 class GreetingTemplate(TenantModel):
     """Dynamic, tenant-editable greeting template for customers and employees."""
@@ -1189,6 +1218,10 @@ class GreetingTemplate(TenantModel):
     channel = models.TextField(choices=GREETING_CHANNELS, default="email")
     trigger_mode = models.TextField(choices=GREETING_TRIGGER_MODES, default="manual")
     scheduled_date = models.DateField(null=True, blank=True)
+    recipient_scope = models.TextField(choices=GREETING_RECIPIENT_SCOPES, default="all")
+    target_user_ids = models.JSONField(default=list, blank=True)
+    target_party_ids = models.JSONField(default=list, blank=True)
+    target_contact_ids = models.JSONField(default=list, blank=True)
     subject = models.TextField(blank=True, default="")
     body_html = models.TextField(blank=True, default="")
     body_text = models.TextField(blank=True, default="")

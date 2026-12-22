@@ -129,6 +129,11 @@ def start_lead_sync_scheduler() -> bool:
                 run_scheduled_sync_cycle()
             except Exception:
                 logger.exception("Unexpected error in lead auto-sync loop")
+            try:
+                from apps.crm.greetings import run_daily_greetings
+                run_daily_greetings()
+            except Exception:
+                logger.exception("Unexpected error in daily greetings scheduler")
 
     thread = threading.Thread(target=_loop, name="lead_auto_sync_scheduler", daemon=True)
     thread.start()

@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.accounts.models import Client, User
 from apps.core.audit import notify
 from apps.core.models import CompanyProfile
-from apps.masters.models import PartyContact
+from apps.masters.models import Party, PartyContact
 
 from .models import GreetingLog, GreetingTemplate
 
@@ -341,6 +341,9 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
                 greeting_opt_out=False,
                 party__isnull=True,
             )
+            if tpl.recipient_scope == "selected":
+                target_uids = [uid for uid in (tpl.target_user_ids or []) if uid]
+                users_qs = users_qs.filter(id__in=target_uids) if target_uids else users_qs.none()
             if tpl.greeting_type == "birthday":
                 users_qs = users_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
             elif tpl.greeting_type == "work_anniversary":
@@ -391,6 +394,9 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
                 party__status="Active",
                 party__type__in=["Customer", "Both"],
             ).select_related("party")
+            if tpl.recipient_scope == "selected":
+                target_cids = [cid_val for cid_val in (tpl.target_contact_ids or []) if cid_val]
+                contacts_qs = contacts_qs.filter(id__in=target_cids) if target_cids else contacts_qs.none()
             if tpl.greeting_type == "birthday":
                 contacts_qs = contacts_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
             elif tpl.greeting_type == "wedding_anniversary":
@@ -430,5 +436,42 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
                     occasion_year=today.year,
                 )
                 summary[log.status] = summary.get(log.status, 0) + 1
+
+            if tpl.recipient_scope == "selected" and tpl.target_party_ids:
+                target_pids = [pid for pid in (tpl.target_party_ids or []) if pid]
+                parties_qs = Party.objects.filter(
+                    client_id=cid,
+                    id__in=target_pids,
+                    deleted_at__isnull=True,
+                    status="Active",
+                )
+                for party in parties_qs:
+                    email = party.email or ""
+                    if not email:
+                        summary["skipped"] += 1
+                        continue
+                    if GreetingLog.objects.filter(
+                        client_id=cid,
+                        template=tpl,
+                        recipient_id=party.id,
+                        occasion_year=today.year,
+                        status="sent",
+                    ).exists():
+                        summary["skipped"] += 1
+                        continue
+                    log = send_greeting_to_recipient(
+                        template=tpl,
+                        client_id=cid,
+                        recipient_type="party",
+                        recipient_id=party.id,
+                        recipient_name=party.name,
+                        recipient_email=email,
+                        context={
+                            "name": party.name,
+                            "company_name": company_name,
+                        },
+                        occasion_year=today.year,
+                    )
+                    summary[log.status] = summary.get(log.status, 0) + 1
 
     return summary
