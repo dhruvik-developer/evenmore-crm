@@ -1,13 +1,14 @@
 import Pagination from '../../../components/ui/Pagination';
 import CrmKpiCard from '../common/CrmKpiCard';
 import EmployeeLocationMap from './EmployeeLocationMap';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAppStore } from '../../../stores/appStore';
 import { useCrmStore } from '../../../stores/crmStore';
+import { useLocationSharingStore } from '../../../stores/locationSharingStore';
 import { activeDepartmentNames, useDepartmentStore } from '../../../stores/departmentStore';
 import { avatarColorFor } from '../../../services/crmSync';
-import { listUserLocations, postUserLocation } from '../../../services/userLocationService';
+import { listUserLocations } from '../../../services/userLocationService';
 import { canUse, isTenantAdmin } from '../../../utils/navAccess';
 import {
   Search,
@@ -72,18 +73,54 @@ function formatCoords(lat, lng, accuracy) {
   return `${lat.toFixed(5)}, ${lng.toFixed(5)}${acc}`;
 }
 
-function toLogEntry(ping) {
+function mapsUrl(lat, lng) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return `https://www.google.com/maps?q=${lat},${lng}`;
+}
+
+function toLogEntry(ping, idx = 0, total = 1, { isOnline = false } = {}) {
   const lat = Number(ping.latitude);
   const lng = Number(ping.longitude);
   const acc = ping.accuracy != null ? Number(ping.accuracy) : null;
+  let status = 'GPS Ping';
+  if (total === 1) {
+    status = isOnline ? 'Started Sharing' : 'Shared Location';
+  } else if (idx === total - 1) {
+    status = 'Started Sharing';
+  } else if (idx === 0) {
+    status = isOnline ? 'Latest Location' : 'Ended Sharing';
+  }
   return {
     id: ping.id,
     time: formatPingTime(ping.recordedAt),
-    status: 'GPS Ping',
+    status,
     loc: formatCoords(lat, lng, acc) || '—',
     battery: '—',
     lat,
     lng,
+  };
+}
+
+function summarizeEndpoints(sorted) {
+  if (!sorted.length) {
+    return { startLocation: null, endLocation: null };
+  }
+  const first = sorted[sorted.length - 1];
+  const last = sorted[0];
+  const makePoint = (p) => {
+    const lat = Number(p.latitude);
+    const lng = Number(p.longitude);
+    const acc = p.accuracy != null ? Number(p.accuracy) : null;
+    return {
+      time: formatPingTime(p.recordedAt),
+      loc: formatCoords(lat, lng, acc) || '—',
+      lat,
+      lng,
+    };
+  };
+  return {
+    startLocation: makePoint(first),
+    endLocation: makePoint(last),
   };
 }
 
@@ -148,6 +185,7 @@ function toStaff(member, userPings = [], { isToday = true } = {}) {
   const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
   const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
   const metrics = computeActivityMetrics(sorted, { isToday });
+  const endpoints = summarizeEndpoints(sorted);
 
   return {
     id: String(member?.id ?? member?.email ?? name),
@@ -168,6 +206,8 @@ function toStaff(member, userPings = [], { isToday = true } = {}) {
     idle: sorted.length > 0 ? metrics.idle : (member?.idle || '—'),
     atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : (member?.atSite || '—'),
     battery: member?.battery ?? null,
+    startLocation: endpoints.startLocation,
+    endLocation: endpoints.endLocation,
     activity: sorted.slice(0, 8).map((p) => ({
       id: p.id,
       title: 'Location Ping',
@@ -175,7 +215,7 @@ function toStaff(member, userPings = [], { isToday = true } = {}) {
       time: formatPingTime(p.recordedAt),
       tone: isOnline ? '#10b981' : '#64748b',
     })),
-    logs: sorted.map(toLogEntry),
+    logs: sorted.map((p, idx) => toLogEntry(p, idx, sorted.length, { isOnline })),
   };
 }
 
@@ -213,10 +253,10 @@ export default function UserLocationTracking() {
   const loadDepartments = useDepartmentStore((s) => s.load);
   const [date, setDate] = useState(todayISO);
   const [pings, setPings] = useState([]);
-  const [sharingLocation, setSharingLocation] = useState(false);
-  const [isTrackingSelf, setIsTrackingSelf] = useState(false);
-  const watchIdRef = useRef(null);
-  const lastSentAtRef = useRef(0);
+  const isTrackingSelf = useLocationSharingStore((s) => s.isSharing);
+  const sharingLocation = useLocationSharingStore((s) => s.isLocating);
+  const startLocationSharing = useLocationSharingStore((s) => s.start);
+  const stopLocationSharing = useLocationSharingStore((s) => s.stop);
 
   const canViewAllLocations = useMemo(
     () => isTenantAdmin(currentUser) || canUse(['view_user_locations', 'manage_user_allocations'], permissions),
@@ -303,6 +343,8 @@ export default function UserLocationTracking() {
         worked: historyModalStaff.worked,
         idle: historyModalStaff.idle,
         atSite: historyModalStaff.atSite,
+        startLocation: historyModalStaff.startLocation,
+        endLocation: historyModalStaff.endLocation,
       };
     }
     const sorted = [...historyRows].sort(
@@ -312,12 +354,15 @@ export default function UserLocationTracking() {
     const latestMs = latest ? new Date(latest.recordedAt).getTime() : NaN;
     const isOnline = Number.isFinite(latestMs) && Date.now() - latestMs <= ONLINE_WINDOW_MS;
     const metrics = computeActivityMetrics(sorted, { isToday: historyDate === todayISO() });
+    const endpoints = summarizeEndpoints(sorted);
     return {
-      logs: sorted.map(toLogEntry),
+      logs: sorted.map((p, idx) => toLogEntry(p, idx, sorted.length, { isOnline })),
       dist: sorted.length > 1 ? `${metrics.totalDistKm.toFixed(2)} km` : (latest ? '0.00 km' : '—'),
       worked: metrics.worked,
       idle: metrics.idle,
       atSite: latest ? (isOnline ? 'Active in Field' : 'Last Ping Logged') : 'No Pings',
+      startLocation: endpoints.startLocation,
+      endLocation: endpoints.endLocation,
     };
   }, [historyModalStaff, historyRows, historyDate]);
 
@@ -440,119 +485,26 @@ export default function UserLocationTracking() {
     setHistoryModalStaff(staff || selected);
   }
 
-  const stopSelfTracking = useCallback((notify = false) => {
-    if (watchIdRef.current != null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-    setIsTrackingSelf(false);
-    if (notify) {
-      showToast('Live location sharing stopped.');
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!isToday) {
-      stopSelfTracking(false);
-    }
-  }, [isToday, stopSelfTracking]);
-
-  useEffect(() => () => {
-    if (watchIdRef.current != null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchIdRef.current);
-      watchIdRef.current = null;
-    }
-  }, []);
-
   function handleShareMyLocation() {
     if (!isToday) return;
-    if (isTrackingSelf) {
-      stopSelfTracking(true);
-      return;
-    }
-    if (!navigator.geolocation) {
-      showToast('Geolocation is not supported by this browser.');
-      return;
-    }
-    if (typeof window !== 'undefined' && window.isSecureContext === false) {
-      showToast('Location sharing requires HTTPS (or localhost).');
-      return;
-    }
-    setSharingLocation(true);
-
-    const submitPosition = async (pos, { silent = false } = {}) => {
-      try {
-        lastSentAtRef.current = Date.now();
-        await postUserLocation({
-          userId: currentUser?.id,
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracy: pos.coords.accuracy,
-        });
+    startLocationSharing({
+      userId: currentUser?.id,
+      onPingSaved: async () => {
         await loadLocations();
-        if (!silent) {
+        if (!isTrackingSelf) {
           showToast('Your live GPS location is now being shared!');
         }
-        return true;
-      } catch (err) {
-        if (!silent) {
-          const msg = err?.message || err?.data?.detail || 'Failed to save your location ping.';
-          showToast(msg);
-        }
-        return false;
-      }
-    };
-
-    const startWatch = (highAccuracy) => {
-      if (watchIdRef.current != null) {
-        navigator.geolocation.clearWatch(watchIdRef.current);
-      }
-      setIsTrackingSelf(true);
-      watchIdRef.current = navigator.geolocation.watchPosition(
-        (pos) => {
-          if (Date.now() - lastSentAtRef.current < 15000) return;
-          submitPosition(pos, { silent: true });
-        },
-        () => {
-          // Keep existing pings; background watch errors shouldn't spam toasts.
-        },
-        {
-          enableHighAccuracy: highAccuracy,
-          timeout: highAccuracy ? 10000 : 15000,
-          maximumAge: highAccuracy ? 5000 : 30000,
-        }
-      );
-    };
-
-    const onInitialSuccess = async (pos, highAccuracy) => {
-      const ok = await submitPosition(pos, { silent: false });
-      setSharingLocation(false);
-      if (ok) {
-        startWatch(highAccuracy);
-      }
-    };
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => onInitialSuccess(pos, true),
-      (err) => {
-        // High-accuracy GPS often times out or is unavailable on desktops/indoors;
-        // retry with standard network/Wi-Fi accuracy before failing.
-        if (err && (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE)) {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => onInitialSuccess(pos, false),
-            (fallbackErr) => {
-              setSharingLocation(false);
-              showToast(fallbackErr?.message || 'Unable to access browser location.');
-            },
-            { enableHighAccuracy: false, timeout: 15000, maximumAge: 60000 }
-          );
-          return;
-        }
-        setSharingLocation(false);
-        showToast(err?.message || 'Unable to access browser location.');
       },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+      onError: (msg) => showToast(msg),
+    });
+  }
+
+  async function handleStopSharingLocation() {
+    await stopLocationSharing({
+      onPingSaved: loadLocations,
+    });
+    await loadLocations();
+    showToast('Live location sharing stopped.');
   }
 
   function exportExcel() {
@@ -606,16 +558,30 @@ export default function UserLocationTracking() {
             <CalendarDays size={14} className="text-slate-400" />
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="outline-none bg-transparent text-xs text-slate-700" />
           </label>
-          <button
-            type="button"
-            onClick={handleShareMyLocation}
-            disabled={!isToday || sharingLocation}
-            title={!isToday ? 'Location sharing is only available for today' : undefined}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition cursor-pointer ${isTrackingSelf ? 'bg-rose-600 hover:bg-rose-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}
-          >
-            <LocateFixed size={14} className={isTrackingSelf ? 'animate-pulse' : ''} />
-            {sharingLocation ? 'Locating...' : isTrackingSelf ? 'Sharing Live (Stop)' : 'Share My Location'}
-          </button>
+          {!isTrackingSelf ? (
+            <button
+              type="button"
+              onClick={handleShareMyLocation}
+              disabled={!isToday || sharingLocation}
+              title={!isToday ? 'Location sharing is only available for today' : undefined}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg text-xs font-bold transition cursor-pointer"
+            >
+              <LocateFixed size={14} /> {sharingLocation ? 'Locating...' : 'Share My Location'}
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-bold">
+                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" /> Sharing Live
+              </span>
+              <button
+                type="button"
+                onClick={handleStopSharingLocation}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold transition cursor-pointer"
+              >
+                <X size={14} /> Stop Sharing Location
+              </button>
+            </div>
+          )}
           <button
             type="button"
             onClick={() => setReportsOpen(true)}
@@ -786,9 +752,37 @@ export default function UserLocationTracking() {
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><Timer size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Worked Time</p><strong className="text-xs text-slate-800">{selected.worked}</strong></div>
                   <div className="rounded-xl bg-slate-50 border border-slate-100 p-2.5"><History size={15} className="mx-auto text-slate-400" /><p className="text-[11px] text-slate-400 mt-1">Idle Time</p><strong className="text-xs text-slate-800">{selected.idle}</strong></div>
                 </div>
-                <div className="rounded-xl border border-slate-200 p-2.5 text-[11px]">
-                  <p className="text-slate-400 text-[11px]">Location Status</p>
-                  <strong className="text-emerald-600 flex items-center gap-1 mt-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{selected.atSite}</strong>
+                <div className="rounded-xl border border-slate-200 p-2.5 text-[11px] space-y-2">
+                  <div>
+                    <p className="text-slate-400 text-[11px]">Location Status</p>
+                    <strong className="text-emerald-600 flex items-center gap-1 mt-0.5"><span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />{selected.atSite}</strong>
+                  </div>
+                  {selected.startLocation && (
+                    <div className="pt-1.5 border-t border-slate-100">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">Started Sharing From ({selected.startLocation.time})</span>
+                      {mapsUrl(selected.startLocation.lat, selected.startLocation.lng) ? (
+                        <a href={mapsUrl(selected.startLocation.lat, selected.startLocation.lng)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-mono text-[11px] break-all">
+                          {selected.startLocation.loc}
+                        </a>
+                      ) : (
+                        <span className="text-slate-700 font-mono text-[11px]">{selected.startLocation.loc}</span>
+                      )}
+                    </div>
+                  )}
+                  {selected.endLocation && (
+                    <div className="pt-1.5 border-t border-slate-100">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 block">
+                        {selected.status === 'Online' ? 'Latest Location' : 'Ended Sharing At'} ({selected.endLocation.time})
+                      </span>
+                      {mapsUrl(selected.endLocation.lat, selected.endLocation.lng) ? (
+                        <a href={mapsUrl(selected.endLocation.lat, selected.endLocation.lng)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-mono text-[11px] break-all">
+                          {selected.endLocation.loc}
+                        </a>
+                      ) : (
+                        <span className="text-slate-700 font-mono text-[11px]">{selected.endLocation.loc}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -922,6 +916,47 @@ export default function UserLocationTracking() {
                 </div>
               </div>
 
+              {(historySummary?.startLocation || historySummary?.endLocation) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 text-xs">
+                    <span className="block text-[10px] font-bold uppercase tracking-wide text-emerald-700">Started Sharing From</span>
+                    {historySummary?.startLocation ? (
+                      <>
+                        <p className="text-[11px] font-mono text-slate-700 mt-1">{historySummary.startLocation.time}</p>
+                        {mapsUrl(historySummary.startLocation.lat, historySummary.startLocation.lng) ? (
+                          <a href={mapsUrl(historySummary.startLocation.lat, historySummary.startLocation.lng)} target="_blank" rel="noopener noreferrer" className="text-[11px] font-mono text-blue-600 hover:underline break-all">
+                            {historySummary.startLocation.loc}
+                          </a>
+                        ) : (
+                          <span className="text-[11px] font-mono text-slate-600">{historySummary.startLocation.loc}</span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">—</span>
+                    )}
+                  </div>
+                  <div className="bg-rose-50/60 border border-rose-200 rounded-xl p-3 text-xs">
+                    <span className="block text-[10px] font-bold uppercase tracking-wide text-rose-700">
+                      {historySummary?.atSite === 'Active in Field' ? 'Latest Shared Location' : 'Ended Sharing At'}
+                    </span>
+                    {historySummary?.endLocation ? (
+                      <>
+                        <p className="text-[11px] font-mono text-slate-700 mt-1">{historySummary.endLocation.time}</p>
+                        {mapsUrl(historySummary.endLocation.lat, historySummary.endLocation.lng) ? (
+                          <a href={mapsUrl(historySummary.endLocation.lat, historySummary.endLocation.lng)} target="_blank" rel="noopener noreferrer" className="text-[11px] font-mono text-blue-600 hover:underline break-all">
+                            {historySummary.endLocation.loc}
+                          </a>
+                        ) : (
+                          <span className="text-[11px] font-mono text-slate-600">{historySummary.endLocation.loc}</span>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">—</span>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <h4 className="text-xs font-bold text-slate-800 mb-2.5">Chronological Movement & GPS Timeline</h4>
                 <div className="border border-slate-200 rounded-xl overflow-x-auto text-xs">
@@ -942,7 +977,15 @@ export default function UserLocationTracking() {
                         <tr key={idx} className="hover:bg-slate-50/70">
                           <td className="px-3 py-2.5 font-mono text-slate-500 font-semibold">{log.time}</td>
                           <td className="px-3 py-2.5 font-bold text-slate-800">{log.status}</td>
-                          <td className="px-3 py-2.5 text-slate-600">{log.loc}</td>
+                          <td className="px-3 py-2.5 text-slate-600">
+                            {mapsUrl(log.lat, log.lng) ? (
+                              <a href={mapsUrl(log.lat, log.lng)} target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline font-mono">
+                                {log.loc}
+                              </a>
+                            ) : (
+                              log.loc
+                            )}
+                          </td>
                           <td className="px-3 py-2.5 text-right font-mono font-semibold text-emerald-600">{log.battery}</td>
                         </tr>
                       ))}

@@ -134,6 +134,10 @@ export async function fetchMe() {
       clearStoredAuth();
   clearNotificationFeed();
   try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
+  try {
     Object.keys(localStorage)
       .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
       .forEach((k) => localStorage.removeItem(k));
@@ -150,6 +154,10 @@ export async function fetchMe() {
     if (err?.status === 401 || err?.status === 403) {
       clearStoredAuth();
   clearNotificationFeed();
+  try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
   try {
     Object.keys(localStorage)
       .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
@@ -176,6 +184,10 @@ export async function logout() {
   }
   clearStoredAuth();
   clearNotificationFeed();
+  try {
+    const { useLocationSharingStore } = await import('../stores/locationSharingStore');
+    useLocationSharingStore.getState().stop({ skipFinalPing: true });
+  } catch {}
   try {
     Object.keys(localStorage)
       .filter((k) => k.startsWith('evenmore_') && k !== 'evenmore_theme' && k !== 'evenmore_it_helpdesk')
