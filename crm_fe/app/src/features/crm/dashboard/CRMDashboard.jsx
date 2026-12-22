@@ -331,9 +331,11 @@ export default function DashboardView() {
         {kpis.map((k, index) => {
           return (
             <CrmKpiCard key={k.label} label={k.label} value={k.value} icon={k.icon} tone={['blue', 'emerald', 'amber', 'purple', 'rose'][index]}>
-              <span className="flex flex-wrap items-center gap-1 text-[11px] font-semibold">
-                <em className="font-normal not-italic text-muted">{k.note}</em>
-              </span>
+              {k.note && (
+                <span className="flex flex-wrap items-center gap-1 text-[11px] font-semibold">
+                  <em className="font-normal not-italic text-muted">{k.note}</em>
+                </span>
+              )}
             </CrmKpiCard>
           );
         })}
@@ -352,7 +354,6 @@ export default function DashboardView() {
               <div key={p.label} title={p.label + ": " + p.value + " deals " + formatShortINR(p.total)} style={{ position: "relative", background: p.bg, color: p.fg, borderRadius: 8, padding: "10px 6px", textAlign: "center", clipPath: i === 0 ? "polygon(0 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,0 100%)" : i === pipeline.length - 1 ? "polygon(10px 0,100% 0,100% 100%,10px 100%,0 50%)" : "polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)" }}>
                 <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{p.label}</div>
                 <div style={{ fontSize: 18, fontWeight: 800 }}>{p.value}</div>
-                <div style={{ fontSize: 11, fontWeight: 700, opacity: 0.9, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{formatShortINR(p.total)}</div>
               </div>
             ))}
           </div>

@@ -185,8 +185,10 @@ export default function SupportTicketsPage() {
       if (fromDate || toDate) {
         const day = localDay(t.created_at);
         if (!day) return false;
-        if (fromDate && day < fromDate) return false;
-        if (toDate && day > toDate) return false;
+        // Single-date selection filters to that exact day; both bounds filter an inclusive range.
+        const effectiveFrom = fromDate || toDate;
+        const effectiveTo = toDate || fromDate;
+        if (day < effectiveFrom || day > effectiveTo) return false;
       }
       const matchesStatus = statusFilter === 'ALL' || (t.status || '').toUpperCase() === statusFilter.toUpperCase();
       const term = searchTerm.toLowerCase().trim();
