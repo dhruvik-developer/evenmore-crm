@@ -33,10 +33,7 @@ from .models import (
 from . import addresses as party_addresses
 from . import party_owner
 
-try:
-    from apps.inventory import services as stock
-except ImportError:
-    stock = None
+stock = None
 from .serializers import (
     BomRevisionSerializer,
     CategoryPartSerializer,
@@ -144,46 +141,9 @@ class PartyViewSet(TenantModelViewSet):
         return super().get_serializer(*args, **kwargs)
 
     def _credit_candidates(self, parties):
-        try:
-            from apps.purchase.models import PaymentOut, VendorAdvance
-            from apps.sales.models import PaymentIn, SalesReturn
-            from apps.accounting.services import _party_opening_balance
-        except ImportError:
-            # Sales/purchase/accounting removed in the CRM-only build:
-            # no credit sources exist, so no party is a candidate.
-            return {"customer": set(), "vendor": set()}
-
-        client_id = self.request.client_id
-        ids = [p.id for p in parties]
-        customer_ids = set(
-            PaymentIn.objects.filter(
-                client_id=client_id, party_id__in=ids, payment_type="WITH_BILL",
-                status="Active", deleted_at__isnull=True,
-            ).values_list("party_id", flat=True)
-        ) | set(
-            SalesReturn.objects.filter(
-                client_id=client_id, party_id__in=ids, status="Posted",
-                deleted_at__isnull=True, is_split_adjustment=False,
-            ).values_list("party_id", flat=True)
-        )
-        vendor_ids = set(
-            PaymentOut.objects.filter(
-                client_id=client_id, party_id__in=ids, status="Active", deleted_at__isnull=True,
-            ).values_list("party_id", flat=True)
-        ) | set(
-            VendorAdvance.objects.filter(
-                client_id=client_id, party_id__in=ids, deleted_at__isnull=True,
-            ).exclude(status__in=["Cancelled", "Reconciled"]).values_list("party_id", flat=True)
-        )
-        from apps.accounting.services import _party_opening_balance
-
-        for p in parties:
-            signed = _party_opening_balance(p)
-            if signed < 0:
-                customer_ids.add(p.id)
-            if signed > 0:
-                vendor_ids.add(p.id)
-        return {"customer": customer_ids, "vendor": vendor_ids}
+        # Sales/purchase/accounting removed in the CRM-only build:
+        # no credit sources exist, so no party is a candidate.
+        return {"customer": set(), "vendor": set()}
 
     def _prime_party_rows(self, parties):
         """Resolve every row's portal user in one query (see PartySerializer._get_portal_user)."""
@@ -224,25 +184,7 @@ class PartyViewSet(TenantModelViewSet):
                 f"Cannot delete party '{instance.name}' with a non-zero balance ({instance.balance}).",
                 code="PARTY_HAS_BALANCE",
             )
-        try:
-            from apps.sales.models import SalesInvoice, SalesOrder, PaymentIn
-            from apps.purchase.models import PurchaseBill, PurchaseOrder, PaymentOut
-        except ImportError:
-            return  # sales/purchase removed in CRM-only build: no linked transactions
-        client_id = instance.client_id
-        if (
-            SalesInvoice.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PurchaseBill.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PaymentIn.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PaymentOut.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or SalesOrder.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-            or PurchaseOrder.objects.filter(party=instance, client_id=client_id, deleted_at__isnull=True).exists()
-        ):
-            from apps.core.exceptions import Conflict
-            raise Conflict(
-                f"Cannot delete party '{instance.name}' because linked transactions exist.",
-                code="PARTY_HAS_TRANSACTIONS",
-            )
+        return
 
     def perform_create(self, serializer):
         # The server owns the party code (api.md §1.7): the client must never
@@ -255,11 +197,6 @@ class PartyViewSet(TenantModelViewSet):
             )
         party_owner.apply_owner_rules(serializer, self.request.user)
         party = serializer.save(**self.create_defaults())
-        try:
-            from apps.accounting.services import recalculate_party_balance
-            recalculate_party_balance(self.request.client_id, party)
-        except ImportError:
-            pass  # accounting removed in CRM-only build: balance stays as stored
         party.refresh_from_db()
         # Mirror the master address into the address book (never the reverse).
         party_addresses.sync_party_mirror_addresses(party, user=self.request.user)
@@ -268,11 +205,6 @@ class PartyViewSet(TenantModelViewSet):
     def perform_update(self, serializer):
         party_owner.apply_owner_rules(serializer, self.request.user, instance=serializer.instance)
         party = serializer.save(**self.create_defaults())
-        try:
-            from apps.accounting.services import recalculate_party_balance
-            recalculate_party_balance(self.request.client_id, party)
-        except ImportError:
-            pass  # accounting removed in CRM-only build: balance stays as stored
         party.refresh_from_db()
         # Mirror the master address into the address book (never the reverse).
         party_addresses.sync_party_mirror_addresses(party, user=self.request.user)
@@ -565,29 +497,10 @@ class ItemViewSet(TenantModelViewSet):
     def get_aggregates(self, queryset):
         """KPI tiles computed in the database, never by fetching rows (db.md §15)."""
         rows = queryset.aggregate(total=Count("id"))
-        try:
-            from apps.inventory.models import StockBalance
-        except ImportError:
-            return {
-                "totalItems": rows["total"],
-                "totalOnHand": Decimal("0.0000"),
-                "inventoryValue": Decimal("0.00"),
-            }
-        balances = StockBalance.objects.filter(
-            client_id=self.get_client_id(),
-            item__in=queryset.values("id"),
-            deleted_at__isnull=True,
-        ).aggregate(
-            onHand=Coalesce(
-                Sum("on_hand"), Value(Decimal("0.0000")),
-                output_field=DecimalField(max_digits=18, decimal_places=4),
-            ),
-            value=money_sum("inward_value"),
-        )
         return {
             "totalItems": rows["total"],
-            "totalOnHand": balances["onHand"],
-            "inventoryValue": balances["value"],
+            "totalOnHand": Decimal("0.0000"),
+            "inventoryValue": Decimal("0.00"),
         }
 
     def perform_create(self, serializer):
@@ -719,41 +632,8 @@ class ItemViewSet(TenantModelViewSet):
             )
 
     def check_delete_allowed(self, item):
-        """api.md §4.2 -- archiving is blocked if an open document references it."""
-        try:
-            from apps.purchase.models import PurchaseOrderLine
-            from apps.sales.models import SalesOrderLine
-
-            open_sales = SalesOrderLine.objects.filter(
-                item=item, deleted_at__isnull=True
-            ).exclude(sales_order__stage__in=["Invoiced", "Cancelled", "Delivered"]).count()
-            open_purchase = PurchaseOrderLine.objects.filter(
-                item=item, deleted_at__isnull=True
-            ).exclude(purchase_order__status__in=["Received", "Cancelled"]).count()
-
-            if open_sales or open_purchase:
-                raise Conflict(
-                    f"{item.name} is on {open_sales + open_purchase} open document(s).",
-                    code="ITEM_IN_USE",
-                    payload={"openSalesLines": open_sales, "openPurchaseLines": open_purchase},
-                )
-        except ImportError:
-            pass
-
-        try:
-            from apps.inventory.models import StockBalance
-            on_hand_balances = StockBalance.objects.filter(
-                item=item, client_id=item.client_id, deleted_at__isnull=True, on_hand__gt=0
-            )
-            if on_hand_balances.exists():
-                total_on_hand = sum((b.on_hand for b in on_hand_balances), Decimal("0"))
-                raise Conflict(
-                    f"Cannot archive item '{item.name}' because it has {total_on_hand} on-hand stock across {on_hand_balances.count()} location(s). Issue or transfer stock first.",
-                    code="ITEM_HAS_STOCK",
-                    payload={"onHand": str(total_on_hand)},
-                )
-        except ImportError:
-            pass
+        """api.md §4.2 -- sales/purchase/inventory apps removed in CRM-only build."""
+        return
 
     def perform_destroy(self, instance):
         """Masters are archived through ``lifecycle_status``, never removed
@@ -765,35 +645,15 @@ class ItemViewSet(TenantModelViewSet):
 
     @action(detail=True, methods=["get"])
     def stock(self, request, pk=None):
-        """``GET /inventory/items/{id}/stock/`` -- replaces ``calculateItemStock``."""
-        item = self.get_object()
-        if not stock:
-            return Response({"available": ZERO, "reserved": ZERO, "onHand": ZERO, "byLocation": []})
-        payload = stock.calculate_item_stock(request.client_id, item)
-        payload["byLocation"] = stock.stock_by_location(request.client_id, item.id)
-        # V2 Phase 2 -- derived stock buckets (additive key).
-        from apps.inventory.manufacturing import stock_buckets
-
-        payload["buckets"] = stock_buckets(request.client_id, [item.id]).get(item.id)
-        return Response(payload)
+        """``GET /inventory/items/{id}/stock/`` -- stubbed in CRM-only build."""
+        self.get_object()
+        return Response({"available": ZERO, "reserved": ZERO, "onHand": ZERO, "byLocation": []})
 
     @action(detail=True, methods=["get"])
     def movements(self, request, pk=None):
-        """``GET /inventory/items/{id}/movements/`` -- paged ledger."""
+        """``GET /inventory/items/{id}/movements/`` -- stubbed in CRM-only build."""
         self.get_object()
-        try:
-            from apps.inventory.models import StockMovement
-            from apps.inventory.serializers import StockMovementSerializer
-        except ImportError:
-            return Response(envelope([]))
-
-        queryset = StockMovement.objects.filter(
-            client_id=request.client_id, item_id=pk, deleted_at__isnull=True
-        ).select_related("item", "location").order_by("-movement_date", "-created_at")
-        page = self.paginate_queryset(queryset)
-        return self.get_paginated_response(
-            StockMovementSerializer(page, many=True).data
-        )
+        return Response(envelope([]))
 
     @action(detail=True, methods=["get"], url_path="qc-block")
     def qc_block(self, request, pk=None):
@@ -1617,20 +1477,7 @@ class LocationViewSet(TenantModelViewSet):
     filter_map = {"type": "type", "isActive": "is_active"}
 
     def check_delete_allowed(self, location):
-        try:
-            from apps.inventory.models import StockBalance
-        except ImportError:
-            return
-        on_hand_balances = StockBalance.objects.filter(
-            location=location, client_id=location.client_id, deleted_at__isnull=True, on_hand__gt=0
-        )
-        if on_hand_balances.exists():
-            total_on_hand = sum((b.on_hand for b in on_hand_balances), Decimal("0"))
-            raise Conflict(
-                f"Cannot delete/archive location '{location.name}' because it holds {total_on_hand} on-hand stock across {on_hand_balances.count()} item(s). Transfer stock to another location first.",
-                code="LOCATION_HAS_STOCK",
-                payload={"onHand": str(total_on_hand)},
-            )
+        return
 
     def perform_destroy(self, instance):
         self.check_delete_allowed(instance)

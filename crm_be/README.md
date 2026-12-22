@@ -2,6 +2,8 @@
 
 Django + DRF + PostgreSQL backend for Evenmore CRM.
 
+> **Note:** This repository is the standalone CRM-only build (`accounts`, `chat`, `core`, `crm`, `hrms`, `masters`, `reports`). Legacy ERP specification files (`api.md`, `db.md`, `docs/DEPLOYMENT.md`) mentioned in inline comments are not part of this repository. CI checks run via `.github/workflows/ci.yml`.
+
 The React app in `crm_fe/app` talks to this server. Its side of the
 wiring is `src/services/backendSync.js` (the field mapping, one entry per
 entity) plus the `persist*` helpers in `src/context/ERPContext.jsx`, which push

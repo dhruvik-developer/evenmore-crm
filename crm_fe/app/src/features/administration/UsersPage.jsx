@@ -996,11 +996,15 @@ export function UsersPage() {
             </span>
           </div>
           <div className="font-semibold text-primary">
-            {tenantSubscription.extraUsersMonthlyCost > 0
-              ? `Extra Staff Payment: +₹${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
-              : tenantSubscription.pricePerExtraUser > 0
-              ? `Additional staff: ₹${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
-              : ''}
+            {(() => {
+              const cur = tenantSubscription.currency || 'INR';
+              const sym = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' }[cur] || `${cur} `;
+              return tenantSubscription.extraUsersMonthlyCost > 0
+                ? `Extra Staff Payment: +${sym}${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
+                : tenantSubscription.pricePerExtraUser > 0
+                ? `Additional staff: ${sym}${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
+                : '';
+            })()}
           </div>
         </div>
       )}

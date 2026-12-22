@@ -44,7 +44,6 @@ export function Breadcrumbs({ items = [] }) {
   );
 }
 
-const INVENTORY = { label: 'Inventory', path: '/inventory/items' };
 const ORGANIZATION = { label: 'Organization', path: '/organization/org-chart' };
 const HRMS = { label: 'HRMS', path: '/hrms/attendance/daily' };
 
@@ -53,21 +52,6 @@ const HRMS = { label: 'HRMS', path: '/hrms/attendance/daily' };
  * the trail for them, so each page needs no change of its own.
  */
 const ROUTE_TRAILS = {
-  '/inventory/stock-position': [INVENTORY, { label: 'Stock Position' }],
-  '/inventory/locations': [INVENTORY, { label: 'Locations' }],
-  '/inventory/audit': [INVENTORY, { label: 'Month-End Audit' }],
-  '/inventory/valuation': [INVENTORY, { label: 'Valuation & Ageing' }],
-  '/inventory/raw-materials': [INVENTORY, { label: 'Raw Materials' }],
-  '/inventory/parts': [INVENTORY, { label: 'Parts' }],
-  '/inventory/in-house-parts': [INVENTORY, { label: 'In-House Parts' }],
-  '/inventory/products': [INVENTORY, { label: 'Final Products' }],
-  '/inventory/manufacturing': [INVENTORY, { label: 'Manufacturing' }],
-  '/inventory/categories': [INVENTORY, { label: 'Categories' }],
-  '/inventory/categories/machines': [INVENTORY, { label: 'Categories', path: '/inventory/categories' }, { label: 'Machines' }],
-  '/inventory/categories/stock': [INVENTORY, { label: 'Categories', path: '/inventory/categories' }, { label: 'Stock' }],
-  '/inventory/transfers': [INVENTORY, { label: 'Transfers' }],
-  '/inventory/demo-units': [INVENTORY, { label: 'Demo Units' }],
-  '/inventory/rework': [INVENTORY, { label: 'Rework' }],
   '/organization/org-chart': [ORGANIZATION, { label: 'Org Chart' }],
   '/organization/departments': [ORGANIZATION, { label: 'Departments' }],
   '/organization/designations': [ORGANIZATION, { label: 'Designations' }],

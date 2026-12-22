@@ -51,11 +51,11 @@ class Command(BaseCommand):
             for name in names:
                 _, handler = JOBS[name]
                 result = handler(self)
-            status = self.style.SUCCESS("ok")
-            if result.get("drift"):
-                drift += result["drift"]
-                status = self.style.ERROR("DRIFT")
-            self.stdout.write(f"  {status}  {name}: {result['message']}")
+                status = self.style.SUCCESS("ok")
+                if result.get("drift"):
+                    drift += result["drift"]
+                    status = self.style.ERROR("DRIFT")
+                self.stdout.write(f"  {status}  {name}: {result['message']}")
 
         if drift:
             self.stdout.write(
@@ -88,26 +88,27 @@ def sweep_idempotency_keys(command):
 # Nightly
 # ---------------------------------------------------------------------------
 def accrue_leave(command):
-    """db.md §13 -- write ``hrms_leave_balances`` per ``leave_types.accrual``."""
-    from apps.hrms.models import Employee, LeaveBalance, LeaveType
+    """Open annual ``hrms_leave_balances`` rows for active staff users."""
+    from apps.accounts.models import User
+    from apps.hrms.models import LeaveBalance, LeaveType
 
     year = timezone.localdate().year
     created = 0
-    for leave_type in LeaveType.objects.filter(deleted_at__isnull=True):
-        if leave_type.accrual == "None":
-            continue
-        employees = Employee.objects.filter(
+    for leave_type in LeaveType.objects.filter(is_active=True, deleted_at__isnull=True):
+        users = User.objects.filter(
             client_id=leave_type.client_id,
-            status__in=["Active", "On Leave", "Probation"],
+            status="Active",
+            is_active=True,
+            party__isnull=True,
             deleted_at__isnull=True,
         )
-        for employee in employees.iterator(chunk_size=500):
+        for user in users.iterator(chunk_size=500):
             _, was_created = LeaveBalance.objects.get_or_create(
                 client_id=leave_type.client_id,
-                employee=employee,
+                user=user,
                 leave_type=leave_type,
-                period_year=year,
-                defaults={"entitlement": leave_type.annual_entitlement},
+                year=year,
+                defaults={"allocated": leave_type.annual_quota},
             )
             created += int(was_created)
     return {"message": f"{created} leave balance row(s) opened for {year}"}
@@ -120,18 +121,6 @@ def retain_user_locations(command):
     cutoff = timezone.now() - timedelta(days=90)
     deleted, _ = UserLocation.objects.filter(recorded_at__lt=cutoff).delete()
     return {"message": f"{deleted} location ping(s) purged"}
-
-
-def process_due_exits_job(command):
-    """Processes terminations and resignations reaching their effective last working day."""
-    from apps.hrms.lifecycle_service import process_due_exits as run_exits
-    return run_exits()
-
-
-def evaluate_employee_lifecycle_job(command):
-    """Evaluates employee probation deadlines, confirmation statuses, and due exits."""
-    from apps.hrms.lifecycle_service import evaluate_employee_lifecycle
-    return evaluate_employee_lifecycle()
 
 
 def task_reminders_job(command):
@@ -150,6 +139,4 @@ JOBS = {
     "sweep_idempotency_keys": ("hourly", sweep_idempotency_keys),
     "accrue_leave": ("nightly", accrue_leave),
     "retain_user_locations": ("nightly", retain_user_locations),
-    "process_due_exits": ("nightly", process_due_exits_job),
-    "evaluate_employee_lifecycle": ("nightly", evaluate_employee_lifecycle_job),
 }

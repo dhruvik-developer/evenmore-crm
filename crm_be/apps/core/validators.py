@@ -12,6 +12,21 @@ PINCODE_RE = re.compile(r"^[1-9][0-9]{5}$")
 # Standard 15-character Indian GSTIN
 GSTIN_RE = re.compile(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}[Zz][0-9A-Z]{1}$")
 
+# Disallow angle brackets in plain-text display names to prevent stored XSS.
+HTML_TAG_CHAR_RE = re.compile(r"[<>]")
+
+
+def validate_plain_text_name(value, field_name="name"):
+    """Reject HTML angle brackets in plain-text names (e.g. user display names)."""
+    if value is None:
+        return value
+    clean = str(value).strip()
+    if HTML_TAG_CHAR_RE.search(clean):
+        raise serializers.ValidationError(
+            {field_name: "Name cannot contain '<' or '>' characters."}
+        )
+    return clean
+
 
 def validate_email_format(value, field_name="email", required=False):
     """Validates that a string is a properly formatted RFC-compliant email address.

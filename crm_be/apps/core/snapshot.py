@@ -43,23 +43,24 @@ SNAPSHOT_MODELS = [
     "crm.Contract",
     "crm.CrmProject",
     "crm.Form",
-    "hrms.Department",
-    "hrms.Designation",
-    "hrms.Location",
-    "hrms.SalaryStructure",
-    "hrms.Employee",
-    "hrms.Attendance",
+    "hrms.AttendanceRecord",
+    "hrms.AttendanceBreak",
     "hrms.LeaveType",
     "hrms.LeaveRequest",
     "hrms.LeaveBalance",
-    "hrms.PayrollRun",
-    "hrms.Payslip",
-    "hrms.Holiday",
-    "hrms.WorkingDay",
 ]
 
+ALLOWED_SNAPSHOT_MODELS = frozenset(SNAPSHOT_MODELS)
+
 #: Never exported. Credentials, tokens and replay caches are not backup data.
-EXCLUDED_FIELDS = {"password", "token_hash", "refresh_token_hash", "request_hash"}
+EXCLUDED_FIELDS = {
+    "password",
+    "token_hash",
+    "refresh_token_hash",
+    "request_hash",
+    "is_superuser",
+    "is_staff",
+}
 
 
 def export_snapshot(client_id):
@@ -105,11 +106,17 @@ def import_snapshot(client_id, snapshot, *, user=None):
     created = {}
     skipped = {}
     for label in order:
+        if label not in ALLOWED_SNAPSHOT_MODELS:
+            continue
         rows = tables.get(label)
         if not rows:
             continue
         model = apps.get_model(label)
-        field_names = {field.attname for field in model._meta.concrete_fields}
+        field_names = {
+            field.attname
+            for field in model._meta.concrete_fields
+            if field.name not in EXCLUDED_FIELDS
+        }
 
         existing_ids = set(
             str(value) for value in model.objects.values_list("pk", flat=True)

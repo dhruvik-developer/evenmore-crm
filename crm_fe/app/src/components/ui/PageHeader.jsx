@@ -18,14 +18,6 @@ function crumbLabel(part) {
 }
 // Routes whose address differs from the menu name, so the trail matches the sidebar.
 const PATH_LABELS = {
-  '/sales/estimates': 'Quotations',
-  '/sales/orders': 'Sales Orders',
-  '/sales/proforma': 'Proforma Invoices',
-  '/sales/invoices': 'Sales Invoices',
-  '/sales/delivery': 'Delivery Challans',
-  '/sales/returns': 'Sales Returns',
-  '/sales/payments': 'Payment In',
-  '/sales/whatsapp-templates': 'WhatsApp Templates',
   '/crm/quotations': 'Quotations',
   '/crm/customers': 'Customers',
 };

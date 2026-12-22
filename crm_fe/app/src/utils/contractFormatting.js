@@ -1,5 +1,8 @@
-export function formatContractMoney(value) {
-  return `₹ ${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+import { formatCurrency } from './currencyUtils';
+
+export function formatContractMoney(value, currency) {
+  const activeCurrency = currency || (typeof localStorage !== 'undefined' && localStorage.getItem('evenmore_currency')) || 'INR (₹)';
+  return formatCurrency(Number(value || 0), activeCurrency, { maximumFractionDigits: 2 });
 }
 
 export function formatContractDate(value) {

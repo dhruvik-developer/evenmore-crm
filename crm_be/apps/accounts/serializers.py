@@ -10,7 +10,11 @@ from apps.core.serializers import (
     TenantPrimaryKeyRelatedField,
 )
 from apps.core.tenancy import bypass_rls_context
-from apps.core.validators import validate_email_format, validate_phone_number
+from apps.core.validators import (
+    validate_email_format,
+    validate_phone_number,
+    validate_plain_text_name,
+)
 
 from .invites import send_invite_on_commit
 
@@ -186,6 +190,9 @@ class UpdateMeSerializer(BaseModelSerializer):
         model = User
         fields = ["name", "phone", "avatar"]
 
+    def validate_name(self, value):
+        return validate_plain_text_name(value, "name")
+
     def validate_phone(self, value):
         return validate_phone_number(value, "phone")
 
@@ -356,17 +363,10 @@ class UserSerializer(BaseModelSerializer):
             attrs["employee"] = employee
             return attrs
 
-        already = linked_employee(self.instance) if self.instance is not None else None
-        email = (attrs.get("email") or "").strip()
-        if already is None and email and not is_customer:
-            from apps.hrms.models import Employee
-
-            match = Employee.objects.filter(
-                client_id=client_id, email__iexact=email, deleted_at__isnull=True
-            ).first()
-            if match is not None and linked_user(match) is None:
-                attrs["employee"] = match
         return attrs
+
+    def validate_name(self, value):
+        return validate_plain_text_name(value, "name")
 
     def validate_email(self, value):
         value = validate_email_format(value, "email", required=True)

@@ -6,20 +6,10 @@
  * checked by the server (warnings). Custom rate / exemption need
  * `override_tds`; Sec 197 certificates are managed for a saved party.
  */
-import React, { useEffect, useMemo, useState } from 'react';
-import { Percent, ShieldCheck, Plus, Ban } from 'lucide-react';
+import React, { useState } from 'react';
+import { Percent, ShieldCheck } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
-import { Modal } from '../ui/Modal';
-import { CONSTITUTIONS, PAN_RE, TDS_MODES, SEVERITY_CLASS, tdsApi } from '../../services/tdsService';
-
-function apiErrorText(err) {
-    const fields = err?.payload?.field_errors || err?.payload?.fieldErrors;
-    if (fields && typeof fields === 'object') {
-        const first = Object.values(fields).flat().find(Boolean);
-        if (first) return `${err.message} ${first}`.trim();
-    }
-    return err?.message || 'The server refused this request.';
-}
+import { CONSTITUTIONS, PAN_RE, TDS_MODES, SEVERITY_CLASS } from '../../services/tdsService';
 
 const inputCls = 'w-full p-2.5 bg-card border border-border rounded-xl text-xs font-semibold text-text';
 const labelCls = 'block font-bold text-text mb-1 text-xs';
@@ -41,96 +31,13 @@ function useSections() {
     return [];
 }
 
-function CertificateModal({ partyId, sectionOptions, onClose, onSaved }) {
-    const [form, setForm] = useState({ certNumber: '', sectionCode: '', certRate: '', validFrom: '', validTo: '', sanctionedLimit: '', notes: '', reason: '' });
-    const [error, setError] = useState('');
-    const [saving, setSaving] = useState(false);
-    const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-    const save = async () => {
-        if (!form.certNumber.trim() || form.certRate === '' || !form.validFrom || !form.validTo) {
-            setError('Certificate number, rate and validity dates are required.');
-            return;
-        }
-        setSaving(true);
-        try {
-            await tdsApi.createCertificate({
-                partyId, certNumber: form.certNumber.trim(), sectionCode: form.sectionCode || null,
-                certRate: form.certRate, validFrom: form.validFrom, validTo: form.validTo,
-                sanctionedLimit: form.sanctionedLimit === '' ? null : form.sanctionedLimit,
-                notes: form.notes || null, reason: form.reason || undefined,
-            });
-            onSaved();
-        } catch (err) {
-            setError(apiErrorText(err));
-        } finally {
-            setSaving(false);
-        }
-    };
-    return (
-        <Modal isOpen onClose={onClose} title="Add Sec 197 certificate" subtitle="Lower / nil deduction certificate" size="md"
-            footer={<div className="flex justify-end gap-2">
-                <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-                <button type="button" className="btn-primary" disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save certificate'}</button>
-            </div>}>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div><label className={labelCls}>Certificate number *</label><input className={inputCls} value={form.certNumber} onChange={set('certNumber')} /></div>
-                <div><label className={labelCls}>Section (blank = all)</label>
-                    <select className={inputCls} value={form.sectionCode} onChange={set('sectionCode')}>
-                        <option value="">All sections</option>
-                        {sectionOptions.map((s) => <option key={s.code} value={s.code}>{s.code}</option>)}
-                    </select>
-                </div>
-                <div><label className={labelCls}>Certificate rate (%) *</label><input type="number" step="0.01" min="0" max="100" className={inputCls} value={form.certRate} onChange={set('certRate')} /></div>
-                <div><label className={labelCls}>Sanctioned limit (₹)</label><input type="number" min="0" className={inputCls} value={form.sanctionedLimit} onChange={set('sanctionedLimit')} /></div>
-                <div><label className={labelCls}>Valid from *</label><input type="date" className={inputCls} value={form.validFrom} onChange={set('validFrom')} /></div>
-                <div><label className={labelCls}>Valid to *</label><input type="date" className={inputCls} value={form.validTo} onChange={set('validTo')} /></div>
-                <div className="sm:col-span-2"><label className={labelCls}>Reason / note (audit)</label><input className={inputCls} value={form.reason} onChange={set('reason')} /></div>
-            </div>
-            {error && <p className="mt-3 text-[11px] text-rose-600">{error}</p>}
-        </Modal>
-    );
-}
-
-function CertificateList({ partyId, sectionOptions, canManage }) {
-    const [rows] = useState([]);
-    const [adding, setAdding] = useState(false);
-    const [error, setError] = useState('');
-    const load = () => {};
-    const deactivate = async (row) => {
-        try {
-            await tdsApi.deactivateCertificate(row.id, 'Deactivated from party master');
-            load();
-        } catch (e) { setError(apiErrorText(e)); }
-    };
+function CertificateList() {
     return (
         <div className="pt-3 mt-3 border-t border-border">
             <div className="flex items-center justify-between mb-2">
                 <span className="font-bold text-text text-xs flex items-center gap-1.5"><ShieldCheck size={14} /> Sec 197 certificates</span>
             </div>
-            {rows.length === 0 ? <p className="text-[11px] text-muted">TDS certificate management is unavailable in CRM-only mode.</p> : (
-                <div className="overflow-x-auto">
-                    <table className="w-full text-[11px] [&_th]:pr-3 [&_td]:pr-3">
-                        <thead><tr className="text-muted text-left"><th className="py-1">Cert #</th><th>Section</th><th className="text-right">Rate</th><th>Valid</th><th className="text-right">Used / Limit</th><th>Status</th><th /></tr></thead>
-                        <tbody>
-                            {rows.map((r) => (
-                                <tr key={r.id} className="border-t border-border">
-                                    <td className="py-1 font-mono">{r.certNumber}</td>
-                                    <td>{r.sectionCode || 'All'}</td>
-                                    <td className="text-right">{Number(r.certRate)}%</td>
-                                    <td className="whitespace-nowrap">{r.validFrom} → {r.validTo}</td>
-                                    <td className="text-right whitespace-nowrap">{Number(r.utilizedAmount).toLocaleString('en-IN')} / {r.sanctionedLimit ? Number(r.sanctionedLimit).toLocaleString('en-IN') : '—'}</td>
-                                    <td>{r.active ? <span className="badge badge-green">Active</span> : <span className="badge badge-gray">Inactive</span>}</td>
-                                    <td className="text-right">{canManage && r.active && (
-                                        <button type="button" title="Deactivate" className="text-rose-600 hover:underline inline-flex items-center gap-1" onClick={() => deactivate(r)}><Ban size={12} /></button>
-                                    )}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-            {error && <p className="mt-2 text-[11px] text-rose-600">{error}</p>}
-            {adding && <CertificateModal partyId={partyId} sectionOptions={sectionOptions} onClose={() => setAdding(false)} onSaved={() => { setAdding(false); load(); }} />}
+            <p className="text-[11px] text-muted">TDS certificate management is unavailable in CRM-only mode.</p>
         </div>
     );
 }

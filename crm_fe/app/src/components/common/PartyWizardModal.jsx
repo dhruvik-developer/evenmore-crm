@@ -196,7 +196,8 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const [sameAsBilling, setSameAsBilling] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const { companyProfile } = useERP();
+    const { companyProfile, currencySymbol } = useERP();
+    const activeCurrencySymbol = currencySymbol || '₹';
     const homeState = companyProfile?.state || '';
     const homeCode = gstStateCode(homeState);
     const [formData, setFormData] = useState(() => getInitialFormData(existingParty, homeState));
@@ -966,7 +967,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                     <label className="block font-bold text-text mb-1.5">Approved Credit Limit</label>
                                     <div className="relative">
                                         <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-muted font-bold">
-                                            ₹
+                                            {activeCurrencySymbol}
                                         </div>
                                         <input
                                             type="number"
@@ -1075,7 +1076,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                     </div>
                                     <div>
                                         <label className="block font-semibold text-muted text-[11px] mb-1">
-                                            Opening Advance Balance (₹) <span className="text-emerald-600 font-semibold">(Advance Funds / Credit)</span>
+                                            Opening Advance Balance ({activeCurrencySymbol}) <span className="text-emerald-600 font-semibold">(Advance Funds / Credit)</span>
                                         </label>
                                         <input
                                             type="number"
@@ -1105,7 +1106,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                         </p>
                                     </div>
                                     <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">Current Balance (₹)</label>
+                                        <label className="block font-semibold text-muted text-[11px] mb-1">Current Balance ({activeCurrencySymbol})</label>
                                         <input
                                             type="number"
                                             step="any"

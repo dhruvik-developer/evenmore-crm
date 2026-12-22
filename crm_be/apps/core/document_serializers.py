@@ -238,16 +238,8 @@ class DocumentSerializer(BaseModelSerializer):
         data["buyerGstin"] = parties["buyer"]["gstin"]
 
     def _attach_serials(self, instance, lines, serialized):
-        if not self.line_table_name:
-            return
-        from apps.inventory.services import serials_for_lines
-
-        line_ids = [line.id for line in lines]
-        if not line_ids:
-            return
-        grouped = serials_for_lines(instance.client_id, self.line_table_name, line_ids)
-        for line, payload in zip(lines, serialized):
-            payload["serials"] = grouped.get(line.id, [])
+        # Serial tracking app (apps.inventory) is not part of the CRM-only build.
+        return
 
     #: Header amounts that only balance once the lines exist. The db.md §3.1
     #: total check is a plain CHECK constraint, which Postgres evaluates per
@@ -303,8 +295,6 @@ class DocumentSerializer(BaseModelSerializer):
         return document
 
     def _write_lines(self, document, payloads, replace):
-        from apps.inventory.services import link_line_serials, resolve_serials
-
         existing_lines = {str(l.id): l for l in document.line_items.all()} if replace else {}
         retained_ids = set()
 
@@ -362,13 +352,8 @@ class DocumentSerializer(BaseModelSerializer):
                 line.save()
                 retained_ids.add(str(line.id))
 
-            if serial_numbers and self.line_table_name:
-                resolved = resolve_serials(
-                    document.client_id, line.item_id, serial_numbers, expected_status=None
-                )
-                link_line_serials(
-                    document.client_id, self.line_table_name, line.id, resolved
-                )
+            # Serial tracking (apps.inventory) is not part of the CRM-only build.
+            _ = serial_numbers
 
         if replace:
             document.line_items.exclude(id__in=retained_ids).delete()
@@ -395,9 +380,5 @@ class DocumentSerializer(BaseModelSerializer):
         data["item_name"] = item_name or description
 
     def _recalculate(self, document):
-        from apps.sales.services import assert_client_totals_match, recalculate_document
-
-        recalculate_document(document)
-        request = self.context.get("request")
-        if request is not None and isinstance(request.data, dict):
-            assert_client_totals_match(document, request.data.get("totals"))
+        # Sales document recalculation (apps.sales) is not part of the CRM-only build.
+        return

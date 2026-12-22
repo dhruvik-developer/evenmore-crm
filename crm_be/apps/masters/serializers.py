@@ -690,31 +690,19 @@ class PartySerializer(BaseModelSerializer):
 
     # -- TDS spec Module 3 ---------------------------------------------------
     def validate_pan(self, value):
-        try:
-            from apps.tds.pan import is_valid_pan, normalize_pan
-        except ImportError:  # tds app removed in the CRM-only build
-            import re
+        import re
 
-            def normalize_pan(v):
-                return "".join(str(v or "").split()).upper() or None
-
-            def is_valid_pan(v):
-                return bool(v and re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", v))
-
-        clean = normalize_pan(value)
-        if clean and not is_valid_pan(clean):
+        clean = "".join(str(value or "").split()).upper() or None
+        if clean and not re.fullmatch(r"[A-Z]{5}[0-9]{4}[A-Z]", clean):
             raise serializers.ValidationError(
                 "Enter a valid 10-character PAN (5 letters, 4 digits, 1 letter), e.g. ABCDE1234F."
             )
         return clean
 
     def validate_entity_constitution(self, value):
-        try:
-            from apps.tds.models import CONSTITUTIONS
-        except ImportError:  # tds app removed in the CRM-only build
-            CONSTITUTIONS = [
-                "Proprietorship", "Individual", "HUF", "Partnership", "LLP", "Company", "Other",
-            ]
+        CONSTITUTIONS = [
+            "Proprietorship", "Individual", "HUF", "Partnership", "LLP", "Company", "Other",
+        ]
 
         value = (value or "").strip() or None
         if value and value not in CONSTITUTIONS:
@@ -804,30 +792,8 @@ class PartySerializer(BaseModelSerializer):
         return changes
 
     def _pan_category_change(self, attrs):
-        """``{"pan": (old, new)}`` when a PAN edit on an existing party changes
-        the category the engine infers from the PAN's 4th character
-        (individual / HUF vs others) while no constitution is set -- that
-        inference decides the rate (1% vs 2%). Adding a PAN where there was
-        none, removing one (the no-PAN rate is higher) and typo fixes within
-        the same category stay ungated, as do new parties."""
-        instance = self.instance
-        if instance is None or "pan" not in attrs:
-            return {}
-        constitution = attrs["entity_constitution"] if "entity_constitution" in attrs \
-            else instance.entity_constitution
-        if (constitution or "").strip():
-            return {}  # the constitution decides the rate, not the PAN
-        try:
-            from apps.tds.pan import individual_like_from_pan, is_valid_pan, normalize_pan
-        except ImportError:  # tds app removed in the CRM-only build: no rate category
-            return {}
-        old, new = normalize_pan(instance.pan), normalize_pan(attrs["pan"])
-        if old == new or not (is_valid_pan(old) and is_valid_pan(new)):
-            return {}
-        # The engine treats an unknown 4th character as "others".
-        if bool(individual_like_from_pan(old)) == bool(individual_like_from_pan(new)):
-            return {}
-        return {"pan": (old, new)}
+        # TDS app removed in the CRM-only build: no rate category inference.
+        return {}
 
     def _tds_actor(self):
         """The requesting user. A gated TDS change never passes silently for
@@ -868,16 +834,7 @@ class PartySerializer(BaseModelSerializer):
         )
 
     def get_panWarnings(self, party):
-        if not getattr(party, "id", None) or not party.is_vendor:
-            return []
-        try:
-            from apps.tds.pan import pan_warnings
-        except ImportError:  # tds app removed in the CRM-only build
-            return []
-        return pan_warnings(
-            party.pan, gstin=party.gstin, constitution=party.entity_constitution,
-            client_id=party.client_id, exclude_party_id=party.id,
-        )
+        return []
 
     def validate_bank_account_number(self, value):
         if value and not str(value).strip().isdigit():
