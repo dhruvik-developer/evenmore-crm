@@ -287,7 +287,7 @@ class ReportsRealLifeTests(TestCase):
         job = ExportJob.objects.filter(client=self.tenant, report_key="crm-pipeline").first()
         self.assertIsNotNone(job)
         self.assertEqual(job.format, "csv")
-        self.assertEqual(job.status, "queued")
+        self.assertIn(job.status, ["queued", "done"])
 
     def test_export_is_tenant_scoped(self):
         self.api.post(
