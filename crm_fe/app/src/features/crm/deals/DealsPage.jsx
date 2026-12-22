@@ -423,8 +423,16 @@ export default function DealsPage() {
   const stats = useMemo(() => {
     const totalDeals = deals.length;
     const valueSum = deals.reduce((sum, d) => sum + getEffectiveDealPrice(d), 0);
-    const wonList = deals.filter((d) => resolveDealStage(d) === 'Won');
-    const lostDeals = deals.filter((d) => resolveDealStage(d) === 'Lost').length;
+    const isWonStage = (s) => {
+      const n = String(s || '').trim().toLowerCase();
+      return n === 'won' || n === 'closed won';
+    };
+    const isLostStage = (s) => {
+      const n = String(s || '').trim().toLowerCase();
+      return n === 'lost' || n === 'closed lost' || n === 'deal lost';
+    };
+    const wonList = deals.filter((d) => isWonStage(resolveDealStage(d)));
+    const lostDeals = deals.filter((d) => isLostStage(resolveDealStage(d))).length;
     const closedDeals = wonList.length + lostDeals;
 
     return {
@@ -1594,6 +1602,28 @@ export default function DealsPage() {
                             aria-label={`Generate quotation for ${deal.name}`}
                           >
                             <Edit2 size={13} />
+                          </button>
+                        )}
+                        {resolveDealStage(deal) !== 'Lost' && resolveDealStage(deal) !== 'Won' && (
+                          <button
+                            type="button"
+                            onClick={() => handleStageDrop(deal.id, 'Lost')}
+                            className="p-1.5 bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-lg border border-rose-200 cursor-pointer"
+                            title="Lost Deal (Mark as Lost)"
+                            aria-label={`Mark deal ${deal.name} as lost`}
+                          >
+                            <XCircle size={13} />
+                          </button>
+                        )}
+                        {resolveDealStage(deal) === 'Lost' && isAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleStageDrop(deal.id, reopenTargetStage)}
+                            className="p-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg border border-emerald-200 cursor-pointer"
+                            title={deal.leadId ? 'Reopen Lead' : 'Reopen Deal'}
+                            aria-label={`Reopen deal ${deal.name}`}
+                          >
+                            <RotateCcw size={13} />
                           </button>
                         )}
                         <button

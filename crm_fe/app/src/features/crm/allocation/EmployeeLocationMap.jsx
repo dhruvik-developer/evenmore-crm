@@ -6,18 +6,38 @@ import { Plus, Minus, Crosshair, Layers, Maximize2, Minimize2 } from 'lucide-rea
 const DEFAULT_CENTER = [20.5937, 78.9629];
 const DEFAULT_ZOOM = 4;
 
-const TILE_LAYERS = {
-  map: {
-    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-    attribution: '&copy; OpenStreetMap contributors',
-    maxZoom: 19,
-  },
-  sat: {
-    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-    attribution: 'Tiles &copy; Esri',
-    maxZoom: 18,
-  },
+const LOCATIONIQ_KEY = import.meta.env.VITE_LOCATIONIQ_KEY?.trim() || '';
+
+const OSM_FALLBACK_LAYER = {
+  url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  attribution: '&copy; OpenStreetMap contributors',
+  maxZoom: 19,
+  isLocationIQ: false,
 };
+
+function getTileLayerConfig(mapType, isDark, forceOsmFallback = false) {
+  if (mapType === 'sat') {
+    return {
+      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      attribution: 'Tiles &copy; Esri',
+      maxZoom: 18,
+      isLocationIQ: false,
+    };
+  }
+
+  if (LOCATIONIQ_KEY && !forceOsmFallback) {
+    const style = isDark ? 'dark' : 'streets';
+    return {
+      url: `https://{s}.locationiq.com/v3/${style}/r/{z}/{x}/{y}.png?key=${encodeURIComponent(LOCATIONIQ_KEY)}`,
+      attribution: '&copy; LocationIQ &copy; OpenStreetMap contributors',
+      maxZoom: 19,
+      subdomains: ['a', 'b', 'c'],
+      isLocationIQ: true,
+    };
+  }
+
+  return OSM_FALLBACK_LAYER;
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -87,6 +107,22 @@ export default function EmployeeLocationMap({
   const onSelectRef = useRef(onSelectStaff);
   onSelectRef.current = onSelectStaff;
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isDark, setIsDark] = useState(
+    () => document.documentElement.getAttribute('data-theme') !== 'light'
+  );
+  const [useOsmFallback, setUseOsmFallback] = useState(false);
+
+  // Watch document theme changes so LocationIQ tiles (dark/streets) stay in sync
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      setIsDark(document.documentElement.getAttribute('data-theme') !== 'light');
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, []);
 
   // Initialize Leaflet map once
   useEffect(() => {
@@ -112,20 +148,35 @@ export default function EmployeeLocationMap({
     };
   }, []);
 
-  // Switch tile layer when mapType changes
+  // Switch tile layer when mapType, theme, or fallback state changes
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map) return undefined;
 
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
     }
-    const cfg = TILE_LAYERS[mapType] || TILE_LAYERS.map;
-    tileLayerRef.current = L.tileLayer(cfg.url, {
+
+    const cfg = getTileLayerConfig(mapType, isDark, useOsmFallback);
+    const layer = L.tileLayer(cfg.url, {
       attribution: cfg.attribution,
       maxZoom: cfg.maxZoom,
-    }).addTo(map);
-  }, [mapType]);
+      ...(cfg.subdomains ? { subdomains: cfg.subdomains } : {}),
+    });
+
+    if (cfg.isLocationIQ) {
+      layer.once('tileerror', () => {
+        setUseOsmFallback(true);
+      });
+    }
+
+    layer.addTo(map);
+    tileLayerRef.current = layer;
+
+    return () => {
+      layer.off('tileerror');
+    };
+  }, [mapType, isDark, useOsmFallback]);
 
   // Reset auto-fit when date or filter key changes
   useEffect(() => {

@@ -26,6 +26,7 @@ import {
   Calendar,
   Briefcase,
   KeyRound,
+  ArrowLeft,
 } from 'lucide-react';
 import superadminService from '../../services/superadminService';
 import { describeError } from '../../services/resourceSync';
@@ -899,10 +900,10 @@ export default function SuperAdminTenantsPage() {
         localStorage.setItem('evenmore_auth_token', res.access);
         if (res.refresh) localStorage.setItem('evenmore_refresh_token', res.refresh);
         useAppStore.getState().setTenant?.(res.client);
-        window.location.href = '/crm/dashboard';
+        window.location.assign('/crm/dashboard');
       }
     } catch (err) {
-      setError(formatApiError(err, 'Failed to switch into tenant workspace.'));
+      setError(describeError(err, 'Failed to switch into tenant workspace.'));
     }
   };
 
@@ -1220,15 +1221,15 @@ export default function SuperAdminTenantsPage() {
                           {subStatus.replace('_', ' ')}
                         </span>
                       </td>
-                      <td className="py-3.5 px-4 font-semibold text-text">
+                      <td className="py-3.5 px-4 font-semibold text-text whitespace-nowrap">
                         <div>
                           {sub
-                            ? `₹${Number(sub.effectiveMonthlyPrice || 0).toLocaleString('en-IN')}`
+                            ? formatMoney(Number(sub.effectiveMonthlyPrice || 0), t.currency || 'INR', { maxDecimals: 0 })
                             : '—'}
                         </div>
                         {sub && Number(sub.extraUsersMonthlyCost || 0) > 0 && sub.customPrice == null && (
                           <div className="text-[10px] font-medium text-muted">
-                            incl. +₹{Number(sub.extraUsersMonthlyCost).toLocaleString('en-IN')} ({sub.extraUsers} extra)
+                            incl. +{formatMoney(Number(sub.extraUsersMonthlyCost), t.currency || 'INR', { maxDecimals: 0 })} ({sub.extraUsers} extra)
                           </div>
                         )}
                       </td>
@@ -1243,7 +1244,7 @@ export default function SuperAdminTenantsPage() {
                           </div>
                         )}
                       </td>
-                      <td className="py-3.5 px-4 text-xs text-muted">
+                      <td className="py-3.5 px-4 text-xs text-muted whitespace-nowrap min-w-[105px]">
                         <div>
                           {sub?.effectiveEnd
                             ? new Date(sub.effectiveEnd).toLocaleDateString('en-IN')
@@ -1365,7 +1366,12 @@ export default function SuperAdminTenantsPage() {
 
       {/* Add Tenant / Customer Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add New Tenant & Customer"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">
@@ -2063,7 +2069,12 @@ export default function SuperAdminTenantsPage() {
 
       {/* Assign / Renew Plan Modal */}
       {planModalTenant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add New Tenant & Customer"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">
@@ -2337,7 +2348,12 @@ export default function SuperAdminTenantsPage() {
 
       {/* Tenant Users Modal */}
       {usersModal.open && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add New Tenant & Customer"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-xl max-h-[85vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <h2 className="text-base font-extrabold text-text">
@@ -2543,7 +2559,7 @@ export default function SuperAdminTenantsPage() {
                     </div>
                     <div className="text-right">
                       <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-card text-primary-text border border-border">
-                        {u.role?.name || u.roleName || 'User'}
+                        {(typeof u.role === 'string' ? u.role : u.role?.name) || u.roleName || 'User'}
                       </span>
                     </div>
                   </div>
@@ -2555,7 +2571,12 @@ export default function SuperAdminTenantsPage() {
       )}
       {/* Tenant Roles & Permissions Modal */}
       {rolesModal.open && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add New Tenant & Customer"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-5xl max-h-[90vh] flex flex-col overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <div>
@@ -2575,7 +2596,7 @@ export default function SuperAdminTenantsPage() {
                   }}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-white text-xs font-semibold hover:bg-primary-dark cursor-pointer"
                 >
-                  <Plus size={14} />
+                  {newRoleOpen ? <ArrowLeft size={14} /> : <Plus size={14} />}
                   {newRoleOpen ? 'Back to Roles' : 'Create Role'}
                 </button>
                 <button
@@ -3007,11 +3028,14 @@ export default function SuperAdminTenantsPage() {
                             }
                             className="w-full px-3 py-2 rounded-xl border border-border bg-card text-text text-xs focus:outline-none focus:border-primary"
                           >
-                            {detailUsers.map((u) => (
-                              <option key={u.id} value={u.id}>
-                                {u.name || u.email} ({u.email}){u.role?.name ? ` — ${u.role.name}` : ''}
-                              </option>
-                            ))}
+                            {detailUsers.map((u) => {
+                              const roleLabel = (typeof u.role === 'string' ? u.role : u.role?.name) || u.roleName;
+                              return (
+                                <option key={u.id} value={u.id}>
+                                  {u.name || u.email} ({u.email}){roleLabel ? ` — ${roleLabel}` : ''}
+                                </option>
+                              );
+                            })}
                           </select>
                         )}
                       </div>
@@ -3202,7 +3226,12 @@ export default function SuperAdminTenantsPage() {
 
       {/* Grant Extra Time Modal */}
       {extraTimeModalTenant && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add New Tenant & Customer"
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md overflow-hidden">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <div>

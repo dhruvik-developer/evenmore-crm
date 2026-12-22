@@ -3,15 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Pencil, Download, MoreHorizontal, RefreshCw,
   FileText, Upload, Trash2, X, CheckCircle2, Plus, ChevronDown,
-  Handshake, UserRound, FolderOpen, Link2, Phone, Flag, Users, FolderPlus,
+  Handshake, UserRound, Link2, Phone, Flag, Users, FolderPlus,
   PenTool, Mail, Check, XCircle, FileCheck, Printer, Loader2,
 } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import './ContractDetailPage.css';
 import { printContract, downloadContractAsPdf } from '../../../utils/contractPrint';
 import { useAppStore } from '../../../stores/appStore';
-import { hasPlanFeature } from '../../../utils/navAccess';
-import { loadProjects } from '../../../services/dealProjectService';
 import { describeError, pullDealActivities } from '../../../services/crmSync';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
 import { api, resolveFileUrl } from '../../../services/api';
@@ -137,7 +135,6 @@ export default function ContractDetailPage() {
   const { customers: erpCustomers = [] } = useERP();
   const actor = currentUser?.name || currentUser?.fullName || 'CRM User';
   const [record, setRecord] = useState({ contract: null, deal: null, loading: true });
-  const [project, setProject] = useState(null);
   const [tab, setTab] = useState('Overview');
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -398,24 +395,16 @@ export default function ContractDetailPage() {
     try {
       const found = findContract(id);
       setRecord({ contract: found.contract, deal: found.deal, loading: false });
-      try {
-        const projects = loadProjects();
-        const linked = found.deal
-          ? projects.find((item) => String(item.sourceDealId) === String(found.deal.id) || String(item.id) === String(found.deal.projectId))
-          : null;
-        setProject(linked || null);
-      } catch { setProject(null); }
       // Store-driven re-reads keep the current error: a failed update rolls
       // the store back, which would otherwise wipe the message it just set.
       if (!keepError) setError('');
     } catch (failure) { setRecord({ contract: null, deal: null, loading: false }); setError(describeError(failure)); }
   }
 
-  // Contracts, deals and projects live in the CRM store; re-read whenever they change.
+  // Contracts and deals live in the CRM store; re-read whenever they change.
   const storeContracts = useCrmStore((s) => s.contracts);
   const storeDeals = useCrmStore((s) => s.deals);
-  const storeProjects = useCrmStore((s) => s.projects);
-  useEffect(() => { refresh({ keepError: true }); }, [id, storeContracts, storeDeals, storeProjects]);
+  useEffect(() => { refresh({ keepError: true }); }, [id, storeContracts, storeDeals]);
 
   // The deal's activity feed is its own endpoint (`/crm/deals/{id}/activities/`).
   const [dealActivities, setDealActivities] = useState([]);
@@ -448,7 +437,7 @@ export default function ContractDetailPage() {
     }
     return list;
   }, [dealActivities, contract]);
-  const relatedCount = Number(Boolean(contract?.customer)) + Number(Boolean(deal)) + Number(deal?.leadId != null) + Number(Boolean(project));
+  const relatedCount = Number(Boolean(contract?.customer)) + Number(Boolean(deal)) + Number(deal?.leadId != null);
 
   const availableCustomers = useMemo(() => {
     const map = new Map();
@@ -723,6 +712,24 @@ export default function ContractDetailPage() {
               <>
                 <button type="button" className="btn-sm bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Accept contract'} onClick={() => openWorkflow('Accepted')}><Check size={14} /> Accept</button>
                 <button type="button" className="btn-sm bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-medium rounded-lg flex items-center gap-1.5 px-3 py-1.5 cursor-pointer text-xs disabled:opacity-50 disabled:cursor-not-allowed" disabled={workflowLocked} title={workflowLocked ? `Contract is already ${contract.status}` : 'Decline contract'} onClick={() => openWorkflow('Declined')}><XCircle size={14} /> Decline</button>
+                <button
+                  type="button"
+                  className="btn-outline btn-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={!canRenewContract}
+                  title={renewTitle}
+                  onClick={openRenew}
+                >
+                  <RefreshCw size={14} /> Renew Contract
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline btn-sm text-rose-600 border-rose-200 hover:bg-rose-50 disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={!canCloseContract}
+                  title={isTerminalStatus ? `Contract is already ${contract.status}` : 'Close contract'}
+                  onClick={openCloseContract}
+                >
+                  <CheckCircle2 size={14} /> Close Contract
+                </button>
               </>
             )}
             <button
@@ -747,12 +754,6 @@ export default function ContractDetailPage() {
               <summary className="btn-outline btn-sm cursor-pointer list-none"><MoreHorizontal size={15} /> More</summary>
               <div className="absolute z-10 top-full right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 text-xs">
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openEdit(); }}><Pencil size={14} /> Edit Contract</button>
-                {canRenewContract && (
-                  <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={() => { closeMoreMenu(); openRenew(); }}><RefreshCw size={14} /> Renew Contract</button>
-                )}
-                {canCloseContract && (
-                  <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-left" onClick={openCloseContract}><CheckCircle2 size={14} /> Close Contract</button>
-                )}
                 <button type="button" className="flex w-full items-center gap-2 px-3.5 py-2 hover:bg-rose-50 text-rose-600 text-left" onClick={() => { closeMoreMenu(); setDeleteOpen(true); }}><Trash2 size={14} /> Delete Contract</button>
               </div>
             </details>
@@ -922,19 +923,6 @@ export default function ContractDetailPage() {
                 <Panel title="Summary">
                   <p className="text-xs leading-7 whitespace-pre-wrap break-words text-slate-600">{contract.description || 'No summary recorded.'}</p>
                 </Panel>
-                <Panel title="Quick Actions">
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <button type="button" className="btn-outline btn-sm justify-start" disabled={isDownloadingPdf} onClick={handleDownloadPdf}>
-                      {isDownloadingPdf ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
-                      {isDownloadingPdf ? 'Generating…' : 'Download PDF'}
-                    </button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={() => printContract(contract, deal)}><Printer size={14} /> Print</button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={openEmailModal}><Mail size={14} /> Send Email</button>
-                    <button type="button" className="btn-outline btn-sm justify-start" onClick={openEdit}><Pencil size={14} /> Edit Contract</button>
-                    <button type="button" className="btn-outline btn-sm justify-start disabled:opacity-50 disabled:cursor-not-allowed" disabled={!canRenewContract} title={renewTitle} onClick={openRenew}><RefreshCw size={14} /> Renew Contract</button>
-                    <button type="button" className="btn-outline btn-sm justify-start disabled:opacity-50 disabled:cursor-not-allowed" disabled={!canCloseContract} title={canCloseContract ? 'Close this contract' : (isTerminalStatus ? `Contract is already ${contract.status}` : 'You do not have permission to close contracts')} onClick={openCloseContract}><X size={14} /> Close Contract</button>
-                  </div>
-                </Panel>
               </div>
             </div>
           )}
@@ -1019,7 +1007,7 @@ export default function ContractDetailPage() {
           )}
 
           {tab === 'Related' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="rounded-xl border border-slate-200 bg-white p-5 text-center">
                 <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-blue-50 text-blue-600"><UserRound size={20} /></span>
                 <p className="mt-3 text-[11px] text-slate-400">Customer</p>
@@ -1039,20 +1027,6 @@ export default function ContractDetailPage() {
                   <button type="button" className="btn-outline btn-sm w-full mt-4" disabled>View Deal</button>
                 )}
               </div>
-              {hasPlanFeature('projects', useAppStore.getState().planFeatures) && (
-                <div className="rounded-xl border border-slate-200 bg-white p-5 text-center">
-                  <span className="mx-auto grid h-11 w-11 place-items-center rounded-full bg-purple-50 text-purple-600"><FolderOpen size={20} /></span>
-                  <p className="mt-3 text-[11px] text-slate-400">Project</p>
-                  <p className="mt-1 text-sm font-bold text-slate-800">{project?.projectNumber || 'Not created'}</p>
-                  <p className="mt-1 text-[11px] text-slate-400">{project?.name || ''}</p>
-                  <p className="mt-1 text-[11px] text-slate-400">Status: {project?.status || '—'}</p>
-                  {project ? (
-                    <Link className="btn-outline btn-sm w-full mt-4" to={`/crm/projects/${encodeURIComponent(project.id)}`}>View Project</Link>
-                  ) : (
-                    <button type="button" className="btn-outline btn-sm w-full mt-4" disabled>View Project</button>
-                  )}
-                </div>
-              )}
             </div>
           )}
         </div>

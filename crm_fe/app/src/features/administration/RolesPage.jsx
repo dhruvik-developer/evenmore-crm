@@ -791,7 +791,7 @@ export function RolesPage() {
             </div>
 
             <div className="flex items-center gap-2 flex-wrap">
-              {canManage && (
+              {canManage && !activeRole.isSystem && (
                 <button
                   type="button"
                   onClick={() => handleToggleRoleStatus(activeRole)}
@@ -849,7 +849,7 @@ export function RolesPage() {
               <input
                 type="text"
                 value={editingRoleName}
-                disabled={!canEditRole}
+                disabled={!canEditRole || activeRole.isSystem}
                 onChange={(e) => setEditingRoleName(e.target.value)}
                 placeholder="e.g. Employee"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs md:text-sm text-slate-800 font-medium focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-70"

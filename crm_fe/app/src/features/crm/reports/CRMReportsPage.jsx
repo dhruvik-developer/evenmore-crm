@@ -540,7 +540,7 @@ export default function CRMReportsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{formatINR(kpis.pipelineValue)}</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Expected Revenue" value={formatINR(kpis.revenueExpected)} icon={IndianRupee} tone="rose">
+        <CrmKpiCard label="Expected Revenue" value={formatINR(kpis.revenueExpected)} symbol={tenantCurrencySymbol()} tone="rose">
           <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
         </CrmKpiCard>
       </div>

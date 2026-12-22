@@ -4,7 +4,6 @@ import {
   Home,
   Target,
   Users,
-  Briefcase,
   ShoppingCart,
   Truck,
   Package,
@@ -107,7 +106,6 @@ const NAV = [
   { label: 'User Tracking', icon: Users, to: '/crm/user-allocation' },
   { label: 'Deals', icon: TrendingUp, to: '/crm/deals' },
   { label: 'Contracts', icon: FileText, to: '/crm/contracts' },
-  { label: 'Projects', icon: Briefcase, to: '/crm/projects' },
   { label: 'Greeting Templates', icon: Gift, to: '/crm/greetings' },
   { label: 'Integrations', icon: Link2, to: '/crm/integrations' },
 

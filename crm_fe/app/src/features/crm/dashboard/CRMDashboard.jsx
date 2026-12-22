@@ -1,7 +1,7 @@
 import CrmKpiCard from '../common/CrmKpiCard';
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Users, UserPlus, Clock, TrendingUp, IndianRupee, Search, Phone, Mail, CalendarDays, FileText, ClipboardList, Video, Send, CheckCircle2 } from "lucide-react";
+import { Users, UserPlus, Clock, TrendingUp, IndianRupee, DollarSign, Euro, PoundSterling, Search, Phone, Mail, CalendarDays, FileText, ClipboardList, Video, Send, CheckCircle2 } from "lucide-react";
 import { useCrmStore } from "../../../stores/crmStore";
 import { initials, describeError } from "../../../services/crmSync";
 import { useERP } from "../../../context/ERPContext";
@@ -16,7 +16,7 @@ import { toISODate, getCurrentISODate } from "../../../utils/dateUtils";
 import { computeCrmKpis } from "../common/crmKpis";
 import Pagination from "../../../components/ui/Pagination";
 import { isTaskOverdue, taskDueISO, normaliseTaskStatus } from "../common/crmTaskStatus";
-import { formatTenantCompact } from '../../../utils/currencyUtils';
+import { formatTenantCompact, tenantCurrencySymbol, currencySymbolFor } from '../../../utils/currencyUtils';
 // The Deals board's stages: every lead has a deal here, moved with the lead.
 const DEAL_STAGES = ["Draft", "Sent", "Open", "Revised", "Declined", "Won", "Lost"];
 const CLOSED_DEAL_STAGES = ["Won", "Lost", "Declined"];
@@ -189,12 +189,20 @@ export default function DashboardView() {
   const leadsThisWeek = leads.filter((l) => toISODate(l.createdOn) >= weekAgoISO).length;
   const dealsTotal = crmKpis.pipelineValue;
   const isInitialLoading = Boolean(crmStatus?.loading && !crmStatus?.loaded);
+  const tenantCurrency = useAppStore((s) => s.tenant?.currency);
+  const currencyIcon = useMemo(() => {
+    const sym = tenantCurrency ? currencySymbolFor(tenantCurrency) : tenantCurrencySymbol();
+    if (sym === '$') return DollarSign;
+    if (sym === '€') return Euro;
+    if (sym === '£') return PoundSterling;
+    return IndianRupee;
+  }, [tenantCurrency]);
   const kpis = [
     { label: "Active Leads", value: isInitialLoading ? "—" : String(crmKpis.activeLeads), icon: Users, bg: "#eef4ff", fg: "#2f6fed", note: isInitialLoading ? "Loading..." : totalLeads + " total leads" },
     { label: "New Leads", value: isInitialLoading ? "—" : String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: isInitialLoading ? "Loading..." : leadsThisWeek + " added this week" },
     { label: "Pending Tasks", value: isInitialLoading ? "—" : String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: isInitialLoading ? "Loading..." : crmKpis.overdueTasks + " overdue" },
     { label: "Deals in Pipeline", value: isInitialLoading ? "—" : String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: isInitialLoading ? "Loading..." : formatShortINR(dealsTotal) },
-    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: IndianRupee, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
+    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: currencyIcon, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
   ];
   const activePipelineStages = useMemo(() => {
     const dynamic = crmDealStages.map((s) => (typeof s === 'string' ? s : s?.name)).filter(Boolean);

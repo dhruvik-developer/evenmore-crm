@@ -17,26 +17,57 @@ import { useCrmStore } from '../../../stores/crmStore';
 import { useAppStore } from '../../../stores/appStore';
 import { formatCurrency } from '../../../utils/currencyUtils';
 import { computeCrmKpis } from '../common/crmKpis';
-import { isTaskOpen, isTaskOverdue, taskDisplayStatus, taskDueISO } from '../common/crmTaskStatus';
+import { isTaskOpen, isTaskOverdue, normaliseTaskStatus, taskDisplayStatus, taskDueISO } from '../common/crmTaskStatus';
+import { formatDateDDMMYYYY } from '../../../utils/dateUtils';
+import { updateAllocation } from './allocation/taskAllocationStore';
+import { describeError } from '../../../services/crmSync';
 
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Urgent'];
 const STATUS_OPTIONS = ['Open', 'In Progress', 'Waiting', 'Completed'];
 
+/** Map a Task Allocation record into the Tasks List row shape. */
+function allocationTaskRow(allocation) {
+  return {
+    id: `allocation-${allocation.id}`,
+    allocationId: allocation.id,
+    isAllocation: true,
+    leadNumber: '',
+    leadId: null,
+    lead: '',
+    title: allocation.title || '',
+    description: allocation.description || '',
+    department: allocation.department || '',
+    owner: allocation.assignee || 'Unassigned',
+    assigneeName: allocation.assignee || 'Unassigned',
+    dueDate: allocation.deadline ? formatDateDDMMYYYY(allocation.deadline) : '',
+    deadline: allocation.deadline || '',
+    priority: allocation.priority || 'Medium',
+    status: normaliseTaskStatus(allocation.status),
+    source: 'Task Allocation',
+    createdAt: allocation.createdAt || '',
+  };
+}
+
 export default function TasksPage() {
-  const tasks = useCrmStore((s) => s.tasks);
+  const crmTasks = useCrmStore((s) => s.tasks);
+  const taskAllocations = useCrmStore((s) => s.taskAllocations);
+  const tasks = useMemo(
+    () => [...crmTasks, ...taskAllocations.map(allocationTaskRow)],
+    [crmTasks, taskAllocations]
+  );
   const leads = useCrmStore((s) => s.leads);
   const deals = useCrmStore((s) => s.deals);
   const kpis = useMemo(() => {
     const currency = localStorage.getItem('evenmore_currency') || 'INR (₹)';
     // Same selector as the CRM Dashboard, Reports and Leads (BUG-030).
-    const k = computeCrmKpis({ leads, tasks, deals });
+    const k = computeCrmKpis({ leads, tasks: crmTasks, deals });
     return {
       ...k,
       pipelineValue: formatCurrency(k.pipelineValue, currency, { noDecimals: true }),
       expected: formatCurrency(k.revenueExpected, currency),
     };
-  }, [leads, tasks, deals]);
+  }, [leads, crmTasks, deals]);
   const permissions = useAppStore((s) => s.permissions) || [];
   const canViewTasks = ['view_all_crm_tasks', 'view_own_crm_tasks', '*'].some((code) => permissions.includes(code));
   const [activeStatus, setActiveStatus] = useState('All');
@@ -55,10 +86,20 @@ export default function TasksPage() {
     { label: 'Completed', value: tasks.filter((t) => t.status === 'Completed').length.toString(), icon: 'chart', tone: 'green' },
   ];
 
-  function toggleComplete(task) {
+  async function toggleComplete(task) {
     // A completed task is final here; completing goes through the modal so
     // the server can apply the outcome and next action.
     if (task.status === 'Completed') return;
+    if (task.isAllocation) {
+      try {
+        await updateAllocation(task.allocationId, { status: 'Completed' });
+        setSuccessToast('Task completed.');
+        window.setTimeout(() => setSuccessToast(''), 2500);
+      } catch (err) {
+        useAppStore.getState().showToast?.(`Task not completed — ${describeError(err)}`);
+      }
+      return;
+    }
     const lead = resolveLeadForTask(task);
     setCompleteTarget({ task, lead });
   }
@@ -106,6 +147,7 @@ export default function TasksPage() {
         (t.lead && String(t.lead ?? '').toLowerCase().includes(q)) ||
         (t.leadNumber && String(t.leadNumber).toLowerCase().includes(q)) ||
         (t.owner && String(t.owner ?? '').toLowerCase().includes(q)) ||
+        (t.department && String(t.department ?? '').toLowerCase().includes(q)) ||
         (t.source && String(t.source ?? '').toLowerCase().includes(q));
       return matchesStatus && matchesSearch;
     });
@@ -184,7 +226,21 @@ export default function TasksPage() {
         return (
           <div className="space-y-1 min-w-[220px]">
             <div className="flex items-center gap-2 flex-wrap">
-              <strong className="text-[13px] font-semibold text-text">{val}</strong>
+              {row.isAllocation ? (
+                <Link
+                  to={`/crm/tasks/allocation/${encodeURIComponent(row.allocationId)}`}
+                  className="text-[13px] font-semibold text-text hover:text-blue-600 hover:underline"
+                >
+                  {val}
+                </Link>
+              ) : (
+                <strong className="text-[13px] font-semibold text-text">{val}</strong>
+              )}
+              {row.isAllocation && (
+                <span className="badge badge-blue" title="Assigned via Task Allocation">
+                  Allocated
+                </span>
+              )}
               {isAuto && (
                 <span className="badge badge-blue" title="Created by Lead Stage Automation">
                   Auto · Lead Stage
@@ -199,6 +255,11 @@ export default function TasksPage() {
             {row.lead && (
               <span className="block text-xs text-muted">
                 Related Lead: <span className="font-medium text-text-secondary">{row.lead}</span>
+              </span>
+            )}
+            {row.isAllocation && row.department && (
+              <span className="block text-xs text-muted">
+                Department: <span className="font-medium text-text-secondary">{row.department}</span>
               </span>
             )}
             {row.completionOutcome && (
@@ -262,9 +323,9 @@ export default function TasksPage() {
           Due {renderSortIcon('dueDate')}
         </span>
       ),
-      render: (val, _row) => (
+      render: (val, row) => (
         <span className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums text-[13px] text-text-secondary">
-          <Calendar size={13} className="text-muted" /> {val || 'Today'}
+          <Calendar size={13} className="text-muted" /> {val || (row.isAllocation ? 'No deadline' : 'Today')}
         </span>
       ),
     },
@@ -356,7 +417,7 @@ export default function TasksPage() {
         </CrmKpiCard>
 
         <CrmKpiCard label="Pending Tasks" value={kpis.pendingTasks} icon={Clock} tone="amber">
-          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue · {tasks.length} total</div>
+          <div className="text-[11px] mt-0.5 text-muted">{kpis.overdueTasks} overdue · {crmTasks.length} total</div>
         </CrmKpiCard>
 
         <CrmKpiCard label="Deals in Pipeline" value={kpis.pipelineDeals} icon={TrendingUp} tone="purple">

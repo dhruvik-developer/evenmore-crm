@@ -246,7 +246,7 @@ export function FloatingSupportModal() {
   }
 
   return (
-    <div className="floating-support fixed bottom-16 right-0 z-30 font-sans" ref={modalRef}>
+    <div className="floating-support fixed bottom-3 right-3 z-30 font-sans" ref={modalRef}>
       {/* Floating trigger: a compact docked right-edge tab (label in the tooltip),
           positioned clear of bottom-right pagination and table action columns. */}
       {!isOpen && (

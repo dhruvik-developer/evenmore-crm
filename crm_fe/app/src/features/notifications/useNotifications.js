@@ -13,11 +13,27 @@ import {
 
 const READ_NOTIFS_KEY_PREFIX = 'sweven_read_notif_ids';
 
+function activeJwtClientId() {
+  try {
+    const token =
+      localStorage.getItem('evenmore_auth_token') ||
+      sessionStorage.getItem('evenmore_auth_token') ||
+      '';
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const json = JSON.parse(atob(part.replace(/-/g, '+').replace(/_/g, '/')));
+    return json?.client_id || null;
+  } catch {
+    return null;
+  }
+}
+
 function getReadNotifsKey() {
   try {
-    const user = useAppStore.getState()?.currentUser;
+    const state = useAppStore.getState();
+    const user = state?.currentUser;
     if (!user?.id) return null;
-    const tenant = user.clientId || user.clientSlug || 'default';
+    const tenant = state?.tenant?.id || activeJwtClientId() || user.clientId || user.clientSlug || 'default';
     return `${READ_NOTIFS_KEY_PREFIX}:${tenant}:${user.id}`;
   } catch {
     return null;
@@ -109,6 +125,7 @@ function useNotificationFeedState() {
   const alertsReady = useIdleReady();
   const grantedPermissions = useAppStore((s) => s.permissions) || [];
   const currentUser = useAppStore((s) => s.currentUser);
+  const activeTenantId = useAppStore((s) => s.tenant?.id);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
     currentUser?.role?.code === 'CU' ||
@@ -119,7 +136,7 @@ function useNotificationFeedState() {
 
   useEffect(() => {
     setReadIds(loadReadNotifIds());
-  }, [currentUser?.id, currentUser?.clientId]);
+  }, [currentUser?.id, currentUser?.clientId, activeTenantId]);
 
   // Aggregate ONLY real, live CRM & system operational notifications
   const allNotifications = useMemo(() => {

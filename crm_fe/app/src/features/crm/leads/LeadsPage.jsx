@@ -22,7 +22,7 @@ import { computeCrmKpis, isLeadNew } from '../common/crmKpis';
 import { isTaskOpen, taskDueISO } from '../common/crmTaskStatus';
 import { toISODate, getCurrentISODate } from '../../../utils/dateUtils';
 import { useCrmStore } from '../../../stores/crmStore';
-import { formatCurrency } from '../../../utils/currencyUtils';
+import { formatCurrency, tenantCurrencySymbol } from '../../../utils/currencyUtils';
 import { describeError } from '../../../services/crmSync';
 import { exportToCSV } from '../../../services/exportUtils';
 import { runLeadStageAutomation } from '../../../services/leadStageAutomation';
@@ -187,6 +187,7 @@ export default function LeadsPage() {
   const canCreateLead = Boolean(isSuperOrAdmin || permissions.includes('create_lead') || permissions.includes('*'));
   const canDeleteLead = Boolean(isSuperOrAdmin || permissions.includes('delete_lead') || permissions.includes('*'));
   const canEditLead = Boolean(isSuperOrAdmin || permissions.includes('edit_lead') || permissions.includes('*'));
+  const canMoveLead = Boolean(isSuperOrAdmin || permissions.includes('move_lead') || permissions.includes('*'));
   // Same rule as the server: only these roles may hand a lead to someone else.
   const canReassignLead = canEditLead && Boolean(
     isSuperOrAdmin || ['reassign_crm_task', 'assign_task', 'manage_task_allocation', '*'].some((p) => permissions.includes(p))
@@ -753,7 +754,7 @@ export default function LeadsPage() {
           <div className="text-[11px] mt-0.5 text-muted">{leadKpis.pipelineValue}</div>
         </CrmKpiCard>
 
-        <CrmKpiCard label="Expected Revenue" value={leadKpis.expected} icon={IndianRupee} tone="rose">
+        <CrmKpiCard label="Expected Revenue" value={leadKpis.expected} symbol={tenantCurrencySymbol()} tone="rose">
           <div className="text-[11px] mt-0.5 text-muted">open deals + open leads</div>
         </CrmKpiCard>
       </div>
@@ -873,6 +874,7 @@ export default function LeadsPage() {
                 emptyText={leadsEmptyText}
                 selected={selected}
                 pinnedLeadIds={pinnedLeadIds}
+                stages={stages}
                 sortField={appliedSort.field}
                 sortDirection={appliedSort.direction}
                 onSort={handleColumnSort}
@@ -884,6 +886,7 @@ export default function LeadsPage() {
                 onOpenLead={openLeadDetails}
                 onEditLead={canEditLead ? editLeadDetails : undefined}
                 onConvertLead={canEditLead ? setConvertTarget : undefined}
+                onMarkLost={canMoveLead ? requestDeleteLead : undefined}
                 onUpdateLead={canEditLead ? updateLead : undefined}
                 canEditLead={canEditLead}
                 canDeleteLead={canDeleteLead}

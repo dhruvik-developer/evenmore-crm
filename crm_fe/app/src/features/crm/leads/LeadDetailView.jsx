@@ -1,4 +1,5 @@
 import { findDealForLead } from '../../../services/dealService';
+import MarkLostLeadModal from './MarkLostLeadModal';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 import CrmKpiCard from '../common/CrmKpiCard';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -38,6 +39,7 @@ import {
   Download,
   Upload,
   Globe,
+  XCircle,
   Tag,
   Megaphone,
   User,
@@ -3535,7 +3537,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const [editForm, setEditForm] = useState(null);
   const storedDetailState = useLeadDetailState(lead);
   const storeLeads = useCrmStore((s) => s.leads);
-  const crmLoaded = useCrmStore((s) => s.loaded);
+  const crmLoaded = useCrmStore((s) => s.status.loaded);
   // The "Open Tasks" KPI counts the lead's live task list (the same rows the
   // Tasks tab and its "Due Tasks" show), so completing an attempt that opened
   // the next one leaves the count right.
@@ -3580,6 +3582,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
   const [convertedDeal, setConvertedDeal] = useState(() => findDealForLead(lead?.id));
   const [historyRows, setHistoryRows] = useState(null);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isLostModalOpen, setIsLostModalOpen] = useState(false);
   const [winning, setWinning] = useState(false);
   const canMoveLead = Boolean(isSuperOrAdmin || permissions.includes('move_lead') || permissions.includes('*'));
 
@@ -3889,6 +3892,25 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
     }
   };
 
+  // The Lost Deal action: moves the lead to the Lost stage and its deal to Lost.
+  const handleMarkLost = async (_targets, lostReasonId) => {
+    if (!activeLeadData?.id) return;
+    try {
+      const updated = await useCrmStore.getState().markLeadsLost([activeLeadData.id], lostReasonId);
+      const updatedLead = Array.isArray(updated) ? updated[0] : null;
+      if (updatedLead) {
+        patchLeadRowLocally(updatedLead.id, updatedLead);
+        setViewLead((current) => ({ ...(current || {}), ...updatedLead }));
+      }
+      setConvertedDeal(findDealForLead(activeLeadData.id));
+      refreshFromBackend?.();
+      setIsLostModalOpen(false);
+      showToast?.(`Lead "${activeLeadData.name || 'Lead'}" marked as lost.`);
+    } catch (err) {
+      showToast?.(`Not marked as lost — ${describeError(err)}`);
+    }
+  };
+
   const isLostStage = (storeStages || []).some((st) => st.isLost && (String(st.id) === String(activeLeadData.stageId) || st.name === activeLeadData.status));
   const isWonStage = (storeStages || []).some((st) => st.isWon && (String(st.id) === String(activeLeadData.stageId) || st.name === activeLeadData.status));
   const customerId = activeLeadData.customerId || (typeof activeLeadData.party === 'string' ? activeLeadData.party : null);
@@ -3899,6 +3921,13 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
 
   return (
     <div className="space-y-4">
+      {isLostModalOpen && (
+        <MarkLostLeadModal
+          lead={activeLeadData}
+          onClose={() => setIsLostModalOpen(false)}
+          onConfirm={handleMarkLost}
+        />
+      )}
       <Modal isOpen={isHistoryOpen} onClose={() => setIsHistoryOpen(false)} title="Assignment History" subtitle={`${activeLeadData.leadNumber || ''} ${displayName}`.trim()} size="lg">
         {historyRows === null ? <p className="text-xs text-muted">Loading…</p> : <AssignmentHistoryList rows={historyRows} showTask />}
       </Modal>
@@ -3944,6 +3973,15 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer btn-outline text-[#1f6bff] border-[#1f6bff]/30 hover:bg-[#1f6bff]/5"
           >
             <CheckCircle size={13} /> Convert
+          </button>
+          )}
+          {canMoveLead && !isConverted && !isWonStage && !isLostStage && (
+          <button
+            type="button"
+            onClick={() => setIsLostModalOpen(true)}
+            className="h-9 px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs transition cursor-pointer btn-outline text-rose-600 border-rose-200 hover:bg-rose-50"
+          >
+            <XCircle size={13} /> Lost Deal
           </button>
           )}
           {canExportLead && (
