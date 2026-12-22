@@ -17,6 +17,7 @@ from apps.accounts.authentication import build_tokens
 from apps.accounts.models import Client, Role, User
 from apps.accounts.permission_catalogue import seed_roles, sync_permissions
 from apps.crm.models import Form, FormSubmission, Lead, Stage
+from apps.core.models import ExportJob
 from apps.reports.views import REPORT_CATALOGUE, REPORT_PERMISSIONS, check_report_permission
 from apps.core.exceptions import PermissionDenied
 
@@ -247,3 +248,60 @@ class PublicFormApiTests(ReportsBase):
             is_published=False, is_active=True,
         )
         self.assertEqual(APIClient().get(f"/api/v1/public/forms/{draft.id}/").status_code, 404)
+
+
+# =====================================================================
+# Real-life scenarios (merged from test_real_life.py)
+# =====================================================================
+class ReportsRealLifeTests(TestCase):
+    """A manager exports lead data and reviews the CRM dashboard."""
+
+    def setUp(self):
+        cache.clear()
+        sync_permissions()
+        self.tenant = Client.objects.create(slug="rep-co", name="Report Co")
+        seed_roles(self.tenant)
+        self.manager = make_user(self.tenant, "smh@rep.test", "Sales Manager", "SMH")
+        self.se = make_user(self.tenant, "se@rep.test", "Sales Rep", "SE")
+        self.other = Client.objects.create(slug="rep-other", name="Report Other")
+        seed_roles(self.other)
+        self.other_manager = make_user(self.other, "smh@other.test", "Other Mgr", "SMH")
+        self.api = as_user(self.manager)
+
+    def test_crm_dashboard_and_setup_endpoints_return_data(self):
+        setup = self.api.get("/api/v1/crm/setup/")
+        self.assertEqual(setup.status_code, 200, setup.content)
+
+        dashboard = self.api.get("/api/v1/crm/dashboard/")
+        self.assertEqual(dashboard.status_code, 200, dashboard.content)
+
+    def test_export_job_created_queued_and_download_url_returned(self):
+        resp = self.api.post(
+            "/api/v1/reports/leads/export/",
+            {"format": "csv", "params": {"stage": "Won"}},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertIn("downloadUrl", resp.data)
+
+        job = ExportJob.objects.filter(client=self.tenant, report_key="leads").first()
+        self.assertIsNotNone(job)
+        self.assertEqual(job.format, "csv")
+        self.assertEqual(job.status, "queued")
+
+    def test_export_is_tenant_scoped(self):
+        self.api.post(
+            "/api/v1/reports/leads/export/",
+            {"format": "csv"}, format="json",
+        )
+        own_jobs = ExportJob.objects.filter(client=self.tenant).count()
+        self.assertGreaterEqual(own_jobs, 1)
+
+        other_jobs = ExportJob.objects.filter(client=self.other).count()
+        self.assertEqual(other_jobs, 0)
+        other_api = as_user(self.other_manager)
+        resp = other_api.get("/api/v1/reports/leads/export/")
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_unauthenticated_export_is_401(self):
+        self.assertEqual(APIClient().post("/api/v1/reports/leads/export/", {}).status_code, 401)

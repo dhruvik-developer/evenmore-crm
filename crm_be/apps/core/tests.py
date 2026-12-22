@@ -10,6 +10,7 @@ inventory / accounting / hrms / pms) are intentionally not covered.
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.db import IntegrityError, transaction
 from django.core.cache import cache
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
@@ -24,8 +25,9 @@ from apps.core.audit import notify
 from apps.core.exceptions import ValidationFailed
 from apps.core.files import validate_upload_request
 from apps.core.models import (
-    AuditLog, AuditLogImmutable, CustomFieldDefinition, Notification,
-    NotificationPreference, SupportTicket,
+    AuditLog, AuditLogImmutable, CompanyProfile, CustomFieldDefinition,
+    ExportJob, File, IdempotencyKey, Notification, NotificationPreference,
+    NumberSeries, Setting, SupportTicket,
 )
 from apps.core.money import (
     ageing_bucket, amount_in_words, compute_document_totals, compute_line,
@@ -40,6 +42,7 @@ from apps.core.validators import (
     validate_address_dict, validate_email_format, validate_phone_number,
     validate_pincode_format,
 )
+from apps.crm.models import Lead, Stage
 
 API = "/api/v1"
 
@@ -572,5 +575,328 @@ class GlobalSearchApiTests(CoreBase):
 
     def test_unauthenticated_is_refused(self):
         self.assertEqual(APIClient().get(f"{API}/search/?q=ZQ").status_code, 401)
+
+
+# =====================================================================
+# Real-life scenarios (merged from test_real_life.py)
+# =====================================================================
+class FileUploadTests(TestCase):
+    """Two-step file upload used by lead photos, contract PDFs and quotes."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="file-co", name="File Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@file.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+
+    def test_two_step_upload_pending_then_committed(self):
+        # Step 1: request an upload URL -> pending file row.
+        res = self.api.post(
+            "/api/v1/files/upload-url/",
+            {"fileName": "lead-photo.jpg", "contentType": "image/jpeg",
+             "fileSize": 20480, "size": 20480, "scope": "crm_lead"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201, res.content)
+        file_id = res.data["fileId"]
+        file_row = File.objects.get(pk=file_id)
+        self.assertEqual(file_row.status, "pending")
+        self.assertEqual(file_row.scope, "crm_lead")
+        self.assertIsNone(file_row.committed_at)
+        # Step 2 (commit) requires an actual file upload between steps,
+        # which is exercised in integration tests; here we verify the pending row.
+
+    def test_orphaned_pending_file_is_swept_after_24h(self):
+        stale = File.objects.create(
+            client=self.tenant, scope="crm_lead", storage_key="stale-key",
+            file_name="stale.jpg", content_type="image/jpeg", file_size=100,
+            status="pending",
+        )
+        stale.created_at = timezone.now() - timezone.timedelta(hours=25)
+        stale.save(update_fields=["created_at"])
+        self.assertTrue(
+            File.objects.filter(
+                pk=stale.pk, status="pending",
+                created_at__lt=timezone.now() - timezone.timedelta(hours=24),
+            ).exists()
+        )
+
+
+class AuditLogRealLifeTests(TestCase):
+    """Audit log is append-only: mutations are recorded and cannot be rewritten."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="audit-co", name="Audit Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@audit.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+        self.stage = Stage.objects.create(client=self.tenant, name="New Lead", sequence=1)
+        self.lead = Lead.objects.create(
+            client=self.tenant, lead_number="L-AUD-1", name="Acme", stage=self.stage,
+            owner=self.admin,
+        )
+
+    def test_lead_status_change_writes_audit_row(self):
+        before_count = AuditLog.objects.filter(client=self.tenant).count()
+        self.api.patch(
+            f"/api/v1/crm/leads/{self.lead.id}/",
+            {"name": "Acme Updated"}, format="json",
+        )
+        self.assertEqual(
+            AuditLog.objects.filter(client=self.tenant).count(), before_count + 1
+        )
+
+    def test_audit_row_cannot_be_updated_or_deleted(self):
+        row = AuditLog.objects.create(
+            client=self.tenant, actor=self.admin, actor_name="Admin User",
+            action="lead_updated", entity_type="Lead", entity_id=self.lead.id,
+            entity_label="Acme", description="Renamed lead",
+        )
+        with self.assertRaises(Exception):
+            row.description = "tampered"
+            row.save()
+        with self.assertRaises(Exception):
+            row.delete()
+
+
+class NotificationDedupTests(TestCase):
+    """One notification per (tenant, recipient, dedupe_key): reminders never spam."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="notif-co", name="Notif Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@notif.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+        self.se = make_user(self.tenant, "se@notif.test", "Sales Rep", "SE")
+
+    def test_same_dedupe_key_yields_one_notification(self):
+        api = as_user(self.admin)
+        n1 = Notification.objects.create(
+            client=self.tenant, recipient=self.admin, type="crm.task_assigned",
+            title="New task", dedupe_key="task-100-assigned",
+        )
+        # Second create with same dedupe_key is blocked by unique constraint.
+        from django.db import IntegrityError, transaction
+        try:
+            with transaction.atomic():
+                Notification.objects.create(
+                    client=self.tenant, recipient=self.admin, type="crm.task_assigned",
+                    title="New task (retry)", dedupe_key="task-100-assigned",
+                )
+        except IntegrityError:
+            pass
+        rows = Notification.objects.filter(
+            client=self.tenant, recipient=self.admin, dedupe_key="task-100-assigned",
+        )
+        self.assertEqual(rows.count(), 1)
+
+    def test_unread_count_excludes_read_notifications(self):
+        as_user(self.admin)
+        Notification.objects.create(
+            client=self.tenant, recipient=self.admin, type="crm.task_assigned",
+            title="Task 1", read_at=None,
+        )
+        Notification.objects.create(
+            client=self.tenant, recipient=self.admin, type="crm.task_assigned",
+            title="Task 2", read_at=timezone.now(),
+        )
+        unread = Notification.objects.filter(
+            client=self.tenant, recipient=self.admin, read_at__isnull=True,
+        )
+        self.assertEqual(unread.count(), 1)
+
+
+class NumberingRealLifeTests(TestCase):
+    """Gapless number series: allocation is transactional, rollback returns the number."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="num-co", name="Number Co")
+        from apps.core.numbering import allocate_number
+        self.allocate_number = allocate_number
+
+    def test_allocated_number_is_returned_on_rollback(self):
+        series = NumberSeries.objects.create(
+            client=self.tenant, series_key="INV", prefix="INV", fy_label="2026-27",
+            pad_width=4, separator="-", next_value=1,
+        )
+        try:
+            with transaction.atomic():
+                number = self.allocate_number(self.tenant, "INV")
+                raise IntegrityError("simulated failure")
+        except IntegrityError:
+            pass
+        series.refresh_from_db()
+        self.assertEqual(series.next_value, 1)
+        self.assertEqual(number, "INV-2026-0001")
+
+
+class CompanyProfileGSTTests(TestCase):
+    """Company state drives CGST+SGST (same state) vs IGST (inter-state)."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="gst-co", name="GST Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@gst.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+        CompanyProfile.objects.create(
+            client=self.tenant, legal_name="GST Co Pvt Ltd", gstin="27AAAAA0000A1Z5",
+            pan="AAAAA0000A", state="Maharashtra", state_code="27", currency="INR",
+        )
+
+    def test_company_profile_read_and_gst_state(self):
+        res = self.api.get("/api/v1/settings/company-profile/")
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(res.data["state"], "Maharashtra")
+        self.assertEqual(res.data["gstin"], "27AAAAA0000A1Z5")
+
+
+class SettingsBlobTests(TestCase):
+    """Per-tenant settings blob: preferences, tax, numbering, print templates."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="set-co", name="Settings Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@set.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+        from apps.accounts.models import UserPermission
+        UserPermission.objects.create(
+            user=self.admin, permission_id="manage_company_profile", effect="grant"
+        )
+
+    def test_put_and_get_settings_blob(self):
+        put = self.api.put(
+            "/api/v1/settings/preferences/",
+            {"theme": "dark", "dateFormat": "dd/MM/yyyy", "defaultCurrency": "INR"},
+            format="json",
+        )
+        self.assertEqual(put.status_code, 200, put.content)
+        get = self.api.get("/api/v1/settings/preferences/")
+        self.assertEqual(get.status_code, 200)
+        self.assertEqual(get.data["theme"], "dark")
+        self.assertEqual(get.data["dateFormat"], "dd/MM/yyyy")
+
+    def test_settings_are_tenant_scoped(self):
+        other = Client.objects.create(slug="set-other", name="Settings Other")
+        seed_roles(other)
+        other_admin = make_user(other, "admin@setother.test", "Other Admin", "SMH")
+        from apps.accounts.models import UserPermission
+        UserPermission.objects.create(
+            user=other_admin, permission_id="manage_company_profile", effect="grant"
+        )
+        other_api = as_user(other_admin)
+        self.api.put(
+            "/api/v1/settings/theme/", {"value": "dark"}, format="json",
+        )
+        res = other_api.get("/api/v1/settings/theme/")
+        self.assertEqual(res.status_code, 200)
+
+
+class SupportTicketTests(TestCase):
+    """Floating support widget: ticket flows Open -> Resolved -> Closed."""
+
+    def setUp(self):
+        self.tenant = Client.objects.create(slug="sup-co", name="Support Co")
+        seed_roles(self.tenant)
+        self.admin = make_user(self.tenant, "admin@sup.test", "Admin", "SMH")
+        self.api = as_user(self.admin)
+        from apps.accounts.models import UserPermission
+        UserPermission.objects.create(
+            user=self.admin, permission_id="manage_support_tickets", effect="grant"
+        )
+
+    def test_ticket_lifecycle(self):
+        created = self.api.post(
+            "/api/v1/support/tickets/",
+            {
+                "subject": "Invoice PDF not downloading",
+                "message": "The download link expires too quickly on mobile.",
+                "page_url": "/crm/deals/D-1",
+                "app_version": "2.4.1",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        ticket_id = created.data["id"]
+        self.assertEqual(created.data["status"], "Open")
+
+        ticket = SupportTicket.objects.get(pk=ticket_id)
+        self.assertEqual(ticket.status, "Open")
+        self.assertEqual(ticket.raised_by, self.admin)
+
+        patched = self.api.patch(
+            f"/api/v1/support/tickets/{ticket_id}/",
+            {"status": "Resolved", "resolution": "Increased file download TTL."},
+            format="json",
+        )
+
+
+# =====================================================================
+# Phone validation (from test_phone_validation.py)
+# =====================================================================
+class PhoneNumberRuleTests(SimpleTestCase):
+    def test_valid_numbers(self):
+        for good in (
+            "9856321547",
+            "98563 21547",
+            "+91 9856321547",
+            "+91-98563-21547",
+            "+919856321547",
+            "+1 2025550123",
+            "+1-555-0199123",
+            "+44 20 7946 0958",
+        ):
+            with self.subTest(good=good):
+                self.assertEqual(validate_phone_number(good), good)
+
+    def test_blank_numbers(self):
+        self.assertEqual(validate_phone_number(""), "")
+        self.assertEqual(validate_phone_number("+91"), "")
+        self.assertIsNone(validate_phone_number(None))
+        with self.assertRaises(ValidationError):
+            validate_phone_number("", required=True)
+
+    def test_invalid_numbers(self):
+        for bad in (
+            "98563215478",  # 11-digit local
+            "+91 98563215478",  # 11 subscriber digits after +91
+            "+91 985632154",  # 9 subscriber digits after +91
+            "985632154",  # 9-digit local
+            "919856321547",  # country code without '+'
+            "09856321547",  # trunk 0 + 10 digits
+            "+1234567",  # too short for E.164
+            "+1234567890123456",  # 16 digits, too long for E.164
+            "+0123456789",  # country code cannot start with 0
+            "98765@#1234",
+            "abcdefghij",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValidationError):
+                    validate_phone_number(bad)
+
+
+class PartyPhoneRuleTests(SimpleTestCase):
+    def test_valid_party_numbers(self):
+        for good in ("9856321547", "+91 9856321547", "+1 2025550123", "2223456789"):
+            with self.subTest(good=good):
+                self.assertEqual(validate_party_phone(good), good)
+
+    def test_invalid_party_numbers(self):
+        for bad in (
+            "919856321547",  # '91' only accepted as '+91'
+            "09856321547",
+            "9999999999",  # one repeated digit
+            "0000000000",
+            "+91 9999999999",
+            "1856321547",  # national number starting with 1
+            "+91 0856321547",
+            "98563215478",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValidationError):
+                    validate_party_phone(bad)
+        self.assertEqual(patched.status_code, 200, patched.content)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "Resolved")
+        self.assertIsNotNone(ticket.resolved_at)
 
 

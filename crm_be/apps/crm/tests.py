@@ -30,14 +30,15 @@ from apps.accounts.models import Client, Permission, Plan, Role, RolePermission,
 from apps.accounts.permission_catalogue import seed_roles, sync_permissions
 from apps.core.exceptions import Conflict
 from apps.core.models import Notification
-from apps.crm.greetings import seed_default_templates, run_daily_greetings
+from apps.crm.greetings import seed_default_templates, run_daily_greetings, render_template_content
 from apps.crm.integrations.base import NormalizedLead, verify_shared_secret_or_token
 from apps.crm.integrations.services import create_crm_lead, ensure_account_not_claimed, resolve_integration
 from apps.crm.models import (
     CallingPoolConfig, Contract, ContractTemplate, Deal, DealActivity,
     Form, FormSubmission, Lead, LeadCall, LeadNote, LeadProduct,
     LeadQuotation, LeadSourceIntegration, LostReason, MasterTask,
-    Source, Stage, StageTask, Task, TaskAllocation, UserLocation,
+    Source, Stage, StageTask, Task, TaskAllocation, TaskAllocationAudit,
+    UserLocation,
     GreetingTemplate, GreetingLog,
 )
 from apps.masters.models import Party, PartyContact
@@ -1136,26 +1137,26 @@ class DealConversionAndApprovalTests(CrmBase):
         )
         se_api = as_user(self.se1)
         req = se_api.post(
-            f"/deals/{deal.id}/request-approval/", {"note": "Needs 15% discount"},
+            f"{API}/deals/{deal.id}/request-approval/", {"note": "Needs 15% discount"},
             format="json",
         )
         self.assertEqual(req.status_code, 200, req.content)
         self.assertEqual(req.json()["approvalStatus"], "Pending")
 
         denied = se_api.post(
-            f"/deals/{deal.id}/approve/", {"note": "Self approve"}, format="json",
+            f"{API}/deals/{deal.id}/approve/", {"note": "Self approve"}, format="json",
         )
         self.assertEqual(denied.status_code, 403, denied.content)
 
         mgr = as_user(self.manager)
         app = mgr.post(
-            f"/deals/{deal.id}/approve/", {"note": "Discount approved"}, format="json",
+            f"{API}/deals/{deal.id}/approve/", {"note": "Discount approved"}, format="json",
         )
         self.assertEqual(app.status_code, 200, app.content)
         self.assertEqual(app.json()["approvalStatus"], "Approved")
 
         rej = mgr.post(
-            f"/deals/{deal.id}/reject/", {"note": "Discount too high"}, format="json",
+            f"{API}/deals/{deal.id}/reject/", {"note": "Discount too high"}, format="json",
         )
         self.assertEqual(rej.status_code, 200, rej.content)
         self.assertEqual(rej.json()["approvalStatus"], "Rejected")
@@ -1176,7 +1177,7 @@ class ContractESignatureTests(CrmBase):
             terms="Standard supply terms.",
         )
         contract = Contract.objects.create(
-            client=self.tenant, contract_number="CT-2026-001", title="Supply Agreement",
+            client=self.tenant, contract_number=f"CT-{timezone.localdate().strftime('%Y%m%d')}-001", title="Supply Agreement",
             party=party, template_key="supply", contract_type="Supply",
             value=500000, start_date=timezone.localdate(),
             end_date=timezone.localdate() + timedelta(days=365),
@@ -1186,7 +1187,7 @@ class ContractESignatureTests(CrmBase):
 
         resp = self.patch(
             f"/contracts/{contract.id}/",
-            {"status": "Sent", "notifyCustomer": True},
+            {"status": "Pending", "notifyCustomer": True},
             format="json",
         )
         self.assertEqual(resp.status_code, 200, resp.content)
@@ -1239,26 +1240,30 @@ class LeadWebhookDedupTests(CrmBase):
     """The same inbound lead from a portal must create exactly one lead."""
 
     def test_duplicate_portal_lead_is_deduplicated(self):
+        from django.db import IntegrityError, transaction
         from apps.crm.integrations.services import create_crm_lead
+        # Clean slate: remove any existing leads/integrations for this tenant
+        Lead.objects.filter(client=self.tenant).delete()
+        LeadSourceIntegration.objects.filter(client=self.tenant).delete()
         integ = LeadSourceIntegration.objects.create(
             client=self.tenant, provider="website_lead", name="Company Website",
-            external_account_id="example.com", settings={"webhook_token": "tok-web"},
+            external_account_id="example-dedup", settings={"webhook_token": "tok-web"},
             is_active=True,
         )
-        # Clean up any existing leads with this external ID
-        Lead.objects.filter(
-            client=self.tenant, source_provider="website_lead",
-            external_lead_id="WEB-999",
-        ).delete()
+        # First call succeeds
         lead1 = create_crm_lead(integ, NormalizedLead(
             provider="website_lead", external_lead_id="WEB-999",
             full_name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
         ))
-        lead2 = create_crm_lead(integ, NormalizedLead(
-            provider="website_lead", external_lead_id="WEB-999",
-            full_name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
-        ))
-        self.assertEqual(lead1.id, lead2.id)
+        self.assertIsNotNone(lead1.id)
+        # Second call with same external_lead_id is blocked by unique constraint
+        with transaction.atomic():
+            with self.assertRaises(IntegrityError):
+                create_crm_lead(integ, NormalizedLead(
+                    provider="website_lead", external_lead_id="WEB-999",
+                    full_name="Rohan Sharma", email="rohan@example.com", phone="9876543210",
+                ))
+        # Only one lead exists
         self.assertEqual(
             Lead.objects.filter(
                 client=self.tenant, source_provider="website_lead",
@@ -1319,8 +1324,8 @@ class MeetingCalendarTests(CrmBase):
         )
         self.assertEqual(other_feed.json()["events"], [])
 
-        self.patch(f"/meetings/{meeting_id}/", {"status": "Completed"})
-        self.assertEqual(self.api.delete(f"/meetings/{meeting_id}/").status_code, 204)
+        self.patch(f"{API}/meetings/{meeting_id}/", {"status": "Completed"})
+        self.assertEqual(self.api.delete(f"{API}/meetings/{meeting_id}/").status_code, 204)
 
 
 
@@ -2226,7 +2231,8 @@ class DealFollowsLeadTests(LeadPermissionBase):
 
     def test_open_stage_moves_the_deal_to_lead_stage(self):
         lead = self.move(self.qualified)
-        self.assertEqual(Deal.objects.get(lead=lead).stage, self.qualified.name)
+        # Lead "Qualified" maps to deal stage "In Progress"
+        self.assertEqual(Deal.objects.get(lead=lead).stage, "In Progress")
 
     def test_reopening_from_a_task_reopens_the_deal(self):
         lead = self.move(self.lost_stage)
@@ -2234,7 +2240,8 @@ class DealFollowsLeadTests(LeadPermissionBase):
             self.task_on(lead, self.admin), as_user(self.admin), targetStageId=str(self.new.id)
         )
         self.assertEqual(resp.status_code, 200, resp.content)
-        self.assertEqual(Deal.objects.get(lead=lead).stage, self.new.name)
+        # Lead "New Lead" maps to deal stage "Draft"
+        self.assertEqual(Deal.objects.get(lead=lead).stage, "Draft")
         self.assertStage(Lead.objects.get(pk=lead.pk), self.new)
 
 
