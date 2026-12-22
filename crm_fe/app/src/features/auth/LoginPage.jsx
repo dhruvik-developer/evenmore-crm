@@ -145,30 +145,22 @@ export default function LoginPage() {
     window.addEventListener('helpdesk_settings_updated', syncFromStorage);
     window.addEventListener('storage', syncFromStorage);
 
-    // `/login?tenant=<slug>` shows that workspace's own helpdesk. Without it,
-    // keep the helpdesk saved from Settings on this device; only ask the
-    // server when nothing is cached (single-tenant installs return their own
-    // contacts, multi-tenant installs return defaults). Never overwrite a
-    // saved workspace's settings with the server's generic defaults.
-    const tenant = new URLSearchParams(window.location.search).get('tenant');
+    // Keep the helpdesk saved from Settings on this device; only ask the
+    // server when nothing is cached locally.
     let hasCached = false;
     try {
       hasCached = Boolean(localStorage.getItem('evenmore_it_helpdesk'));
     } catch (e) {}
 
-    if (tenant || !hasCached) {
-      loadOnce(`helpdesk:${tenant || ''}`, () =>
-        api.get('/public/helpdesk/', tenant ? { query: { tenant } } : undefined)
-      )
+    if (!hasCached) {
+      loadOnce('helpdesk', () => api.get('/public/helpdesk/'))
         .then((data) => {
           if (!cancelled && data && typeof data === 'object') {
             setHelpdeskInfo((prev) => {
               const updated = { ...prev, ...data };
-              if (!tenant) {
-                try {
-                  localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
-                } catch (e) {}
-              }
+              try {
+                localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(updated));
+              } catch (e) {}
               return updated;
             });
           }
