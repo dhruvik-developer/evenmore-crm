@@ -292,6 +292,10 @@ export default function GreetingTemplatesPage() {
   const [logs, setLogs] = useState([]);
   const [logPage, setLogPage] = useState(1);
   const [logPageSize, setLogPageSize] = useState(10);
+  const [templatePage, setTemplatePage] = useState(1);
+  const [templatePageSize, setTemplatePageSize] = useState(10);
+  const [celebrationPage, setCelebrationPage] = useState(1);
+  const [celebrationPageSize, setCelebrationPageSize] = useState(10);
   const { confirm: confirmDialog, dialog: confirmDialogNode } = useAsyncConfirm();
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState(null);
@@ -350,9 +354,21 @@ export default function GreetingTemplatesPage() {
     if (logPage > logTotalPages) setLogPage(logTotalPages);
   }, [logPage, logTotalPages]);
 
-  // Opening the Delivery Logs tab always starts from the newest page.
+  const celebrationTotalPages = Math.max(1, Math.ceil(celebrations.length / celebrationPageSize));
+  const pagedCelebrations = useMemo(() => {
+    const start = (celebrationPage - 1) * celebrationPageSize;
+    return celebrations.slice(start, start + celebrationPageSize);
+  }, [celebrations, celebrationPage, celebrationPageSize]);
+
+  useEffect(() => {
+    if (celebrationPage > celebrationTotalPages) setCelebrationPage(celebrationTotalPages);
+  }, [celebrationPage, celebrationTotalPages]);
+
+  // Opening a tab always starts from page 1.
   useEffect(() => {
     if (tab === 'logs') setLogPage(1);
+    else if (tab === 'upcoming') setCelebrationPage(1);
+    else if (tab === 'templates') setTemplatePage(1);
   }, [tab]);
 
   const openNew = () => {
@@ -387,6 +403,7 @@ export default function GreetingTemplatesPage() {
       templates.find((t) => t.greetingType === 'festival' || t.greetingType === 'custom') ||
       templates[0] ||
       null;
+    const initialAudience = defaultTpl?.audience || 'both';
     const todayStr = getLocalTodayStr();
     const initialDate =
       defaultTpl?.scheduledDate && defaultTpl.scheduledDate >= todayStr
@@ -396,7 +413,7 @@ export default function GreetingTemplatesPage() {
       mode: defaultTpl ? 'existing' : 'new',
       templateId: defaultTpl?.id || '',
       name: '',
-      audience: defaultTpl?.audience || 'both',
+      audience: initialAudience,
       greetingType: 'festival',
       channel: defaultTpl?.channel || 'email',
       scheduledDate: initialDate,
@@ -708,10 +725,31 @@ export default function GreetingTemplatesPage() {
     [templates]
   );
 
+  const celebrationMatchingTemplates = useMemo(() => {
+    if (!celebrationModal) return [];
+    return templates.filter(
+      (t) => t.audience === celebrationModal.audience || t.audience === 'both'
+    );
+  }, [templates, celebrationModal]);
+
   const filteredTemplates = useMemo(() => {
     if (audienceFilter === 'all') return templates;
     return templates.filter((t) => t.audience === audienceFilter || t.audience === 'both');
   }, [templates, audienceFilter]);
+
+  const templateTotalPages = Math.max(1, Math.ceil(filteredTemplates.length / templatePageSize));
+  const pagedTemplates = useMemo(() => {
+    const start = (templatePage - 1) * templatePageSize;
+    return filteredTemplates.slice(start, start + templatePageSize);
+  }, [filteredTemplates, templatePage, templatePageSize]);
+
+  useEffect(() => {
+    if (templatePage > templateTotalPages) setTemplatePage(templateTotalPages);
+  }, [templatePage, templateTotalPages]);
+
+  useEffect(() => {
+    setTemplatePage(1);
+  }, [audienceFilter]);
 
   return (
     <div className="space-y-6">
@@ -830,8 +868,9 @@ export default function GreetingTemplatesPage() {
               <p className="text-sm text-slate-500 mt-1">Click &ldquo;New Template&rdquo; or &ldquo;Load Starters&rdquo; to get started.</p>
             </div>
           ) : (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {filteredTemplates.map((tpl) => (
+              {pagedTemplates.map((tpl) => (
                 <div
                   key={tpl.id}
                   className="bg-white border border-slate-200 rounded-xl p-5 flex flex-col justify-between shadow-sm"
@@ -938,6 +977,20 @@ export default function GreetingTemplatesPage() {
                 </div>
               ))}
             </div>
+            <div className="bg-white border border-slate-200 rounded-xl px-3 py-2">
+              <Pagination
+                total={filteredTemplates.length}
+                page={templatePage}
+                pageSize={templatePageSize}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(newSize) => {
+                  setTemplatePageSize(newSize);
+                  setTemplatePage(1);
+                }}
+                onChange={setTemplatePage}
+              />
+            </div>
+            </>
           )}
         </div>
       )}
@@ -966,6 +1019,8 @@ export default function GreetingTemplatesPage() {
               <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">joinedDate</code> / <code className="text-xs bg-slate-100 px-1 py-0.5 rounded">anniversaryDate</code> on users or party contacts.
             </div>
           ) : (
+            <>
+            <div className="overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
                 <tr>
@@ -977,7 +1032,7 @@ export default function GreetingTemplatesPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {celebrations.map((item) => (
+                {pagedCelebrations.map((item) => (
                   <tr key={`${item.recipientType}-${item.id}-${item.occasion}`} className="hover:bg-slate-50">
                     <td className="px-4 py-3">
                       <div className="font-medium text-slate-900">{item.name}</div>
@@ -1037,6 +1092,21 @@ export default function GreetingTemplatesPage() {
                 ))}
               </tbody>
             </table>
+            </div>
+            <div className="border-t border-slate-200 px-3 py-2">
+              <Pagination
+                total={celebrations.length}
+                page={celebrationPage}
+                pageSize={celebrationPageSize}
+                pageSizeOptions={[10, 20, 50, 100]}
+                onPageSizeChange={(newSize) => {
+                  setCelebrationPageSize(newSize);
+                  setCelebrationPage(1);
+                }}
+                onChange={setCelebrationPage}
+              />
+            </div>
+            </>
           )}
         </div>
       )}
@@ -1437,19 +1507,68 @@ export default function GreetingTemplatesPage() {
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">Audience *</label>
+                    <select
+                      value={celebrationModal.audience}
+                      onChange={(e) => {
+                        const nextAudience = e.target.value;
+                        const matching = templates.filter(
+                          (t) => t.audience === nextAudience || t.audience === 'both'
+                        );
+                        const todayStr = getLocalTodayStr();
+                        setCelebrationModal((prev) => {
+                          const keepCurrent = matching.find((t) => t.id === prev.templateId);
+                          const nextTpl =
+                            keepCurrent ||
+                            matching.find((t) => t.greetingType === 'festival' || t.greetingType === 'custom') ||
+                            matching[0] ||
+                            null;
+                          const nextChannel = nextTpl?.channel || prev.channel;
+                          return {
+                            ...prev,
+                            audience: nextAudience,
+                            templateId: nextTpl?.id || '',
+                            channel:
+                              nextAudience === 'customer' && nextChannel === 'in_app'
+                                ? 'email'
+                                : nextChannel,
+                            scheduledDate:
+                              nextTpl?.scheduledDate && nextTpl.scheduledDate >= todayStr
+                                ? nextTpl.scheduledDate
+                                : prev.scheduledDate >= todayStr
+                                  ? prev.scheduledDate
+                                  : todayStr,
+                            recipientScope: nextTpl?.recipientScope || 'all',
+                            targetUserIds: Array.isArray(nextTpl?.targetUserIds) ? nextTpl.targetUserIds : [],
+                            targetPartyIds: Array.isArray(nextTpl?.targetPartyIds) ? nextTpl.targetPartyIds : [],
+                            targetContactIds: Array.isArray(nextTpl?.targetContactIds) ? nextTpl.targetContactIds : [],
+                          };
+                        });
+                      }}
+                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
+                    >
+                      {AUDIENCE_OPTIONS.map((o) => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
                   {celebrationModal.mode === 'existing' ? (
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">Greeting Template *</label>
                       <select
                         value={celebrationModal.templateId}
                         onChange={(e) => {
-                          const tpl = templates.find((t) => t.id === e.target.value);
+                          const tpl = celebrationMatchingTemplates.find((t) => t.id === e.target.value);
                           const todayStr = getLocalTodayStr();
                           setCelebrationModal((prev) => ({
                             ...prev,
                             templateId: e.target.value,
-                            audience: tpl?.audience || prev.audience,
-                            channel: tpl?.channel || prev.channel,
+                            channel:
+                              prev.audience === 'customer' && tpl?.channel === 'in_app'
+                                ? 'email'
+                                : tpl?.channel || prev.channel,
                             scheduledDate:
                               tpl?.scheduledDate && tpl.scheduledDate >= todayStr
                                 ? tpl.scheduledDate
@@ -1464,8 +1583,10 @@ export default function GreetingTemplatesPage() {
                         }}
                         className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
                       >
-                        {templates.length === 0 && <option value="">No templates available</option>}
-                        {templates.map((t) => (
+                        {celebrationMatchingTemplates.length === 0 && (
+                          <option value="">No templates for this audience</option>
+                        )}
+                        {celebrationMatchingTemplates.map((t) => (
                           <option key={t.id} value={t.id}>
                             {t.name} ({labelFor(AUDIENCE_OPTIONS, t.audience)})
                           </option>
@@ -1496,19 +1617,6 @@ export default function GreetingTemplatesPage() {
                       onChange={(e) => setCelebrationModal((prev) => ({ ...prev, scheduledDate: e.target.value }))}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                     />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Audience</label>
-                    <select
-                      value={celebrationModal.audience}
-                      onChange={(e) => setCelebrationModal((prev) => ({ ...prev, audience: e.target.value }))}
-                      className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
-                    >
-                      {AUDIENCE_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </select>
                   </div>
 
                   <div>
