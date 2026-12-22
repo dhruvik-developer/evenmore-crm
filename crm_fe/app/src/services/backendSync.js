@@ -14,7 +14,7 @@
  * With no auth token the module is inert: every push resolves to `null` and the
  * app keeps behaving exactly as it did before it had a backend.
  */
-import { api, ApiError } from './api';
+import { api, ApiError, resolveFileUrl } from './api';
 import { mapWithLimit, getAllPages } from './resourceSync';
 import { getStoredToken } from '../utils/authUtils';
 import { formatDateDDMMYYYY, toISODate } from '../utils/dateUtils';
@@ -1443,8 +1443,8 @@ export async function pullCompanyProfile() {
       currency: row.currency || 'INR',
       // The printed letterpad: logo, authorised signature and website.
       website: row.website || '',
-      logo: row.logo || '',
-      signature: row.signature || '',
+      logo: resolveFileUrl(row.logo || ''),
+      signature: resolveFileUrl(row.signature || ''),
       // What tax documents still need (state, GSTIN, PAN) -- drives the
       // "complete your company profile" warning.
       isComplete: row.isComplete !== false,

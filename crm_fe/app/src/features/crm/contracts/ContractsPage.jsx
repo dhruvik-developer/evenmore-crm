@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   FileText, Plus, Search, Eye, Pencil, Download, Check,
-  FileCheck2, Clock, AlertTriangle, XCircle, IndianRupee,
+  FileCheck2, AlertTriangle, XCircle, IndianRupee,
   ChevronLeft, ChevronRight, Loader2,
 } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
@@ -437,7 +437,6 @@ export default function ContractsPage() {
                           onClick={() => handleDownloadPdf(contract)}>
                           {downloadingId === contract.id ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                         </button>
-                        <span className="w-8 h-8 inline-flex items-center justify-center rounded-lg border border-border text-muted/50" title="History not available" aria-disabled="true"><Clock size={14} /></span>
                       </div>
                     </td>
                   </tr>

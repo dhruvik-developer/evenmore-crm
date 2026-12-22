@@ -5,7 +5,27 @@ from rest_framework import serializers
 
 from apps.core.serializers import BaseModelSerializer, BaseSerializer, TenantPrimaryKeyRelatedField
 
-from .models import AttendanceRecord, LeaveBalance, LeaveRequest, LeaveType
+from .models import AttendanceBreak, AttendanceRecord, LeaveBalance, LeaveRequest, LeaveType
+
+
+class AttendanceBreakSerializer(BaseModelSerializer):
+    duration_minutes = serializers.SerializerMethodField()
+
+    class Meta:
+        model = AttendanceBreak
+        fields = [
+            "id",
+            "break_in",
+            "break_out",
+            "duration_minutes",
+            "notes",
+        ]
+        read_only_fields = ["id"]
+
+    def get_duration_minutes(self, obj):
+        if obj.break_in and obj.break_out and obj.break_out >= obj.break_in:
+            return max(0, int((obj.break_out - obj.break_in).total_seconds() // 60))
+        return 0
 
 
 class AttendanceRecordSerializer(BaseModelSerializer):
@@ -16,7 +36,10 @@ class AttendanceRecordSerializer(BaseModelSerializer):
     employee_email = serializers.EmailField(source="user.email", read_only=True)
     department = serializers.CharField(source="user.department", read_only=True)
     working_hours = serializers.SerializerMethodField()
+    break_hours = serializers.SerializerMethodField()
     overtime_hours = serializers.SerializerMethodField()
+    is_on_break = serializers.SerializerMethodField()
+    breaks = serializers.SerializerMethodField()
 
     class Meta:
         model = AttendanceRecord
@@ -34,6 +57,10 @@ class AttendanceRecordSerializer(BaseModelSerializer):
             "shift",
             "working_minutes",
             "working_hours",
+            "break_minutes",
+            "break_hours",
+            "is_on_break",
+            "breaks",
             "late_minutes",
             "overtime_minutes",
             "overtime_hours",
@@ -41,7 +68,14 @@ class AttendanceRecordSerializer(BaseModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "working_minutes", "overtime_minutes", "created_at", "updated_at"]
+        read_only_fields = [
+            "id",
+            "working_minutes",
+            "break_minutes",
+            "overtime_minutes",
+            "created_at",
+            "updated_at",
+        ]
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -57,8 +91,21 @@ class AttendanceRecordSerializer(BaseModelSerializer):
     def get_working_hours(self, obj):
         return round((obj.working_minutes or 0) / 60.0, 2)
 
+    def get_break_hours(self, obj):
+        return round((obj.break_minutes or 0) / 60.0, 2)
+
     def get_overtime_hours(self, obj):
         return round((obj.overtime_minutes or 0) / 60.0, 2)
+
+    def _active_breaks(self, obj):
+        # Use prefetched breaks when available, filtering out soft-deleted rows.
+        return [b for b in obj.breaks.all() if b.deleted_at is None]
+
+    def get_is_on_break(self, obj):
+        return any(b.break_out is None for b in self._active_breaks(obj))
+
+    def get_breaks(self, obj):
+        return AttendanceBreakSerializer(self._active_breaks(obj), many=True).data
 
 
 class CheckInOutSerializer(BaseSerializer):

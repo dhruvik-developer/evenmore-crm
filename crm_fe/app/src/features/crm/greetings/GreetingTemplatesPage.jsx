@@ -686,6 +686,28 @@ export default function GreetingTemplatesPage() {
     }));
   };
 
+  const isAutoCelebration = useCallback(
+    (item) => {
+      if (item.recipientType === 'template') return true;
+      return templates.some((t) => {
+        if (!t.isActive || t.triggerMode !== 'auto_daily') return false;
+        if (t.greetingType !== item.occasion) return false;
+        if (t.audience !== item.audience && t.audience !== 'both') return false;
+        if (t.recipientScope === 'selected') {
+          if (item.recipientType === 'user') {
+            return (t.targetUserIds || []).map(String).includes(String(item.id));
+          }
+          if (item.recipientType === 'party_contact') {
+            return (t.targetContactIds || []).map(String).includes(String(item.id));
+          }
+          return false;
+        }
+        return true;
+      });
+    },
+    [templates]
+  );
+
   const filteredTemplates = useMemo(() => {
     if (audienceFilter === 'all') return templates;
     return templates.filter((t) => t.audience === audienceFilter || t.audience === 'both');
@@ -899,15 +921,17 @@ export default function GreetingTemplatesPage() {
                           <Mail className="w-3.5 h-3.5" />
                           Send Test
                         </button>
-                        <button
-                          type="button"
-                          disabled={sendingId === tpl.id || !tpl.isActive}
-                          onClick={() => handleSendAudience(tpl)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          Send All
-                        </button>
+                        {tpl.triggerMode === 'manual' && (
+                          <button
+                            type="button"
+                            disabled={sendingId === tpl.id || !tpl.isActive}
+                            onClick={() => handleSendAudience(tpl)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            Send All
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -989,6 +1013,11 @@ export default function GreetingTemplatesPage() {
                         <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-full">
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Sent
+                        </span>
+                      ) : isAutoCelebration(item) ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-full">
+                          <Calendar className="w-3.5 h-3.5" />
+                          Auto-Scheduled
                         </span>
                       ) : canManage ? (
                         <button

@@ -746,6 +746,17 @@ def hsn_for_category(client_id, category_name):
     return config.get("fallbackHsnCode", DEFAULT_TAX_SETTINGS["fallbackHsnCode"])
 
 
+def get_helpdesk_settings(client_id):
+    """Return tenant-configured helpdesk settings merged with defaults."""
+    row = Setting.objects.filter(client_id=client_id, key="helpdesk").first()
+    merged = dict(DEFAULT_HELPDESK_SETTINGS)
+    if row and isinstance(row.value, dict):
+        for k, v in row.value.items():
+            if v is not None and str(v).strip():
+                merged[k] = str(v).strip()
+    return merged
+
+
 # ---------------------------------------------------------------------------
 # api.md §12.3 -- Support tickets
 # ---------------------------------------------------------------------------
@@ -800,6 +811,23 @@ class SupportTicketViewSet(TenantModelViewSet):
     def create_defaults(self):
         return {**super().create_defaults(), "raised_by": self.request.user}
 
+    def _notify_ticket_email(self, ticket, event):
+        from .emails import send_support_ticket_email
+        from .models import CompanyProfile
+
+        helpdesk_cfg = get_helpdesk_settings(ticket.client_id)
+        profile = CompanyProfile.objects.filter(client_id=ticket.client_id).first()
+        company_name = (
+            (profile.trade_name or profile.legal_name) if profile else ""
+        )
+        send_support_ticket_email(
+            ticket, helpdesk_cfg, event=event, company_name=company_name
+        )
+
+    def perform_create(self, serializer):
+        super().perform_create(serializer)
+        self._notify_ticket_email(serializer.instance, "created")
+
     def perform_update(self, serializer):
         if (serializer.instance.status or "").lower() in ("resolved", "closed"):
             raise ValidationFailed("Resolved or closed tickets cannot be edited.")
@@ -818,7 +846,9 @@ class SupportTicketViewSet(TenantModelViewSet):
                 serializer.validated_data["resolved_at"] = timezone.now()
         elif new_status in ("Open", "In Progress"):
             serializer.validated_data["resolved_at"] = None
-        return super().perform_update(serializer)
+        result = super().perform_update(serializer)
+        self._notify_ticket_email(serializer.instance, "updated")
+        return result
 
 
 # ---------------------------------------------------------------------------

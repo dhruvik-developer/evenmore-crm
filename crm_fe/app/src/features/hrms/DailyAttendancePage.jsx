@@ -1,9 +1,11 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import {
   Clock,
+  Coffee,
   LogIn,
   LogOut,
   MapPin,
+  Play,
   Search,
   Plus,
   Calendar,
@@ -61,15 +63,39 @@ function formatDuration(minutes) {
   return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`;
 }
 
+function computeBreakMs(record, nowMs) {
+  const breaks = Array.isArray(record?.breaks) ? record.breaks : [];
+  let totalMs = 0;
+  for (const br of breaks) {
+    if (!br?.breakIn) continue;
+    const start = new Date(br.breakIn).getTime();
+    const end = br.breakOut ? new Date(br.breakOut).getTime() : nowMs;
+    if (!Number.isNaN(start) && !Number.isNaN(end) && end > start) {
+      totalMs += end - start;
+    }
+  }
+  return totalMs;
+}
+
+function computeBreakMinutes(record, nowMs) {
+  const breaks = Array.isArray(record?.breaks) ? record.breaks : [];
+  if (breaks.length === 0 && record?.breakMinutes != null) {
+    return Math.max(0, Number(record.breakMinutes) || 0);
+  }
+  return Math.max(0, Math.floor(computeBreakMs(record, nowMs) / 60000));
+}
+
 function computeLiveMinutes(record, nowMs) {
   if (!record?.checkIn) return 0;
   if (record.checkOut) {
     if (record.workingMinutes != null) return Number(record.workingMinutes) || 0;
-    const diff = new Date(record.checkOut).getTime() - new Date(record.checkIn).getTime();
-    return Math.max(0, Math.floor(diff / 60000));
+    const grossMs = new Date(record.checkOut).getTime() - new Date(record.checkIn).getTime();
+    const breakMs = computeBreakMs(record, new Date(record.checkOut).getTime());
+    return Math.max(0, Math.floor((grossMs - breakMs) / 60000));
   }
-  const diff = nowMs - new Date(record.checkIn).getTime();
-  return Math.max(0, Math.floor(diff / 60000));
+  const grossMs = nowMs - new Date(record.checkIn).getTime();
+  const breakMs = computeBreakMs(record, nowMs);
+  return Math.max(0, Math.floor((grossMs - breakMs) / 60000));
 }
 
 function toTimeInputValue(iso) {
@@ -210,12 +236,61 @@ export default function DailyAttendancePage() {
       loadRecords();
       window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
     } catch (err) {
-      if (err?.payload?.code === 'ALREADY_CHECKED_OUT') {
+      if (err?.payload?.code === 'ALREADY_CHECKED_OUT' || err?.payload?.code === 'ON_BREAK') {
+        await loadToday();
+        loadRecords();
+        window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+        if (err?.payload?.code === 'ON_BREAK') {
+          showToast?.(describeError(err, 'Please break out before checking out'), 'error');
+        }
+      } else {
+        showToast?.(describeError(err, 'Check-out failed'), 'error');
+      }
+    } finally {
+      setPunchBusy(false);
+    }
+  };
+
+  const handleBreakIn = async () => {
+    setPunchBusy(true);
+    try {
+      const res = await hrmsApi.breakIn({ notes: punchNotes });
+      const record = res?.data && res.data.id ? res.data : res;
+      setTodayRecord(record || null);
+      setPunchNotes('');
+      showToast?.('Break started');
+      loadRecords();
+      window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+    } catch (err) {
+      if (err?.payload?.code === 'ALREADY_ON_BREAK') {
         await loadToday();
         loadRecords();
         window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
       } else {
-        showToast?.(describeError(err, 'Check-out failed'), 'error');
+        showToast?.(describeError(err, 'Break in failed'), 'error');
+      }
+    } finally {
+      setPunchBusy(false);
+    }
+  };
+
+  const handleBreakOut = async () => {
+    setPunchBusy(true);
+    try {
+      const res = await hrmsApi.breakOut({ notes: punchNotes });
+      const record = res?.data && res.data.id ? res.data : res;
+      setTodayRecord(record || null);
+      setPunchNotes('');
+      showToast?.('Break ended');
+      loadRecords();
+      window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+    } catch (err) {
+      if (err?.payload?.code === 'NOT_ON_BREAK') {
+        await loadToday();
+        loadRecords();
+        window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+      } else {
+        showToast?.(describeError(err, 'Break out failed'), 'error');
       }
     } finally {
       setPunchBusy(false);
@@ -304,6 +379,11 @@ export default function DailyAttendancePage() {
 
   const isCheckedIn = Boolean(todayRecord?.checkIn);
   const isCheckedOut = Boolean(todayRecord?.checkOut);
+  const isOnBreak = Boolean(
+    isCheckedIn &&
+      !isCheckedOut &&
+      (todayRecord?.isOnBreak || (todayRecord?.breaks || []).some((b) => !b.breakOut))
+  );
 
   return (
     <section className="w-full space-y-4">
@@ -351,6 +431,11 @@ export default function DailyAttendancePage() {
                   {todayRecord.status}
                 </span>
               )}
+              {isOnBreak && (
+                <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border bg-amber-500/12 text-amber-700 border-amber-500/25">
+                  On Break
+                </span>
+              )}
             </div>
             <div className="flex items-baseline gap-3">
               <span className="text-2xl font-bold tabular-nums text-text">
@@ -366,6 +451,13 @@ export default function DailyAttendancePage() {
               </span>
               <span>
                 Check Out: <strong className="text-text">{formatTime(todayRecord?.checkOut)}</strong>
+              </span>
+              <span>
+                Break: <strong className="text-amber-600 tabular-nums">
+                  {todayRecord?.checkIn
+                    ? formatDuration(computeBreakMinutes(todayRecord, nowClock.getTime()))
+                    : '00h 00m'}
+                </strong>
               </span>
               <span>
                 Worked: <strong className="text-text tabular-nums">
@@ -411,14 +503,35 @@ export default function DailyAttendancePage() {
                 <LogIn size={14} /> {punchBusy ? 'Checking In...' : 'Check In'}
               </button>
             ) : !isCheckedOut ? (
-              <button
-                type="button"
-                disabled={punchBusy}
-                onClick={handleCheckOut}
-                className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
-              >
-                <LogOut size={14} /> {punchBusy ? 'Checking Out...' : 'Check Out'}
-              </button>
+              isOnBreak ? (
+                <button
+                  type="button"
+                  disabled={punchBusy}
+                  onClick={handleBreakOut}
+                  className="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+                >
+                  <Play size={14} /> {punchBusy ? 'Resuming...' : 'Break Out'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={punchBusy}
+                    onClick={handleBreakIn}
+                    className="h-9 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Coffee size={14} /> {punchBusy ? 'Starting...' : 'Break In'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={punchBusy}
+                    onClick={handleCheckOut}
+                    className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <LogOut size={14} /> {punchBusy ? 'Checking Out...' : 'Check Out'}
+                  </button>
+                </>
+              )
             ) : (
               <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500/12 text-emerald-700 text-xs font-semibold border border-emerald-500/25">
                 <CheckCircle2 size={14} /> Shift Completed
@@ -492,6 +605,7 @@ export default function DailyAttendancePage() {
                 <th className="px-4 py-3 font-semibold">Status</th>
                 <th className="px-4 py-3 font-semibold">Check In</th>
                 <th className="px-4 py-3 font-semibold">Check Out</th>
+                <th className="px-4 py-3 font-semibold">Break</th>
                 <th className="px-4 py-3 font-semibold">Hours</th>
                 <th className="px-4 py-3 font-semibold">Location</th>
                 <th className="px-4 py-3 font-semibold">Notes</th>
@@ -501,13 +615,13 @@ export default function DailyAttendancePage() {
             <tbody className="divide-y divide-border">
               {loading ? (
                 <tr>
-                  <td colSpan={canManageTeam ? 9 : 8} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={canManageTeam ? 10 : 9} className="px-4 py-10 text-center text-muted">
                     Loading attendance records...
                   </td>
                 </tr>
               ) : records.length === 0 ? (
                 <tr>
-                  <td colSpan={canManageTeam ? 9 : 8} className="px-4 py-10 text-center text-muted">
+                  <td colSpan={canManageTeam ? 10 : 9} className="px-4 py-10 text-center text-muted">
                     No attendance records found for this filter.
                   </td>
                 </tr>
@@ -526,6 +640,13 @@ export default function DailyAttendancePage() {
                     </td>
                     <td className="px-4 py-3 tabular-nums text-text">{formatTime(row.checkIn)}</td>
                     <td className="px-4 py-3 tabular-nums text-text">{formatTime(row.checkOut)}</td>
+                    <td className="px-4 py-3 tabular-nums text-amber-700">
+                      {row.isOnBreak
+                        ? `${formatDuration(computeBreakMinutes(row, nowClock.getTime()))} (on break)`
+                        : (row.breakMinutes || 0) > 0
+                          ? formatDuration(row.breakMinutes)
+                          : '—'}
+                    </td>
                     <td className="px-4 py-3 tabular-nums font-medium text-text">
                       {row.checkIn && !row.checkOut
                         ? `${formatDuration(computeLiveMinutes(row, nowClock.getTime()))} (live)`

@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useERP } from '../../context/ERPContext';
 import { Button } from '../../components/ui/Button';
-import { Building, ImagePlus, Trash2, Bell, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
+import { Building, ImagePlus, Trash2, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
 import { validatePhone, validateGSTIN, validatePAN } from '../../utils/validators';
 import { api } from '../../services/api';
 import { uploadFileToBackend } from '../../services/fileUploadService';
@@ -62,22 +62,6 @@ export const SettingsPage = () => {
     const [companyState, setCompanyState] = useState(companyProfile?.state || '');
     const [currency, setCurrency] = useState(globalCurrency || 'INR (₹)');
     const [fiscalYear, setFiscalYear] = useState('Apr - Mar');
-    const [autoReorder, setAutoReorder] = useState(() => {
-        try {
-            const stored = localStorage.getItem('evenmore_auto_reorder');
-            return stored !== null ? JSON.parse(stored) : true;
-        } catch (e) {
-            return true;
-        }
-    });
-    const [emailAlerts, setEmailAlerts] = useState(() => {
-        try {
-            const stored = localStorage.getItem('evenmore_email_alerts');
-            return stored !== null ? JSON.parse(stored) : true;
-        } catch (e) {
-            return true;
-        }
-    });
 
     // Dynamic IT Helpdesk & Floating Support info configured from System Settings
     const [helpdeskTitle, setHelpdeskTitle] = useState(() => {
@@ -284,8 +268,6 @@ export const SettingsPage = () => {
             slaNote: helpdeskSlaNote.trim() || 'Evenmore Cloud SLA',
         };
         try {
-            localStorage.setItem('evenmore_auto_reorder', JSON.stringify(autoReorder));
-            localStorage.setItem('evenmore_email_alerts', JSON.stringify(emailAlerts));
             localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(helpdeskPayload));
             window.dispatchEvent(new Event('helpdesk_settings_updated'));
         } catch (err) {}
@@ -382,7 +364,7 @@ export const SettingsPage = () => {
         <div>
           <h2 className="text-2xl font-bold text-text tracking-tight">System & Organization Settings</h2>
           <p className="text-xs text-muted mt-1">
-            Configure company legal entity parameters, fiscal calendars, threshold alerts, and inventory rules.
+            Configure company legal entity parameters, fiscal calendars, and help &amp; support desk settings.
           </p>
         </div>
       </div>
@@ -447,7 +429,7 @@ export const SettingsPage = () => {
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={companyName || 'e.g. Sweven Fabricators'}
+                placeholder={companyName || 'e.g. Company Name'}
                 maxLength={60}
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
@@ -464,7 +446,7 @@ export const SettingsPage = () => {
                   setCompanyName(e.target.value);
                   if (errors.companyName) setErrors((prev) => ({ ...prev, companyName: undefined }));
                 }}
-                placeholder="e.g. Sweven Fabricators Pvt. Ltd."
+                placeholder="e.g. Company Legal Name Pvt. Ltd."
                 className={`w-full h-9 px-3 border rounded-lg text-[13px] transition-colors ${
                   errors.companyName
                     ? 'border-rose-400 bg-rose-50/30 text-slate-900 focus:outline-none focus:border-rose-500 focus:ring-1 focus:ring-rose-400'
@@ -650,34 +632,6 @@ export const SettingsPage = () => {
           </div>
         </div>
 
-        <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
-          <div className="flex items-center gap-2 pb-3 border-b border-border mb-4">
-            <Bell className="text-primary" size={18}/>
-            <h3 className="font-bold text-sm text-primary">Inventory Automation & Alerts</h3>
-          </div>
-          <div className="space-y-4 text-xs">
-            <div className="flex items-center justify-between gap-3 lg:gap-0">
-              <div>
-                <p className="font-semibold text-slate-800">Automated Reorder Triggering</p>
-                <p className="text-slate-500 text-[11px]">
-                  Trigger low-stock reorder alerts automatically when stock levels breach SKU minimum safety points.
-                </p>
-              </div>
-              <input type="checkbox" checked={autoReorder} onChange={(e) => setAutoReorder(e.target.checked)} className="w-4 h-4 shrink-0 lg:shrink accent-[var(--primary)]"/>
-            </div>
-            <div className="flex items-center justify-between gap-3 lg:gap-0">
-              <div>
-                <p className="font-semibold text-slate-800">Low Stock Email Notifications</p>
-                <p className="text-slate-500 text-[11px]">
-                  Send daily briefing notifications to inventory managers.
-                </p>
-              </div>
-              <input type="checkbox" checked={emailAlerts} onChange={(e) => setEmailAlerts(e.target.checked)} className="w-4 h-4 shrink-0 lg:shrink accent-[var(--primary)]"/>
-            </div>
-          </div>
-        </div>
-
-
         {/* Helpdesk & Support Desk Configuration Section */}
         <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border mb-4">
@@ -717,7 +671,7 @@ export const SettingsPage = () => {
                 type="email"
                 value={helpdeskEmail}
                 onChange={(e) => setHelpdeskEmail(e.target.value)}
-                placeholder="e.g. support@evenmore.io"
+                placeholder="e.g. support@company.com"
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
             </div>
@@ -757,7 +711,7 @@ export const SettingsPage = () => {
                 type="text"
                 value={helpdeskSlaNote}
                 onChange={(e) => setHelpdeskSlaNote(e.target.value)}
-                placeholder="e.g. Evenmore Cloud SLA"
+                placeholder="e.g. Standard Support SLA"
                 className="w-full h-9 px-3 border rounded-lg text-[13px] transition-colors border-border bg-soft text-text focus:outline-none focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/15 focus:bg-card"
               />
             </div>

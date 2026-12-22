@@ -1,4 +1,5 @@
 """Email utilities for Evenmore ERP."""
+import html as html_lib
 import logging
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
@@ -1112,3 +1113,182 @@ def send_contract_email(contract, recipient_email, client=None, request=None, me
         return {"success": False, "error": "The mail server did not accept the message."}
     logger.info("Sent contract %s to %s", contract_num, clean_email)
     return {"success": True, "email": clean_email}
+
+
+def _send_email_message(*, subject: str, plain_text: str, html_content: str, to: list[str], reply_to: list[str] | None = None, from_name: str = "Evenmore ERP"):
+    """Shared SMTP/console email sender mirroring other core email helpers."""
+    host_user = getattr(settings, "EMAIL_HOST_USER", "").strip()
+    host_password = getattr(settings, "EMAIL_HOST_PASSWORD", "").strip()
+    from_email = getattr(settings, "DEFAULT_FROM_EMAIL", None) or (
+        f"{from_name} <{host_user}>" if host_user else f"{from_name} <noreply@evenmore.io>"
+    )
+
+    backend_to_use = None
+    if host_password and "locmem" not in str(getattr(settings, "EMAIL_BACKEND", "")).lower():
+        from django.core.mail.backends.smtp import EmailBackend
+        backend_to_use = EmailBackend(
+            host=getattr(settings, "EMAIL_HOST", "smtp.gmail.com"),
+            port=int(getattr(settings, "EMAIL_PORT", 587)),
+            username=host_user,
+            password=host_password,
+            use_tls=getattr(settings, "EMAIL_USE_TLS", True),
+            use_ssl=getattr(settings, "EMAIL_USE_SSL", False),
+            timeout=int(getattr(settings, "EMAIL_TIMEOUT", 10)),
+        )
+
+    msg = EmailMultiAlternatives(
+        subject=subject,
+        body=plain_text,
+        from_email=from_email,
+        to=to,
+        reply_to=reply_to or None,
+        connection=backend_to_use,
+    )
+    msg.attach_alternative(html_content, "text/html")
+    msg.send(fail_silently=False)
+
+
+def send_support_ticket_email(ticket, helpdesk_cfg: dict, event: str = "created", company_name: str = "") -> dict:
+    """Notify configured helpdesk email and/or requester using tenant helpdesk settings."""
+    desk_title = (helpdesk_cfg.get("title") or "Help & Support").strip()
+    desk_email = (helpdesk_cfg.get("email") or "").strip()
+    desk_phone = (helpdesk_cfg.get("phone") or "").strip()
+    desk_hours = (helpdesk_cfg.get("hours") or "").strip()
+    desk_sla = (helpdesk_cfg.get("slaNote") or "").strip()
+    brand_name = (company_name or desk_title or "Support Desk").strip()
+
+    ticket_number = f"SPT-{str(ticket.id)[:8].upper()}"
+    requester_name = (getattr(ticket.raised_by, "name", "") or "Team Member").strip()
+    requester_email = (getattr(ticket.raised_by, "email", "") or "").strip()
+    subject_text = (ticket.subject or "Support Request").strip()
+    message_text = (ticket.message or "").strip()
+    status_text = (ticket.status or "Open").strip()
+    resolution_text = (ticket.resolution or "").strip()
+    page_url = (ticket.page_url or "").strip()
+
+    footer_parts = [p for p in [desk_title, desk_email, desk_phone, desk_hours, desk_sla] if p]
+    footer_line = " | ".join(footer_parts)
+
+    results = {"sent": []}
+    if event == "created":
+        # 1. Notify the configured helpdesk email desk
+        if desk_email and "@" in desk_email:
+            mail_subject = f"[{ticket_number}] New Support Ticket: {subject_text}"
+            plain = (
+                f"A new support ticket has been logged.\n\n"
+                f"Ticket: #{ticket_number}\n"
+                f"Status: {status_text}\n"
+                f"Requester: {requester_name} ({requester_email or 'No email'})\n"
+                f"Subject: {subject_text}\n"
+                f"Message:\n{message_text}\n"
+                + (f"\nPage URL: {page_url}\n" if page_url else "")
+                + (f"\n---\n{footer_line}\n" if footer_line else "")
+            )
+            html_body = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+              <div style="background: #1e293b; color: #fff; padding: 16px 20px;">
+                <h2 style="margin: 0; font-size: 16px;">{html_lib.escape(desk_title)} &mdash; New Ticket #{html_lib.escape(ticket_number)}</h2>
+              </div>
+              <div style="padding: 20px; font-size: 13px; color: #334155;">
+                <p><strong>Requester:</strong> {html_lib.escape(requester_name)} ({html_lib.escape(requester_email or 'N/A')})</p>
+                <p><strong>Subject:</strong> {html_lib.escape(subject_text)}</p>
+                <p><strong>Message:</strong></p>
+                <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px; white-space: pre-wrap;">{html_lib.escape(message_text)}</div>
+                {f'<p style="margin-top: 12px;"><strong>Page URL:</strong> <a href="{html_lib.escape(page_url, quote=True)}">{html_lib.escape(page_url)}</a></p>' if page_url else ''}
+              </div>
+              <div style="padding: 12px 20px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b;">
+                {html_lib.escape(footer_line)}
+              </div>
+            </div>
+            """
+            try:
+                _send_email_message(
+                    subject=mail_subject,
+                    plain_text=plain,
+                    html_content=html_body,
+                    to=[desk_email],
+                    reply_to=[requester_email] if requester_email and "@" in requester_email else None,
+                    from_name=brand_name,
+                )
+                results["sent"].append(desk_email)
+            except Exception as exc:
+                logger.warning("Failed to email support desk %s for ticket %s: %s", desk_email, ticket_number, exc)
+
+        # 2. Send acknowledgement to requester with configured desk contact details
+        if requester_email and "@" in requester_email and requester_email.lower() != desk_email.lower():
+            ack_subject = f"[{ticket_number}] We received your request: {subject_text}"
+            ack_plain = (
+                f"Hi {requester_name},\n\n"
+                f"Your support ticket #{ticket_number} has been logged with {desk_title}.\n\n"
+                f"Subject: {subject_text}\n"
+                f"Status: {status_text}\n\n"
+                + (f"Support Contacts:\n{footer_line}\n" if footer_line else "")
+            )
+            ack_html = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+              <div style="background: #2563eb; color: #fff; padding: 16px 20px;">
+                <h2 style="margin: 0; font-size: 16px;">{html_lib.escape(desk_title)} &mdash; Ticket #{html_lib.escape(ticket_number)}</h2>
+              </div>
+              <div style="padding: 20px; font-size: 13px; color: #334155;">
+                <p>Hi {html_lib.escape(requester_name)},</p>
+                <p>We have received your support ticket <strong>#{html_lib.escape(ticket_number)}</strong>.</p>
+                <p><strong>Subject:</strong> {html_lib.escape(subject_text)}</p>
+                <p><strong>Status:</strong> {html_lib.escape(status_text)}</p>
+              </div>
+              <div style="padding: 12px 20px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b;">
+                {html_lib.escape(footer_line)}
+              </div>
+            </div>
+            """
+            try:
+                _send_email_message(
+                    subject=ack_subject,
+                    plain_text=ack_plain,
+                    html_content=ack_html,
+                    to=[requester_email],
+                    reply_to=[desk_email] if desk_email and "@" in desk_email else None,
+                    from_name=brand_name,
+                )
+                results["sent"].append(requester_email)
+            except Exception as exc:
+                logger.warning("Failed to email requester %s for ticket %s: %s", requester_email, ticket_number, exc)
+    else:
+        # Ticket updated / resolved: notify requester
+        if requester_email and "@" in requester_email:
+            upd_subject = f"[{ticket_number}] Ticket Update ({status_text}): {subject_text}"
+            upd_plain = (
+                f"Hi {requester_name},\n\n"
+                f"Your support ticket #{ticket_number} has been updated.\n\n"
+                f"Status: {status_text}\n"
+                + (f"Resolution Notes:\n{resolution_text}\n\n" if resolution_text else "")
+                + (f"Support Contacts:\n{footer_line}\n" if footer_line else "")
+            )
+            upd_html = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden;">
+              <div style="background: #1e293b; color: #fff; padding: 16px 20px;">
+                <h2 style="margin: 0; font-size: 16px;">{html_lib.escape(desk_title)} &mdash; Ticket #{html_lib.escape(ticket_number)}</h2>
+              </div>
+              <div style="padding: 20px; font-size: 13px; color: #334155;">
+                <p>Hi {html_lib.escape(requester_name)},</p>
+                <p>Your support ticket <strong>#{html_lib.escape(ticket_number)}</strong> status is now <strong>{html_lib.escape(status_text)}</strong>.</p>
+                {f'<div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 12px; margin-top: 10px; white-space: pre-wrap;"><strong>Resolution:</strong><br/>{html_lib.escape(resolution_text)}</div>' if resolution_text else ''}
+              </div>
+              <div style="padding: 12px 20px; background: #f8fafc; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b;">
+                {html_lib.escape(footer_line)}
+              </div>
+            </div>
+            """
+            try:
+                _send_email_message(
+                    subject=upd_subject,
+                    plain_text=upd_plain,
+                    html_content=upd_html,
+                    to=[requester_email],
+                    reply_to=[desk_email] if desk_email and "@" in desk_email else None,
+                    from_name=brand_name,
+                )
+                results["sent"].append(requester_email)
+            except Exception as exc:
+                logger.warning("Failed to email ticket update to %s for ticket %s: %s", requester_email, ticket_number, exc)
+
+    return results

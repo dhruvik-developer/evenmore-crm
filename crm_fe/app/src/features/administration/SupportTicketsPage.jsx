@@ -19,13 +19,25 @@ import {
   ChevronRight,
   HelpCircle,
   Calendar,
-  Eye
+  Eye,
+  Phone,
+  Settings
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useAppStore } from '../../stores/appStore';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/dateUtils';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
+import { canOpenPath } from '../../utils/navAccess';
 import Pagination from '../../components/ui/Pagination';
+
+const DEFAULT_HELPDESK = {
+  title: 'Help & Support',
+  email: 'support@evenmore.io',
+  phone: '+91 800 425 9000',
+  hours: 'Mon–Sat, 9 AM – 7 PM IST',
+  slaNote: 'Evenmore Cloud SLA',
+  description: 'Support team online',
+};
 
 /** Local-calendar `YYYY-MM-DD` of a timestamp, or '' when it is missing/invalid. */
 function localDay(value) {
@@ -66,6 +78,18 @@ export default function SupportTicketsPage() {
   const [editStatus, setEditStatus] = useState('Open');
   const [editResolution, setEditResolution] = useState('');
   const setToast = useAppStore((s) => s.setToast);
+  const currentUser = useAppStore((s) => s.currentUser);
+  const permissions = useAppStore((s) => s.permissions) || [];
+  const planFeatures = useAppStore((s) => s.planFeatures);
+  const canOpenSettings = canOpenPath('/administration/settings', permissions, currentUser, planFeatures);
+
+  const [helpdesk, setHelpdesk] = useState(() => {
+    try {
+      const stored = localStorage.getItem('evenmore_it_helpdesk');
+      if (stored) return { ...DEFAULT_HELPDESK, ...JSON.parse(stored) };
+    } catch (e) {}
+    return DEFAULT_HELPDESK;
+  });
 
   const fetchTickets = async () => {
     setLoading(true);
@@ -82,6 +106,32 @@ export default function SupportTicketsPage() {
 
   useEffect(() => {
     fetchTickets();
+  }, []);
+
+  useEffect(() => {
+    const handleHelpdeskUpdate = () => {
+      try {
+        const stored = localStorage.getItem('evenmore_it_helpdesk');
+        if (stored) setHelpdesk((prev) => ({ ...prev, ...JSON.parse(stored) }));
+      } catch (e) {}
+    };
+    window.addEventListener('helpdesk_settings_updated', handleHelpdeskUpdate);
+    window.addEventListener('storage', handleHelpdeskUpdate);
+    api.get('/settings/helpdesk/')
+      .then((data) => {
+        if (data && typeof data === 'object') {
+          const merged = { ...DEFAULT_HELPDESK, ...data };
+          setHelpdesk(merged);
+          try {
+            localStorage.setItem('evenmore_it_helpdesk', JSON.stringify(merged));
+          } catch (e) {}
+        }
+      })
+      .catch(() => {});
+    return () => {
+      window.removeEventListener('helpdesk_settings_updated', handleHelpdeskUpdate);
+      window.removeEventListener('storage', handleHelpdeskUpdate);
+    };
   }, []);
 
   // Solved means the status says so -- a ticket is never "Solved" while its
@@ -217,18 +267,27 @@ export default function SupportTicketsPage() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
-                Helpdesk & Support Tickets
+                {helpdesk.title ? `${helpdesk.title} — Support Tickets` : 'Helpdesk & Support Tickets'}
               </h1>
               <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200">
                 {tickets.length} {tickets.length === 1 ? 'ticket' : 'tickets'}
               </span>
             </div>
             <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-              Review and resolve questions, issues, and support tickets submitted by team members across the organization.
+              {helpdesk.description || 'Review and resolve questions, issues, and support tickets submitted by team members across the organization.'}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+          {canOpenSettings && (
+            <Link
+              to="/administration/settings"
+              className="px-3 py-2 text-xs font-semibold rounded-lg border border-border bg-white hover:bg-slate-50 text-slate-700 flex items-center gap-1.5 transition shadow-2xs"
+            >
+              <Settings size={14} />
+              <span>Desk Settings</span>
+            </Link>
+          )}
           <button
             onClick={fetchTickets}
             disabled={loading}
@@ -238,6 +297,41 @@ export default function SupportTicketsPage() {
             <span>Refresh</span>
           </button>
         </div>
+      </div>
+
+      {/* Configured Support Desk Details */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl border border-border bg-slate-50/80 text-xs">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+          {helpdesk.email && (
+            <a
+              href={`mailto:${helpdesk.email}`}
+              className="inline-flex items-center gap-1.5 text-slate-700 hover:text-blue-600 font-medium transition-colors"
+            >
+              <Mail size={13} className="text-blue-600 shrink-0" />
+              <span>{helpdesk.email}</span>
+            </a>
+          )}
+          {helpdesk.phone && (
+            <a
+              href={`tel:${String(helpdesk.phone).replace(/\s+/g, '')}`}
+              className="inline-flex items-center gap-1.5 text-slate-700 hover:text-blue-600 font-medium transition-colors"
+            >
+              <Phone size={13} className="text-emerald-600 shrink-0" />
+              <span>{helpdesk.phone}</span>
+            </a>
+          )}
+          {helpdesk.hours && (
+            <span className="inline-flex items-center gap-1.5 text-slate-600">
+              <Clock size={13} className="text-slate-400 shrink-0" />
+              <span>{helpdesk.hours}</span>
+            </span>
+          )}
+        </div>
+        {helpdesk.slaNote && (
+          <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded-full">
+            {helpdesk.slaNote}
+          </span>
+        )}
       </div>
 
       {/* KPI Cards */}
@@ -585,8 +679,20 @@ export default function SupportTicketsPage() {
                     Ticket #{selectedTicket.ticket_number || selectedTicket.id.slice(0, 8).toUpperCase()}
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
-                    Filed by {selectedTicket.raised_by_name || 'User'} on{' '}
-                    {formatDisplayDateTime(selectedTicket.created_at, 'an unknown date')}
+                    Filed by {selectedTicket.raised_by_name || 'User'}
+                    {selectedTicket.raised_by_email && (
+                      <>
+                        {' '}(
+                        <a
+                          href={`mailto:${selectedTicket.raised_by_email}?subject=${encodeURIComponent(`Re: [${selectedTicket.ticket_number || selectedTicket.id.slice(0, 8).toUpperCase()}] ${selectedTicket.subject || ''}`)}`}
+                          className="text-blue-600 hover:underline"
+                        >
+                          {selectedTicket.raised_by_email}
+                        </a>
+                        )
+                      </>
+                    )}{' '}
+                    on {formatDisplayDateTime(selectedTicket.created_at, 'an unknown date')}
                   </p>
                 </div>
               </div>

@@ -578,8 +578,11 @@ export const ERPProvider = ({ children, }) => {
         const next = { ...companyProfile, ...profile };
         setCompanyProfileState(next);
         if (!isBackendEnabled()) return next;
+        // When updating only the logo (upload/remove), send just logoFileId so
+        // unrelated incomplete profile fields cannot block the logo change.
+        const isLogoOnly = profile && Object.keys(profile).length === 1 && 'logoFileId' in profile;
         try {
-            await pushCompanyProfile(next);
+            await pushCompanyProfile(isLogoOnly ? profile : next);
         } finally {
             // Refresh isComplete / missingFields, or roll back a rejected save.
             await loadCompanyProfile();

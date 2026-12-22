@@ -6,6 +6,8 @@ export const hrmsApi = {
   getTodayAttendance: () => api.get('/hrms/attendance/today/'),
   checkIn: (payload = {}) => api.post('/hrms/attendance/check-in/', payload),
   checkOut: (payload = {}) => api.post('/hrms/attendance/check-out/', payload),
+  breakIn: (payload = {}) => api.post('/hrms/attendance/break-in/', payload),
+  breakOut: (payload = {}) => api.post('/hrms/attendance/break-out/', payload),
   listAttendance: (params = {}) => api.get('/hrms/attendance/', { params }),
   createAttendance: (payload) => api.post('/hrms/attendance/', payload),
   updateAttendance: (id, payload) => api.patch(`/hrms/attendance/${id}/`, payload),

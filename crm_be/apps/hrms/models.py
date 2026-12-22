@@ -29,6 +29,7 @@ class AttendanceRecord(TenantModel):
     work_location = models.TextField(default="Office", blank=True)
     shift = models.TextField(default="General", blank=True)
     working_minutes = models.IntegerField(default=0)
+    break_minutes = models.IntegerField(default=0)
     late_minutes = models.IntegerField(default=0)
     overtime_minutes = models.IntegerField(default=0)
     notes = models.TextField(null=True, blank=True)
@@ -52,15 +53,47 @@ class AttendanceRecord(TenantModel):
         return f"{self.user_id} @ {self.date} ({self.status})"
 
     def recompute_minutes(self):
-        """Calculate working and overtime minutes from check_in and check_out."""
+        """Calculate break, net working, and overtime minutes from punches and breaks."""
+        total_break_secs = 0.0
+        if self.pk:
+            for br in self.breaks.filter(deleted_at__isnull=True):
+                if br.break_in and br.break_out and br.break_out >= br.break_in:
+                    total_break_secs += (br.break_out - br.break_in).total_seconds()
+        self.break_minutes = max(0, int(total_break_secs // 60))
+
         if self.check_in and self.check_out and self.check_out >= self.check_in:
-            delta_mins = int((self.check_out - self.check_in).total_seconds() // 60)
+            gross_secs = (self.check_out - self.check_in).total_seconds()
+            net_secs = max(0.0, gross_secs - total_break_secs)
+            delta_mins = int(net_secs // 60)
             self.working_minutes = max(0, delta_mins)
             standard_day_mins = 480  # 8 hours
             self.overtime_minutes = max(0, delta_mins - standard_day_mins)
         else:
             self.working_minutes = 0
             self.overtime_minutes = 0
+
+
+class AttendanceBreak(TenantModel):
+    """Individual break interval (break-in to break-out) within a daily attendance record."""
+
+    attendance = models.ForeignKey(
+        AttendanceRecord,
+        on_delete=models.CASCADE,
+        related_name="breaks",
+    )
+    break_in = models.DateTimeField()
+    break_out = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(null=True, blank=True)
+
+    class Meta:
+        db_table = "hrms_attendance_breaks"
+        ordering = ["break_in"]
+        indexes = [
+            models.Index(fields=["client", "attendance"], name="ix_hrms_att_break_att"),
+        ]
+
+    def __str__(self):
+        return f"Break {self.break_in} -> {self.break_out or 'active'}"
 
 
 class LeaveType(TenantModel):

@@ -17,7 +17,7 @@ from apps.core.pagination import envelope
 from apps.core.permissions import HasModulePermission, IsAuthenticatedInTenant, has_permission
 from apps.core.viewsets import TenantModelViewSet
 
-from .models import AttendanceRecord, LeaveBalance, LeaveRequest, LeaveType
+from .models import AttendanceBreak, AttendanceRecord, LeaveBalance, LeaveRequest, LeaveType
 from .serializers import (
     AttendanceRecordSerializer,
     CheckInOutSerializer,
@@ -53,7 +53,7 @@ def _can_view_team_attendance(user):
 
 class AttendanceViewSet(TenantModelViewSet):
     required_feature = "hrms_attendance"
-    queryset = AttendanceRecord.objects.select_related("user").all()
+    queryset = AttendanceRecord.objects.select_related("user").prefetch_related("breaks").all()
     serializer_class = AttendanceRecordSerializer
     permission_classes = [IsAuthenticatedInTenant, HasModulePermission]
     permission_map = {
@@ -66,6 +66,8 @@ class AttendanceViewSet(TenantModelViewSet):
         "today": ["mark_attendance"],
         "check_in": ["mark_attendance"],
         "check_out": ["mark_attendance"],
+        "break_in": ["mark_attendance"],
+        "break_out": ["mark_attendance"],
         "report": [("view_attendance_report", "view_team_attendance")],
     }
 
@@ -149,7 +151,7 @@ class AttendanceViewSet(TenantModelViewSet):
                 raise self._duplicate_attendance_error()
             raise
         instance.recompute_minutes()
-        instance.save(update_fields=["working_minutes", "overtime_minutes", "updated_at"])
+        instance.save(update_fields=["break_minutes", "working_minutes", "overtime_minutes", "updated_at"])
         self._created_instance = instance
         self._concurrency_instance = instance
         self.write_audit("create", instance, after=snapshot(instance))
@@ -166,7 +168,7 @@ class AttendanceViewSet(TenantModelViewSet):
     def perform_update(self, serializer):
         instance = serializer.save(updated_by=self.request.user)
         instance.recompute_minutes()
-        instance.save(update_fields=["working_minutes", "overtime_minutes", "updated_at"])
+        instance.save(update_fields=["break_minutes", "working_minutes", "overtime_minutes", "updated_at"])
 
     def _tenant_localdate(self):
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -191,7 +193,7 @@ class AttendanceViewSet(TenantModelViewSet):
             user=request.user,
             date=today_date,
             deleted_at__isnull=True,
-        ).select_related("user").first()
+        ).select_related("user").prefetch_related("breaks").first()
         data = AttendanceRecordSerializer(record).data if record else None
         return Response({"date": today_date.isoformat(), "record": data})
 
@@ -258,6 +260,11 @@ class AttendanceViewSet(TenantModelViewSet):
                     "You have already checked out today.",
                     code="ALREADY_CHECKED_OUT",
                 )
+            if record.breaks.filter(break_out__isnull=True, deleted_at__isnull=True).exists():
+                raise ValidationFailed(
+                    "Please break out before punching out.",
+                    code="ON_BREAK",
+                )
             record.check_out = now
             if ser.validated_data.get("notes"):
                 record.notes = (
@@ -270,6 +277,98 @@ class AttendanceViewSet(TenantModelViewSet):
                 record.status = "Half Day"
             record.updated_by = request.user
             record.save()
+
+        return Response(AttendanceRecordSerializer(record).data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="break-in")
+    def break_in(self, request):
+        ser = CheckInOutSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        now = timezone.now()
+        today_date = self._tenant_localdate()
+        client_id = self.get_client_id()
+
+        with transaction.atomic():
+            record = AttendanceRecord.objects.filter(
+                client_id=client_id,
+                user=request.user,
+                date=today_date,
+                deleted_at__isnull=True,
+            ).select_related("user").prefetch_related("breaks").first()
+            if record is None or record.check_in is None:
+                raise ValidationFailed(
+                    "Please check in before starting a break.",
+                    code="NOT_CHECKED_IN",
+                )
+            if record.check_out is not None:
+                raise ValidationFailed(
+                    "Cannot start a break after checking out.",
+                    code="ALREADY_CHECKED_OUT",
+                )
+            if record.breaks.filter(break_out__isnull=True, deleted_at__isnull=True).exists():
+                raise ValidationFailed(
+                    "You are already on a break.",
+                    code="ALREADY_ON_BREAK",
+                )
+            AttendanceBreak.objects.create(
+                client_id=client_id,
+                attendance=record,
+                break_in=now,
+                notes=ser.validated_data.get("notes") or None,
+                created_by=request.user,
+                updated_by=request.user,
+            )
+            record = AttendanceRecord.objects.select_related("user").prefetch_related("breaks").get(pk=record.pk)
+
+        return Response(AttendanceRecordSerializer(record).data, status=status.HTTP_200_OK)
+
+    @action(detail=False, methods=["post"], url_path="break-out")
+    def break_out(self, request):
+        ser = CheckInOutSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        now = timezone.now()
+        today_date = self._tenant_localdate()
+        client_id = self.get_client_id()
+
+        with transaction.atomic():
+            record = AttendanceRecord.objects.filter(
+                client_id=client_id,
+                user=request.user,
+                date=today_date,
+                deleted_at__isnull=True,
+            ).select_related("user").prefetch_related("breaks").first()
+            if record is None or record.check_in is None:
+                raise ValidationFailed(
+                    "Please check in first.",
+                    code="NOT_CHECKED_IN",
+                )
+            if record.check_out is not None:
+                raise ValidationFailed(
+                    "You have already checked out today.",
+                    code="ALREADY_CHECKED_OUT",
+                )
+            active_break = record.breaks.filter(
+                break_out__isnull=True, deleted_at__isnull=True
+            ).order_by("-break_in").first()
+            if active_break is None:
+                raise ValidationFailed(
+                    "You are not currently on a break.",
+                    code="NOT_ON_BREAK",
+                )
+            active_break.break_out = now
+            if ser.validated_data.get("notes"):
+                active_break.notes = (
+                    f"{active_break.notes}\n{ser.validated_data['notes']}".strip()
+                    if active_break.notes
+                    else ser.validated_data["notes"]
+                )
+            active_break.updated_by = request.user
+            active_break.save(update_fields=["break_out", "notes", "updated_by", "updated_at"])
+
+            record.recompute_minutes()
+            record.updated_by = request.user
+            record.save(update_fields=["break_minutes", "working_minutes", "overtime_minutes", "updated_by", "updated_at"])
+            record = AttendanceRecord.objects.select_related("user").prefetch_related("breaks").get(pk=record.pk)
 
         return Response(AttendanceRecordSerializer(record).data, status=status.HTTP_200_OK)
 

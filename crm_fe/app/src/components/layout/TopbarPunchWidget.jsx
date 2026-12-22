@@ -3,11 +3,13 @@ import { Link } from 'react-router-dom';
 import {
   ChevronDown,
   Clock,
+  Coffee,
   LogIn,
   LogOut,
   MapPin,
   CheckCircle2,
   ArrowRight,
+  Play,
 } from 'lucide-react';
 import { hrmsApi } from '../../services/hrmsApi';
 import { describeError } from '../../services/resourceSync';
@@ -28,15 +30,39 @@ function formatDuration(minutes) {
   return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`;
 }
 
+function computeBreakMs(record, nowMs) {
+  const breaks = Array.isArray(record?.breaks) ? record.breaks : [];
+  let totalMs = 0;
+  for (const br of breaks) {
+    if (!br?.breakIn) continue;
+    const start = new Date(br.breakIn).getTime();
+    const end = br.breakOut ? new Date(br.breakOut).getTime() : nowMs;
+    if (!Number.isNaN(start) && !Number.isNaN(end) && end > start) {
+      totalMs += end - start;
+    }
+  }
+  return totalMs;
+}
+
+function computeBreakMinutes(record, nowMs) {
+  const breaks = Array.isArray(record?.breaks) ? record.breaks : [];
+  if (breaks.length === 0 && record?.breakMinutes != null) {
+    return Math.max(0, Number(record.breakMinutes) || 0);
+  }
+  return Math.max(0, Math.floor(computeBreakMs(record, nowMs) / 60000));
+}
+
 function computeElapsedMinutes(record, nowMs) {
   if (!record?.checkIn) return 0;
   if (record.checkOut) {
     if (record.workingMinutes != null) return Number(record.workingMinutes) || 0;
-    const diff = new Date(record.checkOut).getTime() - new Date(record.checkIn).getTime();
-    return Math.max(0, Math.floor(diff / 60000));
+    const grossMs = new Date(record.checkOut).getTime() - new Date(record.checkIn).getTime();
+    const breakMs = computeBreakMs(record, new Date(record.checkOut).getTime());
+    return Math.max(0, Math.floor((grossMs - breakMs) / 60000));
   }
-  const diff = nowMs - new Date(record.checkIn).getTime();
-  return Math.max(0, Math.floor(diff / 60000));
+  const grossMs = nowMs - new Date(record.checkIn).getTime();
+  const breakMs = computeBreakMs(record, nowMs);
+  return Math.max(0, Math.floor((grossMs - breakMs) / 60000));
 }
 
 export default function TopbarPunchWidget({
@@ -78,15 +104,20 @@ export default function TopbarPunchWidget({
 
   const isCheckedIn = Boolean(todayRecord?.checkIn);
   const isCheckedOut = Boolean(todayRecord?.checkOut);
-  const isWorking = isCheckedIn && !isCheckedOut;
+  const isOnBreak = Boolean(
+    isCheckedIn &&
+      !isCheckedOut &&
+      (todayRecord?.isOnBreak || (todayRecord?.breaks || []).some((b) => !b.breakOut))
+  );
+  const isWorking = isCheckedIn && !isCheckedOut && !isOnBreak;
 
-  // Tick every 30s while working so the live duration stays accurate.
+  // Tick every 30s while checked in (working or on break) so live durations stay accurate.
   useEffect(() => {
-    if (!isWorking) return undefined;
+    if (!isCheckedIn || isCheckedOut) return undefined;
     setNowMs(Date.now());
     const id = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(id);
-  }, [isWorking]);
+  }, [isCheckedIn, isCheckedOut]);
 
   // Close on click outside
   useEffect(() => {
@@ -101,7 +132,9 @@ export default function TopbarPunchWidget({
   }, [isOpen, onClose]);
 
   const elapsedMinutes = computeElapsedMinutes(todayRecord, nowMs);
+  const breakMinutes = computeBreakMinutes(todayRecord, nowMs);
   const durationLabel = formatDuration(elapsedMinutes);
+  const breakDurationLabel = formatDuration(breakMinutes);
 
   const handlePunchIn = async () => {
     setBusy(true);
@@ -134,9 +167,12 @@ export default function TopbarPunchWidget({
       showToast?.('Punched out successfully');
       window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
     } catch (err) {
-      if (err?.payload?.code === 'ALREADY_CHECKED_OUT') {
+      if (err?.payload?.code === 'ALREADY_CHECKED_OUT' || err?.payload?.code === 'ON_BREAK') {
         await loadToday();
         window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+        if (err?.payload?.code === 'ON_BREAK') {
+          showToast?.(describeError(err, 'Please break out before punching out'), 'error');
+        }
       } else {
         showToast?.(describeError(err, 'Punch out failed'), 'error');
       }
@@ -145,31 +181,88 @@ export default function TopbarPunchWidget({
     }
   };
 
-  const statusText = isWorking
-    ? 'Working'
-    : isCheckedOut
-      ? 'Completed'
-      : 'Not Punched In';
+  const handleBreakIn = async () => {
+    setBusy(true);
+    try {
+      const res = await hrmsApi.breakIn({ notes });
+      const record = res?.data && res.data.id ? res.data : res;
+      setTodayRecord(record || null);
+      setNotes('');
+      showToast?.('Break started');
+      window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+    } catch (err) {
+      if (err?.payload?.code === 'ALREADY_ON_BREAK') {
+        await loadToday();
+        window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+      } else {
+        showToast?.(describeError(err, 'Break in failed'), 'error');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const statusBadgeCls = isWorking
-    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-    : isCheckedOut
-      ? 'bg-blue-50 text-blue-700 border-blue-200'
-      : 'bg-slate-100 text-slate-600 border-slate-200';
+  const handleBreakOut = async () => {
+    setBusy(true);
+    try {
+      const res = await hrmsApi.breakOut({ notes });
+      const record = res?.data && res.data.id ? res.data : res;
+      setTodayRecord(record || null);
+      setNotes('');
+      showToast?.('Break ended');
+      window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+    } catch (err) {
+      if (err?.payload?.code === 'NOT_ON_BREAK') {
+        await loadToday();
+        window.dispatchEvent(new CustomEvent(ATTENDANCE_UPDATED_EVENT));
+      } else {
+        showToast?.(describeError(err, 'Break out failed'), 'error');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
 
-  const pillCls = isWorking
-    ? 'bg-emerald-50/90 hover:bg-emerald-100/80 border-emerald-200 text-emerald-700'
-    : isCheckedOut
-      ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
-      : 'bg-card hover:bg-soft border-border text-text';
+  const statusText = isOnBreak
+    ? 'On Break'
+    : isWorking
+      ? 'Working'
+      : isCheckedOut
+        ? 'Completed'
+        : 'Not Punched In';
+
+  const statusBadgeCls = isOnBreak
+    ? 'bg-amber-50 text-amber-700 border-amber-200'
+    : isWorking
+      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+      : isCheckedOut
+        ? 'bg-blue-50 text-blue-700 border-blue-200'
+        : 'bg-slate-100 text-slate-600 border-slate-200';
+
+  const pillCls = isOnBreak
+    ? 'bg-amber-50/90 hover:bg-amber-100/80 border-amber-200 text-amber-700'
+    : isWorking
+      ? 'bg-emerald-50/90 hover:bg-emerald-100/80 border-emerald-200 text-emerald-700'
+      : isCheckedOut
+        ? 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-700'
+        : 'bg-card hover:bg-soft border-border text-text';
 
   const events = [];
   if (todayRecord?.checkIn) {
-    events.push({ label: 'Punch In', time: formatTime(todayRecord.checkIn), tone: 'text-emerald-600' });
+    events.push({ label: 'Punch In', time: formatTime(todayRecord.checkIn), iso: todayRecord.checkIn, tone: 'text-emerald-600' });
+  }
+  for (const br of todayRecord?.breaks || []) {
+    if (br?.breakIn) {
+      events.push({ label: 'Break In', time: formatTime(br.breakIn), iso: br.breakIn, tone: 'text-amber-600' });
+    }
+    if (br?.breakOut) {
+      events.push({ label: 'Break Out', time: formatTime(br.breakOut), iso: br.breakOut, tone: 'text-blue-600' });
+    }
   }
   if (todayRecord?.checkOut) {
-    events.push({ label: 'Punch Out', time: formatTime(todayRecord.checkOut), tone: 'text-rose-600' });
+    events.push({ label: 'Punch Out', time: formatTime(todayRecord.checkOut), iso: todayRecord.checkOut, tone: 'text-rose-600' });
   }
+  const lastPunchIso = events.length > 0 ? events[events.length - 1].iso : null;
 
   const roleLabel =
     typeof currentUser?.role === 'object'
@@ -187,7 +280,9 @@ export default function TopbarPunchWidget({
         title="Punch In / Punch Out"
         className={`h-9 px-3 rounded-full border text-xs font-semibold inline-flex items-center gap-2 transition cursor-pointer shadow-2xs whitespace-nowrap ${pillCls}`}
       >
-        {isWorking ? (
+        {isOnBreak ? (
+          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse shrink-0" />
+        ) : isWorking ? (
           <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
         ) : isCheckedOut ? (
           <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
@@ -197,11 +292,13 @@ export default function TopbarPunchWidget({
         <span className="hidden sm:inline">
           {loading
             ? 'Attendance...'
-            : isWorking
-              ? `Working • ${durationLabel}`
-              : isCheckedOut
-                ? `Done • ${durationLabel}`
-                : 'Punch In'}
+            : isOnBreak
+              ? `On Break • ${breakDurationLabel}`
+              : isWorking
+                ? `Working • ${durationLabel}`
+                : isCheckedOut
+                  ? `Done • ${durationLabel}`
+                  : 'Punch In'}
         </span>
         <ChevronDown size={13} className={`transition-transform ${isOpen ? 'rotate-180' : ''}`} />
       </button>
@@ -236,13 +333,19 @@ export default function TopbarPunchWidget({
             <div className="flex items-center justify-between">
               <span className="text-muted">Last Punch</span>
               <span className="font-semibold text-text tabular-nums">
-                {formatTime(todayRecord?.checkOut || todayRecord?.checkIn)}
+                {formatTime(lastPunchIso)}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-muted">Work Location</span>
               <span className="font-semibold text-text">{todayRecord?.workLocation || workLocation}</span>
             </div>
+            {(breakMinutes > 0 || isOnBreak) && (
+              <div className="flex items-center justify-between">
+                <span className="text-muted">Break Duration</span>
+                <span className="font-semibold text-amber-600 tabular-nums">{breakDurationLabel}</span>
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <span className="text-muted">Net Working Duration</span>
               <span className="font-semibold text-blue-600 tabular-nums">{durationLabel}</span>
@@ -311,16 +414,37 @@ export default function TopbarPunchWidget({
                   <LogIn size={14} />
                   {busy ? 'Punching In...' : 'Punch In'}
                 </button>
-              ) : (
+              ) : isOnBreak ? (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={handlePunchOut}
-                  className="w-full h-9 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  onClick={handleBreakOut}
+                  className="w-full h-9 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
                 >
-                  <LogOut size={14} />
-                  {busy ? 'Punching Out...' : 'Punch Out'}
+                  <Play size={14} />
+                  {busy ? 'Resuming...' : 'Break Out'}
                 </button>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handleBreakIn}
+                    className="h-9 rounded-xl bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  >
+                    <Coffee size={14} />
+                    {busy ? 'Starting...' : 'Break In'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={handlePunchOut}
+                    className="h-9 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                  >
+                    <LogOut size={14} />
+                    {busy ? 'Punching Out...' : 'Punch Out'}
+                  </button>
+                </div>
               )}
             </div>
           )}

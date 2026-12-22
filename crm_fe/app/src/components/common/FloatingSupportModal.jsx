@@ -383,7 +383,9 @@ export function FloatingSupportModal() {
                     Ticket Logged Successfully!
                   </p>
                   <p className="text-[11px] text-muted">
-                    Ticket <span className="font-mono font-bold text-text">#{createdTicket?.ticket_number || createdTicket?.id?.slice(0, 8).toUpperCase()}</span> has been recorded. Our support team has been notified.
+                    Ticket <span className="font-mono font-bold text-text">#{createdTicket?.ticket_number || createdTicket?.id?.slice(0, 8).toUpperCase()}</span> has been recorded.{' '}
+                    {helpdesk.title || 'Our support team'}
+                    {helpdesk.email ? ` (${helpdesk.email})` : ''} has been notified.
                   </p>
                   <div className="flex items-center gap-2 pt-1">
                     <button
