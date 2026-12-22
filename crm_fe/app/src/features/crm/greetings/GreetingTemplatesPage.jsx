@@ -37,6 +37,14 @@ import { formatDisplayDate, formatDisplayDateTime } from '../../../utils/dateUti
 import { Pagination } from '../../../components/ui/Pagination';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
 
+const getLocalTodayStr = () => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
 const AUDIENCE_OPTIONS = [
   { value: 'customer', label: 'Customer' },
   { value: 'employee', label: 'Employee' },
@@ -379,7 +387,11 @@ export default function GreetingTemplatesPage() {
       templates.find((t) => t.greetingType === 'festival' || t.greetingType === 'custom') ||
       templates[0] ||
       null;
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalTodayStr();
+    const initialDate =
+      defaultTpl?.scheduledDate && defaultTpl.scheduledDate >= todayStr
+        ? defaultTpl.scheduledDate
+        : todayStr;
     setCelebrationModal({
       mode: defaultTpl ? 'existing' : 'new',
       templateId: defaultTpl?.id || '',
@@ -387,7 +399,7 @@ export default function GreetingTemplatesPage() {
       audience: defaultTpl?.audience || 'both',
       greetingType: 'festival',
       channel: defaultTpl?.channel || 'email',
-      scheduledDate: defaultTpl?.scheduledDate || todayStr,
+      scheduledDate: initialDate,
       subject: '',
       bodyHtml: '',
       bodyText: '',
@@ -425,6 +437,15 @@ export default function GreetingTemplatesPage() {
       showToast('Scheduled date is required for automatic festival/custom greetings', 'error');
       return;
     }
+    const todayStr = getLocalTodayStr();
+    if (
+      form.scheduledDate &&
+      form.scheduledDate < todayStr &&
+      (editing === 'new' || form.scheduledDate !== editing?.scheduledDate)
+    ) {
+      showToast('Scheduled date cannot be in the past', 'error');
+      return;
+    }
     const payload = {
       ...form,
       scheduledDate: form.scheduledDate || null,
@@ -452,6 +473,11 @@ export default function GreetingTemplatesPage() {
     if (!celebrationModal) return;
     if (!celebrationModal.scheduledDate) {
       showToast('Please select a celebration date', 'error');
+      return;
+    }
+    const todayStr = getLocalTodayStr();
+    if (celebrationModal.scheduledDate < todayStr) {
+      showToast('Celebration date cannot be in the past', 'error');
       return;
     }
     if (celebrationModal.recipientScope === 'selected') {
@@ -513,7 +539,11 @@ export default function GreetingTemplatesPage() {
           accentColor: '#2563eb',
         });
       }
-      showToast('Upcoming celebration date scheduled');
+      showToast(
+        celebrationModal.scheduledDate === todayStr
+          ? 'Celebration scheduled for today — sending greetings in the background'
+          : 'Upcoming celebration date scheduled'
+      );
       setCelebrationModal(null);
       setTab('upcoming');
       await loadAll();
@@ -1144,6 +1174,11 @@ export default function GreetingTemplatesPage() {
                     </label>
                     <input
                       type="date"
+                      min={
+                        editing === 'new' || !editing?.scheduledDate || editing.scheduledDate >= getLocalTodayStr()
+                          ? getLocalTodayStr()
+                          : undefined
+                      }
                       value={form.scheduledDate || ''}
                       onChange={(e) => setForm({ ...form, scheduledDate: e.target.value })}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -1373,12 +1408,18 @@ export default function GreetingTemplatesPage() {
                         value={celebrationModal.templateId}
                         onChange={(e) => {
                           const tpl = templates.find((t) => t.id === e.target.value);
+                          const todayStr = getLocalTodayStr();
                           setCelebrationModal((prev) => ({
                             ...prev,
                             templateId: e.target.value,
                             audience: tpl?.audience || prev.audience,
                             channel: tpl?.channel || prev.channel,
-                            scheduledDate: tpl?.scheduledDate || prev.scheduledDate,
+                            scheduledDate:
+                              tpl?.scheduledDate && tpl.scheduledDate >= todayStr
+                                ? tpl.scheduledDate
+                                : prev.scheduledDate >= todayStr
+                                  ? prev.scheduledDate
+                                  : todayStr,
                             recipientScope: tpl?.recipientScope || 'all',
                             targetUserIds: Array.isArray(tpl?.targetUserIds) ? tpl.targetUserIds : [],
                             targetPartyIds: Array.isArray(tpl?.targetPartyIds) ? tpl.targetPartyIds : [],
@@ -1414,6 +1455,7 @@ export default function GreetingTemplatesPage() {
                     <input
                       type="date"
                       required
+                      min={getLocalTodayStr()}
                       value={celebrationModal.scheduledDate}
                       onChange={(e) => setCelebrationModal((prev) => ({ ...prev, scheduledDate: e.target.value }))}
                       className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"

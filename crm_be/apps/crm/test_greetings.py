@@ -261,3 +261,60 @@ class GreetingTemplateTests(TestCase):
             format="json",
         )
         self.assertEqual(denied.status_code, 403)
+
+    def test_past_scheduled_date_rejected_and_today_dispatches_async(self):
+        from unittest.mock import patch
+
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Bearer {build_tokens(self.employee)['access']}")
+        yesterday = timezone.localdate() - timedelta(days=1)
+        today = timezone.localdate()
+
+        past_res = api.post(
+            "/api/v1/crm/greeting-templates/",
+            {
+                "name": "Past Festival",
+                "audience": "both",
+                "greetingType": "festival",
+                "channel": "email",
+                "triggerMode": "auto_daily",
+                "scheduledDate": yesterday.isoformat(),
+                "subject": "Past",
+                "bodyHtml": "<p>Past</p>",
+                "bodyText": "Past",
+            },
+            format="json",
+        )
+        self.assertEqual(past_res.status_code, 400)
+
+        with patch("threading.Thread") as mock_thread:
+            with self.captureOnCommitCallbacks(execute=True):
+                today_res = api.post(
+                    "/api/v1/crm/greeting-templates/",
+                    {
+                        "name": "Today Celebration",
+                        "audience": "employee",
+                        "greetingType": "festival",
+                        "channel": "email",
+                        "triggerMode": "auto_daily",
+                        "scheduledDate": today.isoformat(),
+                        "recipientScope": "selected",
+                        "targetUserIds": [str(self.employee.id)],
+                        "subject": "Happy Today, {{name}}!",
+                        "bodyHtml": "<p>Cheers {{name}}</p>",
+                        "bodyText": "Cheers {{name}}",
+                    },
+                    format="json",
+                )
+        self.assertEqual(today_res.status_code, 201)
+        mock_thread.assert_called_once()
+        mock_thread.return_value.start.assert_called_once()
+
+        # Verify targeted run_daily_greetings works for today's template
+        summary = run_daily_greetings(
+            target_date=today,
+            client_id=self.client_obj.id,
+            template_id=today_res.data["id"],
+        )
+        self.assertEqual(summary["sent"], 1)
+        self.assertEqual(summary["failed"], 0)

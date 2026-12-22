@@ -4,7 +4,7 @@ import re
 from html import escape as _esc
 
 from django.conf import settings
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import EmailMultiAlternatives, get_connection
 from django.db.models import Q
 from django.utils import timezone
 
@@ -236,6 +236,7 @@ def send_greeting_to_recipient(
     context: dict = None,
     occasion_year: int = None,
     actor=None,
+    connection=None,
 ) -> GreetingLog:
     """Deliver a greeting via configured channel(s) and write a GreetingLog."""
     ctx = dict(context or {})
@@ -258,6 +259,7 @@ def send_greeting_to_recipient(
                     body=rendered["body_text"] or rendered["subject"],
                     from_email=from_email,
                     to=[recipient_email],
+                    connection=connection,
                 )
                 msg.attach_alternative(rendered["body_html"], "text/html")
                 msg.send(fail_silently=False)
@@ -308,7 +310,7 @@ def send_greeting_to_recipient(
     )
 
 
-def run_daily_greetings(target_date=None, client_id=None) -> dict:
+def run_daily_greetings(target_date=None, client_id=None, template_id=None) -> dict:
     """Send automatic daily birthday & anniversary greetings across tenants."""
     today = target_date or timezone.localdate()
     summary = {"date": today.isoformat(), "sent": 0, "failed": 0, "skipped": 0}
@@ -323,155 +325,164 @@ def run_daily_greetings(target_date=None, client_id=None) -> dict:
     )
     if client_id is not None:
         templates = templates.filter(client_id=client_id)
+    if template_id is not None:
+        templates = templates.filter(id=template_id)
 
     for tpl in templates.select_related("client"):
         cid = tpl.client_id
         company_name = get_company_name(cid)
         is_scheduled_occasion = tpl.greeting_type in ("festival", "custom")
-
-        # Employee recipients
-        if tpl.audience in ("employee", "both") and (
-            is_scheduled_occasion or tpl.greeting_type in ("birthday", "work_anniversary")
-        ):
-            users_qs = User.objects.filter(
+        already_sent_ids = set(
+            GreetingLog.objects.filter(
                 client_id=cid,
-                deleted_at__isnull=True,
-                is_active=True,
-                status="Active",
-                greeting_opt_out=False,
-                party__isnull=True,
-            )
-            if tpl.recipient_scope == "selected":
-                target_uids = [uid for uid in (tpl.target_user_ids or []) if uid]
-                users_qs = users_qs.filter(id__in=target_uids) if target_uids else users_qs.none()
-            if tpl.greeting_type == "birthday":
-                users_qs = users_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
-            elif tpl.greeting_type == "work_anniversary":
-                users_qs = users_qs.filter(
-                    joined_date__month=today.month,
-                    joined_date__day=today.day,
-                    joined_date__lt=today,
-                )
+                template=tpl,
+                occasion_year=today.year,
+                status="sent",
+            ).values_list("recipient_id", flat=True)
+        )
+        mail_conn = get_connection(fail_silently=False) if tpl.channel in ("email", "both") else None
 
-            for u in users_qs:
-                if GreetingLog.objects.filter(
+        try:
+            # Employee recipients
+            if tpl.audience in ("employee", "both") and (
+                is_scheduled_occasion or tpl.greeting_type in ("birthday", "work_anniversary")
+            ):
+                users_qs = User.objects.filter(
                     client_id=cid,
-                    template=tpl,
-                    recipient_id=u.id,
-                    occasion_year=today.year,
-                    status="sent",
-                ).exists():
-                    summary["skipped"] += 1
-                    continue
-                years = (today.year - u.joined_date.year) if (tpl.greeting_type == "work_anniversary" and u.joined_date) else ""
-                log = send_greeting_to_recipient(
-                    template=tpl,
-                    client_id=cid,
-                    recipient_type="user",
-                    recipient_id=u.id,
-                    recipient_name=u.name,
-                    recipient_email=u.email,
-                    user_obj=u,
-                    context={
-                        "name": u.name,
-                        "company_name": company_name,
-                        "years": years,
-                        "department": u.department or "the team",
-                    },
-                    occasion_year=today.year,
-                )
-                summary[log.status] = summary.get(log.status, 0) + 1
-
-        # Customer recipients
-        if tpl.audience in ("customer", "both") and (
-            is_scheduled_occasion or tpl.greeting_type in ("birthday", "wedding_anniversary")
-        ):
-            contacts_qs = PartyContact.objects.filter(
-                client_id=cid,
-                deleted_at__isnull=True,
-                greeting_opt_out=False,
-                party__deleted_at__isnull=True,
-                party__status="Active",
-                party__type__in=["Customer", "Both"],
-            ).select_related("party")
-            if tpl.recipient_scope == "selected":
-                target_cids = [cid_val for cid_val in (tpl.target_contact_ids or []) if cid_val]
-                contacts_qs = contacts_qs.filter(id__in=target_cids) if target_cids else contacts_qs.none()
-            if tpl.greeting_type == "birthday":
-                contacts_qs = contacts_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
-            elif tpl.greeting_type == "wedding_anniversary":
-                contacts_qs = contacts_qs.filter(anniversary_date__month=today.month, anniversary_date__day=today.day)
-
-            for contact in contacts_qs:
-                email = contact.email or contact.party.email or ""
-                if not email:
-                    summary["skipped"] += 1
-                    continue
-                if GreetingLog.objects.filter(
-                    client_id=cid,
-                    template=tpl,
-                    recipient_id=contact.id,
-                    occasion_year=today.year,
-                    status="sent",
-                ).exists():
-                    summary["skipped"] += 1
-                    continue
-                years = (
-                    (today.year - contact.anniversary_date.year)
-                    if (tpl.greeting_type == "wedding_anniversary" and contact.anniversary_date)
-                    else ""
-                )
-                log = send_greeting_to_recipient(
-                    template=tpl,
-                    client_id=cid,
-                    recipient_type="party_contact",
-                    recipient_id=contact.id,
-                    recipient_name=contact.name or contact.party.name,
-                    recipient_email=email,
-                    context={
-                        "name": contact.name or contact.party.name,
-                        "company_name": company_name,
-                        "years": years,
-                    },
-                    occasion_year=today.year,
-                )
-                summary[log.status] = summary.get(log.status, 0) + 1
-
-            if tpl.recipient_scope == "selected" and tpl.target_party_ids:
-                target_pids = [pid for pid in (tpl.target_party_ids or []) if pid]
-                parties_qs = Party.objects.filter(
-                    client_id=cid,
-                    id__in=target_pids,
                     deleted_at__isnull=True,
+                    is_active=True,
                     status="Active",
+                    greeting_opt_out=False,
+                    party__isnull=True,
                 )
-                for party in parties_qs:
-                    email = party.email or ""
-                    if not email:
+                if tpl.recipient_scope == "selected":
+                    target_uids = [uid for uid in (tpl.target_user_ids or []) if uid]
+                    users_qs = users_qs.filter(id__in=target_uids) if target_uids else users_qs.none()
+                if tpl.greeting_type == "birthday":
+                    users_qs = users_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
+                elif tpl.greeting_type == "work_anniversary":
+                    users_qs = users_qs.filter(
+                        joined_date__month=today.month,
+                        joined_date__day=today.day,
+                        joined_date__lt=today,
+                    )
+
+                for u in users_qs:
+                    if u.id in already_sent_ids:
                         summary["skipped"] += 1
                         continue
-                    if GreetingLog.objects.filter(
-                        client_id=cid,
-                        template=tpl,
-                        recipient_id=party.id,
-                        occasion_year=today.year,
-                        status="sent",
-                    ).exists():
-                        summary["skipped"] += 1
-                        continue
+                    years = (today.year - u.joined_date.year) if (tpl.greeting_type == "work_anniversary" and u.joined_date) else ""
                     log = send_greeting_to_recipient(
                         template=tpl,
                         client_id=cid,
-                        recipient_type="party",
-                        recipient_id=party.id,
-                        recipient_name=party.name,
-                        recipient_email=email,
+                        recipient_type="user",
+                        recipient_id=u.id,
+                        recipient_name=u.name,
+                        recipient_email=u.email,
+                        user_obj=u,
                         context={
-                            "name": party.name,
+                            "name": u.name,
                             "company_name": company_name,
+                            "years": years,
+                            "department": u.department or "the team",
                         },
                         occasion_year=today.year,
+                        connection=mail_conn,
                     )
+                    if log.status == "sent":
+                        already_sent_ids.add(u.id)
                     summary[log.status] = summary.get(log.status, 0) + 1
+
+            # Customer recipients
+            if tpl.audience in ("customer", "both") and (
+                is_scheduled_occasion or tpl.greeting_type in ("birthday", "wedding_anniversary")
+            ):
+                contacts_qs = PartyContact.objects.filter(
+                    client_id=cid,
+                    deleted_at__isnull=True,
+                    greeting_opt_out=False,
+                    party__deleted_at__isnull=True,
+                    party__status="Active",
+                    party__type__in=["Customer", "Both"],
+                ).select_related("party")
+                if tpl.recipient_scope == "selected":
+                    target_cids = [cid_val for cid_val in (tpl.target_contact_ids or []) if cid_val]
+                    contacts_qs = contacts_qs.filter(id__in=target_cids) if target_cids else contacts_qs.none()
+                if tpl.greeting_type == "birthday":
+                    contacts_qs = contacts_qs.filter(date_of_birth__month=today.month, date_of_birth__day=today.day)
+                elif tpl.greeting_type == "wedding_anniversary":
+                    contacts_qs = contacts_qs.filter(anniversary_date__month=today.month, anniversary_date__day=today.day)
+
+                for contact in contacts_qs:
+                    email = contact.email or contact.party.email or ""
+                    if not email:
+                        summary["skipped"] += 1
+                        continue
+                    if contact.id in already_sent_ids:
+                        summary["skipped"] += 1
+                        continue
+                    years = (
+                        (today.year - contact.anniversary_date.year)
+                        if (tpl.greeting_type == "wedding_anniversary" and contact.anniversary_date)
+                        else ""
+                    )
+                    log = send_greeting_to_recipient(
+                        template=tpl,
+                        client_id=cid,
+                        recipient_type="party_contact",
+                        recipient_id=contact.id,
+                        recipient_name=contact.name or contact.party.name,
+                        recipient_email=email,
+                        context={
+                            "name": contact.name or contact.party.name,
+                            "company_name": company_name,
+                            "years": years,
+                        },
+                        occasion_year=today.year,
+                        connection=mail_conn,
+                    )
+                    if log.status == "sent":
+                        already_sent_ids.add(contact.id)
+                    summary[log.status] = summary.get(log.status, 0) + 1
+
+                if tpl.recipient_scope == "selected" and tpl.target_party_ids:
+                    target_pids = [pid for pid in (tpl.target_party_ids or []) if pid]
+                    parties_qs = Party.objects.filter(
+                        client_id=cid,
+                        id__in=target_pids,
+                        deleted_at__isnull=True,
+                        status="Active",
+                    )
+                    for party in parties_qs:
+                        email = party.email or ""
+                        if not email:
+                            summary["skipped"] += 1
+                            continue
+                        if party.id in already_sent_ids:
+                            summary["skipped"] += 1
+                            continue
+                        log = send_greeting_to_recipient(
+                            template=tpl,
+                            client_id=cid,
+                            recipient_type="party",
+                            recipient_id=party.id,
+                            recipient_name=party.name,
+                            recipient_email=email,
+                            context={
+                                "name": party.name,
+                                "company_name": company_name,
+                            },
+                            occasion_year=today.year,
+                            connection=mail_conn,
+                        )
+                        if log.status == "sent":
+                            already_sent_ids.add(party.id)
+                        summary[log.status] = summary.get(log.status, 0) + 1
+        finally:
+            if mail_conn is not None:
+                try:
+                    mail_conn.close()
+                except Exception:
+                    pass
 
     return summary

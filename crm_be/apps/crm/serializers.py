@@ -1483,6 +1483,11 @@ class GreetingTemplateSerializer(BaseModelSerializer):
         ]
         read_only_fields = ["is_default", "created_at", "updated_at"]
 
+    def validate_scheduled_date(self, value):
+        if value is not None and value < timezone.localdate():
+            raise serializers.ValidationError("Celebration date cannot be in the past.")
+        return value
+
 
 class GreetingLogSerializer(BaseModelSerializer):
     """Audit log row for sent/failed greetings."""

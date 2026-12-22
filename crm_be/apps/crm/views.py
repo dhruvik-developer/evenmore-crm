@@ -3268,7 +3268,35 @@ class GreetingTemplateViewSet(TenantModelViewSet):
             and instance.greeting_type in ("festival", "custom")
             and instance.scheduled_date == today
         ):
-            greetings.run_daily_greetings(target_date=today, client_id=instance.client_id)
+            import logging
+            import threading
+            from django.db import close_old_connections
+
+            client_id = instance.client_id
+            template_id = instance.id
+
+            def _run_bg():
+                close_old_connections()
+                try:
+                    greetings.run_daily_greetings(
+                        target_date=today,
+                        client_id=client_id,
+                        template_id=template_id,
+                    )
+                except Exception:
+                    logging.getLogger(__name__).exception(
+                        "Background greeting dispatch failed for template %s", template_id
+                    )
+                finally:
+                    close_old_connections()
+
+            transaction.on_commit(
+                lambda: threading.Thread(
+                    target=_run_bg,
+                    name=f"greeting-dispatch-{template_id}",
+                    daemon=True,
+                ).start()
+            )
 
     def perform_create(self, serializer):
         super().perform_create(serializer)
