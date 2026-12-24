@@ -19,3 +19,7 @@ desktop.ini
 SAAS_MULTITENANT_GUIDE.md
 IMPLEMENTATION_PLAN.md
 mdfile/
+nginx/
+.agents/
+.swarm/
+superpowers/
