@@ -20,6 +20,7 @@ export default function RouteAccessGuard({ children }) {
   const navigate = useNavigate();
   const permissions = useAppStore((s) => s.permissions) || [];
   const planFeatures = useAppStore((s) => s.planFeatures);
+  const allowedIntegrations = useAppStore((s) => s.allowedIntegrations);
   const currentUser = useAppStore((s) => s.currentUser);
   const isCustomer = Boolean(
     currentUser?.isCustomer ||
@@ -28,7 +29,7 @@ export default function RouteAccessGuard({ children }) {
   );
   const customerOk = !isCustomer || CUSTOMER_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
-  if (customerOk && canOpenPath(pathname, permissions, currentUser, planFeatures)) return children;
+  if (customerOk && canOpenPath(pathname, permissions, currentUser, planFeatures, allowedIntegrations)) return children;
 
   const roleName = currentUser?.role?.name || currentUser?.role || '';
   const planBlocked = !isFeatureEnabled(pathname, planFeatures);

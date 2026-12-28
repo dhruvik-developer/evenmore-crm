@@ -328,12 +328,21 @@ def process_lead_event(event_id: str) -> bool:
     7. Mark 'processed', link lead_id.
     8. Error handling with retry backoff.
     """
-    try:
-        event = LeadWebhookEvent.objects.select_related("integration", "integration__client").get(id=event_id)
-    except LeadWebhookEvent.DoesNotExist:
-        logger.error("LeadWebhookEvent %s not found for processing", event_id)
-        return False
+    from apps.core.tenancy import bypass_rls_context, tenant_context
 
+    with bypass_rls_context():
+        try:
+            event = LeadWebhookEvent.objects.select_related("integration", "integration__client").get(id=event_id)
+        except LeadWebhookEvent.DoesNotExist:
+            logger.error("LeadWebhookEvent %s not found for processing", event_id)
+            return False
+
+    ctx = tenant_context(event.client_id) if event.client_id else bypass_rls_context()
+    with ctx:
+        return _process_lead_event_with_context(event)
+
+
+def _process_lead_event_with_context(event) -> bool:
     if event.status in ("processed", "duplicate"):
         logger.info("LeadWebhookEvent %s already finished with status=%s", event_id, event.status)
         return True

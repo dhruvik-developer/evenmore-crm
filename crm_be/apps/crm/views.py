@@ -2237,14 +2237,14 @@ class ContractViewSet(TenantModelViewSet):
         payload = {
             "dealId": str(original.deal_id) if original.deal_id else None,
             "customerId": str(original.party_id) if original.party_id else None,
-            "customer": original.customer_name,
-            "contractType": original.contract_type,
-            "amount": amount,
-            "startDate": start_date,
-            "endDate": end_date,
+            "customer_name": original.customer_name,
+            "contract_type": original.contract_type,
+            "value": amount,
+            "start_date": start_date,
+            "end_date": end_date,
             "description": original.description,
             "terms": original.terms,
-            "template": original.template,
+            "template_key": original.template_key,
             "status": "Active",
         }
         serializer = self.get_serializer(data=payload)
@@ -3031,6 +3031,10 @@ class CrmReportView(APIView):
 
         leads = Lead.objects.filter(client_id=client_id, deleted_at__isnull=True)
         deals = Deal.objects.filter(client_id=client_id, deleted_at__isnull=True)
+        if not access.sees_all(request.user):
+            visible_leads = access.lead_ids(request.user)
+            leads = leads.filter(pk__in=visible_leads)
+            deals = deals.filter(pk__in=access.deal_ids(request.user, leads=visible_leads))
         if date_from:
             leads = leads.filter(created_on__gte=date_from)
             deals = deals.filter(created_at__gte=date_from)

@@ -315,23 +315,34 @@ def send_greeting_to_recipient(
 
 def run_daily_greetings(target_date=None, client_id=None, template_id=None) -> dict:
     """Send automatic daily birthday & anniversary greetings across tenants."""
+    from apps.core.tenancy import bypass_rls_context, tenant_context
+
     today = target_date or timezone.localdate()
     summary = {"date": today.isoformat(), "sent": 0, "failed": 0, "skipped": 0}
 
-    templates = GreetingTemplate.objects.filter(
-        deleted_at__isnull=True,
-        is_active=True,
-        trigger_mode="auto_daily",
-    ).filter(
-        Q(greeting_type__in=["birthday", "work_anniversary", "wedding_anniversary"])
-        | Q(greeting_type__in=["festival", "custom"], scheduled_date=today)
-    )
-    if client_id is not None:
-        templates = templates.filter(client_id=client_id)
-    if template_id is not None:
-        templates = templates.filter(id=template_id)
+    with bypass_rls_context():
+        templates_qs = GreetingTemplate.objects.filter(
+            deleted_at__isnull=True,
+            is_active=True,
+            trigger_mode="auto_daily",
+        ).filter(
+            Q(greeting_type__in=["birthday", "work_anniversary", "wedding_anniversary"])
+            | Q(greeting_type__in=["festival", "custom"], scheduled_date=today)
+        )
+        if client_id is not None:
+            templates_qs = templates_qs.filter(client_id=client_id)
+        if template_id is not None:
+            templates_qs = templates_qs.filter(id=template_id)
+        templates = list(templates_qs.select_related("client"))
 
-    for tpl in templates.select_related("client"):
+    for tpl in templates:
+        with tenant_context(tpl.client_id):
+            _run_daily_greeting_template(tpl, today, summary)
+
+    return summary
+
+
+def _run_daily_greeting_template(tpl, today, summary):
         cid = tpl.client_id
         company_name = get_company_name(cid)
         is_scheduled_occasion = tpl.greeting_type in ("festival", "custom")
@@ -487,5 +498,3 @@ def run_daily_greetings(target_date=None, client_id=None, template_id=None) -> d
                     mail_conn.close()
                 except Exception:
                     pass
-
-    return summary

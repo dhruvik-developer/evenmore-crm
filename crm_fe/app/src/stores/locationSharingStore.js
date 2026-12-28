@@ -5,6 +5,7 @@ const PING_INTERVAL_MS = 15000;
 
 let watchId = null;
 let lastSentAt = 0;
+let sessionGeneration = 0;
 
 function clearGeoWatch() {
   if (watchId != null && typeof navigator !== 'undefined' && navigator.geolocation) {
@@ -30,6 +31,7 @@ export const useLocationSharingStore = create((set, get) => ({
       return;
     }
 
+    const myGen = ++sessionGeneration;
     set({ isLocating: true });
 
     const submitPosition = async (pos, { silent = false } = {}) => {
@@ -72,7 +74,9 @@ export const useLocationSharingStore = create((set, get) => ({
     };
 
     const onInitialSuccess = async (pos, highAccuracy) => {
+      if (myGen !== sessionGeneration) return;
       const ok = await submitPosition(pos, { silent: false });
+      if (myGen !== sessionGeneration) return;
       set({ isLocating: false });
       if (ok) {
         startWatch(highAccuracy);
@@ -82,10 +86,12 @@ export const useLocationSharingStore = create((set, get) => ({
     navigator.geolocation.getCurrentPosition(
       (pos) => onInitialSuccess(pos, true),
       (err) => {
+        if (myGen !== sessionGeneration) return;
         if (err && (err.code === err.TIMEOUT || err.code === err.POSITION_UNAVAILABLE)) {
           navigator.geolocation.getCurrentPosition(
             (pos) => onInitialSuccess(pos, false),
             (fallbackErr) => {
+              if (myGen !== sessionGeneration) return;
               set({ isLocating: false });
               onError?.(fallbackErr?.message || 'Unable to access browser location.');
             },
@@ -101,6 +107,7 @@ export const useLocationSharingStore = create((set, get) => ({
   },
 
   async stop({ onPingSaved, skipFinalPing = false } = {}) {
+    sessionGeneration += 1;
     const uid = get().sharingUserId;
     clearGeoWatch();
     set({ isSharing: false, isLocating: false, sharingUserId: null });

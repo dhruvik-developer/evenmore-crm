@@ -110,10 +110,7 @@ def tenant_context(client_id, *, push_to_db=True, is_local=None):
     try:
         yield client_id
     finally:
-        if previous is None:
-            clear_current_client_id(push_to_db=push_to_db)
-        else:
-            set_current_client_id(previous, push_to_db=push_to_db, is_local=is_local)
+        set_current_client_id(previous, push_to_db=push_to_db, is_local=is_local)
 
 
 @contextmanager

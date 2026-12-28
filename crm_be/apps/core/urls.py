@@ -25,6 +25,7 @@ settings_urlpatterns = [
         name="settings-company-profile",
     ),
     path("backup/", views_settings.BackupView.as_view(), name="settings-backup"),
+    path("restore/", views_settings.RestoreView.as_view(), name="settings-restore"),
     path(
         "reset-demo-data/",
         views_settings.ResetDemoDataView.as_view(),

@@ -161,18 +161,33 @@ def validate_webhook_url(url: str):
         raise serializers.ValidationError("Webhook target URL must contain a valid host.")
     if hostname.lower() in ("localhost", "127.0.0.1", "0.0.0.0", "::1"):
         raise serializers.ValidationError("Webhook target URL cannot point to localhost.")
+    def _is_blocked_ip(ip_obj):
+        return (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_unspecified
+            or ip_obj.is_multicast
+        )
+
     try:
         ip = ipaddress.ip_address(hostname)
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+        if _is_blocked_ip(ip):
             raise serializers.ValidationError("Webhook target URL cannot point to local or private IP addresses.")
     except ValueError:
         try:
-            ip_str = socket.gethostbyname(hostname)
-            ip = ipaddress.ip_address(ip_str)
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
-                raise serializers.ValidationError("Webhook target URL resolves to an internal/private address.")
+            infos = socket.getaddrinfo(hostname, None)
         except (socket.gaierror, socket.herror):
-            pass
+            raise serializers.ValidationError("Webhook target URL hostname could not be resolved.")
+        for info in infos:
+            ip_str = info[4][0]
+            try:
+                ip = ipaddress.ip_address(ip_str)
+            except ValueError:
+                continue
+            if _is_blocked_ip(ip):
+                raise serializers.ValidationError("Webhook target URL resolves to an internal/private address.")
 
 
 class WebhookEndpointSerializer(BaseModelSerializer):

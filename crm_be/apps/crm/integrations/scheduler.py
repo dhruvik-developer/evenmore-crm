@@ -47,20 +47,23 @@ def run_scheduled_sync_cycle() -> int:
 
     Returns the number of integrations synced successfully.
     """
+    from apps.core.tenancy import bypass_rls_context, tenant_context
+
     close_old_connections()
     synced = 0
     try:
-        integrations = (
-            LeadSourceIntegration.objects.filter(
-                is_active=True,
-                deleted_at__isnull=True,
-                provider__in=POLLING_PROVIDER_KEYS,
-                client__deleted_at__isnull=True,
-                client__status="Active",
+        with bypass_rls_context():
+            integrations = list(
+                LeadSourceIntegration.objects.filter(
+                    is_active=True,
+                    deleted_at__isnull=True,
+                    provider__in=POLLING_PROVIDER_KEYS,
+                    client__deleted_at__isnull=True,
+                    client__status="Active",
+                )
+                .select_related("client")
+                .order_by("last_synced_at")
             )
-            .select_related("client")
-            .order_by("last_synced_at")
-        )
 
         for integration in integrations:
             allowed, _ = is_integration_allowed_for_client(
@@ -71,7 +74,8 @@ def run_scheduled_sync_cycle() -> int:
 
             since = integration.last_synced_at or (timezone.now() - timedelta(days=1))
             try:
-                stats = sync_integration_leads(integration, since=since)
+                with tenant_context(integration.client_id):
+                    stats = sync_integration_leads(integration, since=since)
                 synced += 1
                 if stats.get("ingested"):
                     logger.info(

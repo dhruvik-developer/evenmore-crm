@@ -255,7 +255,8 @@ class ResetDemoDataView(APIView):
                 "Only an administrator can reset workspace data.", code="ADMIN_ONLY"
             )
 
-        client = user.client
+        from apps.accounts.models import Client
+        client = Client.objects.filter(pk=request.client_id).first() or user.client
         from .tenant_setup import bootstrap_configuration, clear_business_data
 
         deleted = clear_business_data(client)

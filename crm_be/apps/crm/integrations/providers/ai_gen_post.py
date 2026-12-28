@@ -74,18 +74,30 @@ class AiGenPostLeadSourceProvider(LeadSourceProvider):
             logger.warning("Ai_gen_post webhook timestamp outside replay window")
             return False
 
-        integration = LeadSourceIntegration.objects.filter(
-            provider=self.key,
-            external_account_id=external_account_id,
-            is_active=True,
-            deleted_at__isnull=True,
-        ).first()
-        if not integration:
+        from apps.core.tenancy import bypass_rls_context
+
+        with bypass_rls_context():
+            matches = list(
+                LeadSourceIntegration.objects.filter(
+                    provider=self.key,
+                    external_account_id=external_account_id,
+                    is_active=True,
+                    deleted_at__isnull=True,
+                )[:2]
+            )
+        if not matches:
             logger.warning(
                 "Ai_gen_post webhook no active integration for external_account_id=%s",
                 external_account_id,
             )
             return False
+        if len(matches) > 1:
+            logger.warning(
+                "Ai_gen_post webhook ambiguous active integrations for external_account_id=%s",
+                external_account_id,
+            )
+            return False
+        integration = matches[0]
 
         creds = decrypt_credentials(integration.encrypted_credentials)
         secret = str(creds.get("webhook_secret") or "")
@@ -97,7 +109,10 @@ class AiGenPostLeadSourceProvider(LeadSourceProvider):
 
         expected = compute_webhook_signature(secret, timestamp_str, request.body or b"")
         provided = signature[7:] if signature.startswith("sha256=") else signature
-        return hmac.compare_digest(expected, provided)
+        if hmac.compare_digest(expected, provided):
+            request._resolved_integration = integration
+            return True
+        return False
 
     def parse_events(self, request: HttpRequest) -> List[InboundLeadEvent]:
         try:

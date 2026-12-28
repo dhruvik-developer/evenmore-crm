@@ -122,7 +122,7 @@ def allocate_number(client, series_key, on_date=None, unique_in=None):
 
     client_id = getattr(client, "id", client)
     if client_id is None:
-        from .utils import get_current_client_id
+        from .tenancy import get_current_client_id
         client_id = get_current_client_id()
     prefix, reset_policy, pad_width, separator = SERIES_DEFAULTS.get(
         series_key, (series_key, "fy", 4, "-")

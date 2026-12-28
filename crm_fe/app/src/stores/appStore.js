@@ -163,34 +163,22 @@ const useAppStoreBase = create((set) => ({
       const granted = state.permissions || [];
       const planFeatures = state.planFeatures;
       const holds = (codes) => codes.some((code) => granted.includes(code));
-      const staff = holds(["view_staff"]);
       const attendanceEnabled = hasPlanFeature("hrms_attendance", planFeatures);
       const leaveEnabled = hasPlanFeature("hrms_leave", planFeatures);
       const leave = leaveEnabled && holds(["apply_leave", "approve_leave"]);
+      // Backend /api/v1/hrms/ only exposes attendance, leave, leave/types, and leave/balances.
       const keys = [
-        staff && "employees",
-        staff && "candidates",
         attendanceEnabled && holds(["view_team_attendance"]) && "attendance",
         leave && "leaves",
-        leave && "leaveEncashments",
-        leave && "compOffs",
       ].filter(Boolean);
-      const employeesPull = nextPull("employees");
-      const [core, balances, settings] = await Promise.all([
+      const [core, balances] = await Promise.all([
         keys.length ? hrmsSync.pullMany(keys) : {},
         leave ? hrmsApi.pullLeaveBalances() : null,
-        staff ? hrmsApi.pullHrmsSettings() : null,
       ]);
       set((s) => ({
-        employees: (employeesPull === pullGeneration.employees ? core.employees : null) ?? s.employees,
         leaves: core.leaves ?? s.leaves,
         attendance: core.attendance ?? s.attendance,
-        candidates: core.candidates ?? s.candidates,
-        encashments: core.leaveEncashments ?? s.encashments,
-        compOffCredits: core.compOffs ?? s.compOffCredits,
         carriedForwardLeaves: balances?.carriedForward || s.carriedForwardLeaves,
-        sandwichRuleEnabled: settings?.sandwichRuleEnabled ?? s.sandwichRuleEnabled,
-        maxCarryForwardDays: settings?.maxCarryForwardDays ?? s.maxCarryForwardDays,
         hrmsStatus: { loading: false, loaded: true, error: null },
       }));
       return true;

@@ -104,7 +104,14 @@ export function clearNotificationFeed() {
   feed = [];
   try {
     if (typeof window !== 'undefined') {
-      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX);
+      const toRemove = [];
+      for (let i = 0; i < localStorage.length; i += 1) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(LOCAL_STORAGE_KEY_PREFIX)) {
+          toRemove.push(k);
+        }
+      }
+      toRemove.forEach((k) => localStorage.removeItem(k));
     }
   } catch {}
   signalUpdate();

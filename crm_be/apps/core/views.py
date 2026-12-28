@@ -70,6 +70,12 @@ class UploadUrlView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
+        if is_portal_customer(request.user) and data["scope"] in FileDownloadView.PUBLIC_SCOPES:
+            raise PermissionDenied(
+                "Customer portal accounts cannot upload public asset files.",
+                code="PUBLIC_UPLOAD_FORBIDDEN",
+            )
+
         content_type, size = file_service.validate_upload_request(
             file_name=data["fileName"],
             content_type=data.get("contentType"),
@@ -634,6 +640,7 @@ PROTECTED_SETTING_KEYS = frozenset({
     "accounts.expenses",       # purchase general-expense settings
     "purchase.payment_modes",  # purchase payment modes
     "test_tenant",             # seed_test_tenant's wipe-allowed marker
+    "test_tenant_password",    # seed_test_tenant's shared test password
 })
 
 

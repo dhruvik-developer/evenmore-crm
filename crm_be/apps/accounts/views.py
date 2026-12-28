@@ -370,6 +370,10 @@ class TestAccountsView(APIView):
             raise NotFound("Not available.")
         from apps.core.models import Setting
         from apps.core.tenancy import tenant_context
+        try:
+            from apps.hrms import user_link
+        except ImportError:
+            user_link = None
 
         tenants = []
         for client in Client.objects.filter(slug__endswith="-test").order_by("slug"):
@@ -393,8 +397,11 @@ class TestAccountsView(APIView):
                             "role": u.role.name if u.role_id else "",
                             "roleCode": u.role.code if u.role_id else "",
                             "designation": (
-                                u.employee.designation.name
-                                if getattr(u, "employee", None) and u.employee.designation_id else ""
+                                _emp.designation.name
+                                if user_link is not None
+                                and (_emp := (user_link.linked_employee(u) if u.employee_id else None))
+                                and _emp.designation_id
+                                else ""
                             ),
                         }
                         for u in users
@@ -526,9 +533,11 @@ class ChangePasswordView(APIView):
         request.user.set_password(serializer.validated_data["newPassword"])
         request.user.save(update_fields=["password"])
         # Every other session is signed out; the current one keeps working.
-        UserSession.objects.filter(user=request.user, revoked_at__isnull=True).exclude(
-            pk=getattr(request.user, "session_id", None) or ""
-        ).update(revoked_at=timezone.now(), revoked_reason="password_changed")
+        qs = UserSession.objects.filter(user=request.user, revoked_at__isnull=True)
+        current_sid = getattr(request.user, "session_id", None)
+        if current_sid:
+            qs = qs.exclude(pk=current_sid)
+        qs.update(revoked_at=timezone.now(), revoked_reason="password_changed")
         record_audit(
             client=request.client_id,
             actor=request.user,
@@ -1134,8 +1143,8 @@ class UserViewSet(TenantModelViewSet):
         wants_record = self.request.data.get("createEmployee", True) not in (False, "false", "0", 0)
         if created and wants_record and not user.is_customer:
             employee = user_link.create_employee_for(user, actor=self.request.user)
-            user.employee = employee
-            user.save(update_fields=["employee", "updated_at"])
+            user.employee_id = employee.id
+            user.save(update_fields=["employee_id", "updated_at"])
             self.write_audit(
                 "provision_employee", user,
                 description=f"Employee record {employee.employee_code} created",

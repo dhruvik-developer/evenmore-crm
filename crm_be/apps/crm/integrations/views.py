@@ -177,7 +177,8 @@ class AiGenPostConnectView(APIView):
         encrypted = encrypt_credentials({"webhook_secret": webhook_secret})
 
         client_id = request.client_id
-        with tenant_context(client_id):
+        with tenant_context(client_id), transaction.atomic():
+            ensure_account_not_claimed("ai_gen_post", company_id, client_id)
             integration = LeadSourceIntegration.objects.filter(
                 client_id=client_id,
                 provider="ai_gen_post",

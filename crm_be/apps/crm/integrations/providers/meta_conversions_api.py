@@ -145,7 +145,8 @@ def build_capi_event_payload(
         # Meta lead_id (15-17 digits) must NOT be hashed.
         user_data["lead_id"] = ext_id
 
-    event_id = f"capi_{lead.id}_{event_name}_{stage_id or '0'}"
+    import uuid
+    event_id = f"capi_{lead.id}_{event_name}_{stage_id or '0'}_{uuid.uuid4().hex[:8]}"
     event_obj: Dict[str, Any] = {
         "event_name": event_name,
         "event_time": int(time.time()),
@@ -264,9 +265,11 @@ def dispatch_capi_on_stage_change(lead: Any, stage: Any) -> None:
                 )
             else:
                 def _run_capi(i=integ, l=lead, ev=str(event_name), sid=str(stage.id), tc=test_code):
+                    from apps.core.tenancy import tenant_context
                     close_old_connections()
                     try:
-                        send_capi_event(i, l, event_name=ev, stage_id=sid, test_event_code=tc)
+                        with tenant_context(i.client_id):
+                            send_capi_event(i, l, event_name=ev, stage_id=sid, test_event_code=tc)
                     except Exception:
                         logger.exception("Async Meta CAPI send failed for lead %s", getattr(l, "id", ""))
                     finally:

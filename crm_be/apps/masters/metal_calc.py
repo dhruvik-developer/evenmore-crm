@@ -60,8 +60,12 @@ def resolve_density(material_or_grade=None, explicit_density=None):
         return DEFAULT_DENSITY
 
     lookup = str(material_or_grade).strip().upper()
-    for key, val in DENSITIES.items():
-        if key in lookup:
+    if lookup in DENSITIES:
+        return DENSITIES[lookup]
+
+    import re
+    for key, val in sorted(DENSITIES.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if re.search(rf"(?<![A-Z0-9]){re.escape(key)}(?![A-Z0-9])", lookup):
             return val
     return DEFAULT_DENSITY
 

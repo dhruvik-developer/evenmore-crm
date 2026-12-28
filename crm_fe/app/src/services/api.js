@@ -105,6 +105,7 @@ export async function attemptTokenRefresh() {
   const refresh = getRefreshToken();
   if (!refresh) {
     const err = new Error('No refresh token available');
+    err.status = 401;
     return Promise.reject(err);
   }
 

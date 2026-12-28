@@ -74,8 +74,8 @@ class Command(BaseCommand):
             linked.append((user, employee))
             if not dry:
                 with transaction.atomic():
-                    user.employee = employee
-                    user.save(update_fields=["employee", "updated_at"])
+                    user.employee_id = employee.id
+                    user.save(update_fields=["employee_id", "updated_at"])
                     user_link.reconcile(user, employee)
 
         no_login = [e for e in employees if e.pk not in held]

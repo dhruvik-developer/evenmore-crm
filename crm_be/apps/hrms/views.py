@@ -624,9 +624,19 @@ class LeaveRequestViewSet(TenantModelViewSet):
             days = Decimal("0.50")
             to_date = from_date
         else:
-            days = serializer.validated_data.get("days")
-            if not days or days <= 0:
-                days = Decimal(str((to_date - from_date).days + 1))
+            if to_date < from_date:
+                raise ValidationFailed("End date cannot be earlier than start date.")
+            max_days = Decimal(str((to_date - from_date).days + 1))
+            provided_days = serializer.validated_data.get("days")
+            if provided_days is None:
+                days = max_days
+            elif provided_days < Decimal("0.50") or provided_days > max_days:
+                raise ValidationFailed(
+                    f"Leave days must be between 0.50 and {max_days}.",
+                    field_errors={"days": [f"Must be between 0.50 and {max_days}."]},
+                )
+            else:
+                days = provided_days
 
         with transaction.atomic():
             instance = serializer.save(
@@ -644,12 +654,47 @@ class LeaveRequestViewSet(TenantModelViewSet):
         instance = serializer.instance
         if instance.status != "Pending":
             raise ValidationFailed(f"Cannot edit a {instance.status.lower()} leave request.")
-        super().perform_update(serializer)
+
+        new_user = serializer.validated_data.get("user", instance.user)
+        if new_user.id != instance.user_id and not has_permission(self.request.user, "approve_leave"):
+            raise PermissionDenied("Only leave approvers can reassign a leave request.")
+
+        from_date = serializer.validated_data.get("from_date", instance.from_date)
+        to_date = serializer.validated_data.get("to_date", instance.to_date)
+        is_half_day = serializer.validated_data.get("is_half_day", instance.is_half_day)
+        if is_half_day:
+            days = Decimal("0.50")
+            to_date = from_date
+        else:
+            if to_date < from_date:
+                raise ValidationFailed("End date cannot be earlier than start date.")
+            max_days = Decimal(str((to_date - from_date).days + 1))
+            if "days" in serializer.validated_data:
+                provided_days = serializer.validated_data["days"]
+                if provided_days is None or provided_days < Decimal("0.50") or provided_days > max_days:
+                    raise ValidationFailed(
+                        f"Leave days must be between 0.50 and {max_days}.",
+                        field_errors={"days": [f"Must be between 0.50 and {max_days}."]},
+                    )
+                days = provided_days
+            else:
+                days = max_days
+
+        with transaction.atomic():
+            sync_balance_on_transition(instance, "Pending", "Cancelled")
+            updated = serializer.save(
+                to_date=to_date,
+                days=days,
+                updated_by=self.request.user,
+            )
+            sync_balance_on_transition(updated, None, "Pending")
 
     def perform_destroy(self, instance):
         if instance.status != "Pending":
             raise ValidationFailed(f"Cannot delete a {instance.status.lower()} leave request.")
-        super().perform_destroy(instance)
+        with transaction.atomic():
+            sync_balance_on_transition(instance, "Pending", "Cancelled")
+            super().perform_destroy(instance)
 
     @action(detail=True, methods=["post"], url_path="approve")
     def approve(self, request, pk=None):

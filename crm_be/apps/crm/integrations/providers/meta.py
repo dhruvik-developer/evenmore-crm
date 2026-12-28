@@ -74,32 +74,66 @@ class MetaLeadSourceProvider(LeadSourceProvider):
         received_hash = signature_header[7:].strip()
         raw_body = getattr(request, "body", b"")
 
-        secrets_to_try = []
         app_secret = getattr(settings, "META_APP_SECRET", "") or ""
         if app_secret:
-            secrets_to_try.append(app_secret)
-        else:
-            from apps.crm.models import LeadSourceIntegration
-            for row in LeadSourceIntegration.objects.filter(
-                provider=self.key, is_active=True, deleted_at__isnull=True
-            ).only("encrypted_credentials"):
-                creds = decrypt_credentials(row.encrypted_credentials)
-                tenant_secret = creds.get("app_secret")
-                if tenant_secret:
-                    secrets_to_try.append(str(tenant_secret))
-
-        if not secrets_to_try:
-            logger.error("META_APP_SECRET is not configured in settings or tenant credentials.")
-            return False
-
-        for secret in secrets_to_try:
             computed_hash = hmac.new(
-                secret.encode("utf-8"),
+                app_secret.encode("utf-8"),
                 raw_body,
                 hashlib.sha256,
             ).hexdigest()
             if hmac.compare_digest(computed_hash, received_hash):
                 return True
+            logger.warning("Meta webhook signature mismatch.")
+            return False
+
+        # Per-tenant app secrets: match against the integration owning the payload's
+        # page_id so one tenant cannot forge a webhook for another tenant's page.
+        from apps.core.tenancy import bypass_rls_context
+        from apps.crm.models import LeadSourceIntegration
+
+        page_ids = set()
+        try:
+            payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            if isinstance(payload, dict):
+                for entry in payload.get("entry") or []:
+                    if isinstance(entry, dict) and entry.get("id"):
+                        page_ids.add(str(entry["id"]).strip())
+        except Exception:
+            page_ids = set()
+
+        with bypass_rls_context():
+            qs = LeadSourceIntegration.objects.filter(
+                provider=self.key, is_active=True, deleted_at__isnull=True
+            ).only("id", "client_id", "external_account_id", "encrypted_credentials")
+            if page_ids:
+                qs = qs.filter(external_account_id__in=page_ids)
+            rows = list(qs)
+
+        if not rows:
+            logger.error("META_APP_SECRET is not configured in settings or tenant credentials.")
+            return False
+
+        matched = []
+        for row in rows:
+            creds = decrypt_credentials(row.encrypted_credentials)
+            tenant_secret = creds.get("app_secret")
+            if not tenant_secret:
+                continue
+            computed_hash = hmac.new(
+                str(tenant_secret).encode("utf-8"),
+                raw_body,
+                hashlib.sha256,
+            ).hexdigest()
+            if hmac.compare_digest(computed_hash, received_hash):
+                matched.append(row)
+
+        if len(matched) == 1:
+            request._resolved_integration = matched[0]
+            return True
+        if len(matched) > 1:
+            # Refuse ambiguous cross-tenant secret match without a unique page match.
+            logger.warning("Meta webhook signature matched multiple tenants; rejecting.")
+            return False
 
         logger.warning("Meta webhook signature mismatch.")
         return False
