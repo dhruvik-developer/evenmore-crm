@@ -17,6 +17,7 @@ import {
 import superadminService from '../../services/superadminService';
 import { PageHeader } from '../../components/ui/PageHeader';
 import KpiCard from '../../components/ui/KpiCard';
+import { Pagination } from '../../components/ui/Pagination';
 
 function formatMoneyCompact(val) {
   const num = Number(val || 0);
@@ -30,6 +31,8 @@ export default function SuperAdminDashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [expiringPage, setExpiringPage] = useState(1);
+  const [expiringPageSize, setExpiringPageSize] = useState(5);
 
   const loadDashboard = async (force = false) => {
     setLoading(true);
@@ -37,6 +40,7 @@ export default function SuperAdminDashboardPage() {
     try {
       const res = await superadminService.getDashboard(force ? { params: { _t: Date.now() } } : undefined);
       setData(res);
+      setExpiringPage(1);
     } catch (err) {
       setError(err?.message || 'Failed to load SuperAdmin dashboard.');
     } finally {
@@ -62,6 +66,12 @@ export default function SuperAdminDashboardPage() {
   };
 
   const expiringList = data?.expiringAndExpired || [];
+  const totalExpiringPages = Math.max(1, Math.ceil(expiringList.length / expiringPageSize));
+  const safeExpiringPage = Math.min(expiringPage, totalExpiringPages);
+  const paginatedExpiringList = expiringList.slice(
+    (safeExpiringPage - 1) * expiringPageSize,
+    safeExpiringPage * expiringPageSize
+  );
   const planDist = data?.planDistribution || [];
 
   return (
@@ -143,7 +153,7 @@ export default function SuperAdminDashboardPage() {
 
         <div onClick={() => navigate('/superadmin/plans')} className="cursor-pointer">
           <KpiCard
-            label="Monthly Revenue (MRR)"
+            label="Monthly Recurring Revenue"
             value={formatMoneyCompact(kpis.monthlyRevenue)}
             icon={IndianRupee}
             tone="teal"
@@ -230,59 +240,75 @@ export default function SuperAdminDashboardPage() {
                 : 'All tenant subscriptions are healthy and active.'}
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {expiringList.map((item) => {
-                const isExpired = item.status !== 'expiring_soon';
-                const badgeText =
-                  item.daysDelta < 0
-                    ? `Expired ${Math.abs(item.daysDelta)}d ago`
-                    : item.status === 'expiring_soon'
-                      ? `Expires in ${item.daysDelta}d`
-                      : item.status.replace('_', ' ');
-                const formattedDate = item.expiresAt
-                  ? formatDisplayDate(item.expiresAt)
-                  : '—';
+            <>
+              <div className="space-y-2.5">
+                {paginatedExpiringList.map((item) => {
+                  const isExpired = item.status !== 'expiring_soon';
+                  const badgeText =
+                    item.daysDelta < 0
+                      ? `Expired ${Math.abs(item.daysDelta)}d ago`
+                      : item.status === 'expiring_soon'
+                        ? `Expires in ${item.daysDelta}d`
+                        : item.status.replace('_', ' ');
+                  const formattedDate = item.expiresAt
+                    ? formatDisplayDate(item.expiresAt)
+                    : '—';
 
-                return (
-                  <div
-                    key={item.id}
-                    onClick={() => navigate('/superadmin/tenants')}
-                    className={`flex items-center justify-between px-4 py-3 rounded-xl border cursor-pointer transition-colors ${
-                      isExpired
-                        ? 'bg-rose-500/5 border-rose-500/20 hover:bg-rose-500/10'
-                        : 'bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-9 h-9 rounded-full bg-soft text-primary-text font-bold text-sm flex items-center justify-center shrink-0">
-                        {(item.name || 'T')[0].toUpperCase()}
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() => navigate('/superadmin/tenants')}
+                      className={`flex items-center justify-between px-4 py-3 rounded-xl border cursor-pointer transition-colors ${
+                        isExpired
+                          ? 'bg-rose-500/5 border-rose-500/20 hover:bg-rose-500/10'
+                          : 'bg-amber-500/5 border-amber-500/20 hover:bg-amber-500/10'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-soft text-primary-text font-bold text-sm flex items-center justify-center shrink-0">
+                          {(item.name || 'T')[0].toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-text truncate">
+                            {item.name}
+                          </div>
+                          <div className="text-xs text-muted truncate">
+                            {item.slug} • {item.planName}
+                          </div>
+                        </div>
                       </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-text truncate">
-                          {item.name}
-                        </div>
-                        <div className="text-xs text-muted truncate">
-                          {item.slug} • {item.planName}
-                        </div>
+
+                      <div className="text-right shrink-0 ml-3">
+                        <span
+                          className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full capitalize ${
+                            isExpired
+                              ? 'bg-danger text-white'
+                              : 'bg-warning text-white'
+                          }`}
+                        >
+                          {badgeText}
+                        </span>
+                        <div className="text-[11px] text-muted mt-1">{formattedDate}</div>
                       </div>
                     </div>
+                  );
+                })}
+              </div>
 
-                    <div className="text-right shrink-0 ml-3">
-                      <span
-                        className={`inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full capitalize ${
-                          isExpired
-                            ? 'bg-danger text-white'
-                            : 'bg-warning text-white'
-                        }`}
-                      >
-                        {badgeText}
-                      </span>
-                      <div className="text-[11px] text-muted mt-1">{formattedDate}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+              <div className="border-t border-border-subtle mt-4 pt-3">
+                <Pagination
+                  total={expiringList.length}
+                  page={safeExpiringPage}
+                  pageSize={expiringPageSize}
+                  pageSizeOptions={[5, 10, 20]}
+                  onChange={setExpiringPage}
+                  onPageSizeChange={(size) => {
+                    setExpiringPageSize(size);
+                    setExpiringPage(1);
+                  }}
+                />
+              </div>
+            </>
           )}
         </div>
 
