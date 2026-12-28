@@ -10,6 +10,7 @@ Each entry:
   icon        - lucide-react icon name (frontend)
   requires    - list of credential fields the admin must configure
   feature_key - SAAS_FEATURE_CATALOGUE key required to use this integration
+  defaultPrice - default monthly add-on price in INR
 """
 from typing import Dict, List
 
@@ -25,6 +26,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "external_account_field": "page_id",
         "external_account_label": "Facebook Page ID",
         "feature_key": "webhooks",
+        "defaultPrice": 499,
     },
     {
         "key": "meta_conversions_api",
@@ -36,6 +38,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "external_account_field": "pixel_id",
         "external_account_label": "Meta Pixel / Dataset ID",
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "facebook_lead",
@@ -47,6 +50,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "external_account_field": "page_id",
         "external_account_label": "Facebook Page ID",
         "feature_key": "webhooks",
+        "defaultPrice": 299,
     },
     {
         "key": "website_lead",
@@ -56,6 +60,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "globe",
         "requires": ["webhook_secret"],
         "feature_key": "webhooks",
+        "defaultPrice": 199,
     },
     {
         "key": "google_ads",
@@ -65,6 +70,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "google",
         "requires": ["access_token", "developer_token", "webhook_secret"],
         "feature_key": "webhooks",
+        "defaultPrice": 499,
     },
     {
         "key": "google_form",
@@ -74,6 +80,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "file-text",
         "requires": ["access_token", "form_id"],
         "feature_key": "webhooks",
+        "defaultPrice": 199,
     },
     {
         "key": "shopify_lead",
@@ -83,6 +90,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "shopping-bag",
         "requires": ["api_key", "api_secret", "shop_domain"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     # ── BUSINESS DIRECTORIES ─────────────────────────────────────
     {
@@ -93,6 +101,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "building-2",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "just_dial",
@@ -102,6 +111,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "phone",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "software_suggest",
@@ -111,6 +121,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "cpu",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 299,
     },
     {
         "key": "tradeindia",
@@ -120,6 +131,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "handshake",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     # ── REAL ESTATE & BUILDERS ───────────────────────────────────
     {
@@ -130,6 +142,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "building",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "housing",
@@ -139,6 +152,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "home",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "magicbricks",
@@ -148,6 +162,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "home",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
     {
         "key": "wordpress_website",
@@ -157,6 +172,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "wordpress",
         "requires": ["webhook_secret"],
         "feature_key": "webhooks",
+        "defaultPrice": 199,
     },
     {
         "key": "systeme_io",
@@ -166,6 +182,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "zap",
         "requires": ["api_key"],
         "feature_key": "webhooks",
+        "defaultPrice": 299,
     },
     {
         "key": "pabbly",
@@ -175,6 +192,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "link",
         "requires": ["webhook_secret"],
         "feature_key": "webhooks",
+        "defaultPrice": 299,
     },
     # ── Existing (already implemented) ───────────────────────────
     {
@@ -185,8 +203,13 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "icon": "bot",
         "requires": ["webhook_secret"],
         "feature_key": "webhooks",
+        "defaultPrice": 399,
     },
 ]
+
+DEFAULT_INTEGRATION_PRICES: Dict[str, int] = {
+    item["key"]: item.get("defaultPrice", 0) for item in INTEGRATION_CATALOGUE
+}
 
 
 POLLING_PROVIDER_KEYS = {

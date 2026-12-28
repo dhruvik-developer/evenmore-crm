@@ -21,6 +21,12 @@ export const superadminService = {
   getFeatureCatalogue() {
     return api.get('/superadmin/plans/feature-catalogue/');
   },
+  getPricingCatalogue() {
+    return api.get('/superadmin/pricing-catalogue/');
+  },
+  updatePricingCatalogue(payload) {
+    return api.patch('/superadmin/pricing-catalogue/', payload);
+  },
 
   // Tenants / Customers
   listTenants(params = {}) {

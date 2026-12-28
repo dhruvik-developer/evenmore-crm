@@ -20,9 +20,18 @@ from apps.core.validators import validate_email_format, validate_phone_number
 from apps.crm.models import Lead
 
 from .authentication import build_tokens
-from .models import Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
+from .models import CatalogItemPrice, Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
 from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
-from .plans import SAAS_FEATURE_CATALOGUE, ensure_default_plans, get_subscription_state, serialize_renewal_request
+from .plans import (
+    SAAS_FEATURE_CATALOGUE,
+    ensure_default_plans,
+    get_effective_feature_catalogue,
+    get_effective_feature_prices,
+    get_effective_integration_categories,
+    get_effective_integration_prices,
+    get_subscription_state,
+    serialize_renewal_request,
+)
 from .serializers import ClientSerializer, DUPLICATE_EMAIL_MESSAGE, RoleSerializer, UserSerializer
 
 
@@ -65,6 +74,7 @@ class PlanSerializer(serializers.ModelSerializer):
     allowedIntegrations = serializers.ListField(
         child=serializers.CharField(), source="allowed_integrations", required=False
     )
+    integrationPrices = serializers.JSONField(source="integration_prices", required=False)
     isActive = serializers.BooleanField(source="is_active", required=False)
     sortOrder = serializers.IntegerField(source="sort_order", required=False)
     tenantCount = serializers.SerializerMethodField()
@@ -88,6 +98,7 @@ class PlanSerializer(serializers.ModelSerializer):
             "features",
             "featurePrices",
             "allowedIntegrations",
+            "integrationPrices",
             "isActive",
             "sortOrder",
             "tenantCount",
@@ -233,14 +244,37 @@ class SubscriptionSerializer(serializers.ModelSerializer):
         plan_prices = getattr(sub.plan, "feature_prices", None) or {}
         addon_total = 0.0
         if isinstance(extra_features, dict):
-            from .plans import DEFAULT_FEATURE_PRICES
+            default_feat_prices = get_effective_feature_prices()
             for key, enabled in extra_features.items():
                 if enabled and not plan_features.get(key):
                     addon_total += float(
-                        plan_prices.get(key, DEFAULT_FEATURE_PRICES.get(key, 0))
+                        plan_prices.get(key, default_feat_prices.get(key, 0))
                     )
         seat_addon = self.get_extraUsersMonthlyCost(sub)
-        return round(base + addon_total + seat_addon, 2)
+        # Add pricing for any extra integrations granted on the subscription
+        # that aren't already included in the base plan.
+        integration_addon = 0.0
+        sub_allowed = getattr(sub, "allowed_integrations", None) or []
+        plan_allowed = getattr(sub.plan, "allowed_integrations", None) or []
+        if sub_allowed and "*" not in plan_allowed and "none" not in sub_allowed:
+            default_int_prices = get_effective_integration_prices()
+            plan_int_prices = getattr(sub.plan, "integration_prices", None) or {}
+            plan_allowed_set = {str(k).strip().lower() for k in plan_allowed if str(k).strip()}
+            if "*" in sub_allowed:
+                extra_keys = [
+                    k for k in default_int_prices.keys() if k not in plan_allowed_set
+                ]
+            else:
+                extra_keys = [
+                    str(k).strip().lower()
+                    for k in sub_allowed
+                    if str(k).strip() and str(k).strip().lower() not in plan_allowed_set
+                ]
+            for key in extra_keys:
+                integration_addon += float(
+                    plan_int_prices.get(key, default_int_prices.get(key, 0))
+                )
+        return round(base + addon_total + seat_addon + integration_addon, 2)
 
 
 class SuperAdminClientDetailSerializer(ClientSerializer):
@@ -619,7 +653,7 @@ class SuperAdminPlanViewSet(viewsets.ModelViewSet):
         data = PlanSerializer(qs, many=True).data
         return Response({
             "results": data,
-            "featureCatalogue": SAAS_FEATURE_CATALOGUE,
+            "featureCatalogue": get_effective_feature_catalogue(),
         })
 
     def create(self, request, *args, **kwargs):
@@ -648,7 +682,7 @@ class SuperAdminPlanViewSet(viewsets.ModelViewSet):
 
     @action(detail=False, methods=["get"], url_path="feature-catalogue")
     def feature_catalogue(self, request):
-        return Response({"features": SAAS_FEATURE_CATALOGUE})
+        return Response({"features": get_effective_feature_catalogue()})
 
 
 class SuperAdminClientViewSet(viewsets.ModelViewSet):
@@ -1311,8 +1345,123 @@ class SuperAdminIntegrationCatalogView(APIView):
     permission_classes = [IsPlatformSuperAdmin]
 
     def get(self, request):
-        from apps.crm.integrations.catalog import get_categories
-        return Response({"categories": get_categories()})
+        with bypass_rls_context():
+            return Response({"categories": get_effective_integration_categories()})
+
+
+class SuperAdminPricingCatalogueView(APIView):
+    """Unified SuperAdmin endpoint to view & update global default pricing
+    for all SaaS modules (features) and lead integrations.
+
+    GET   /api/v1/superadmin/pricing-catalogue/
+    PATCH /api/v1/superadmin/pricing-catalogue/
+    PUT   /api/v1/superadmin/pricing-catalogue/
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def _serialize(self):
+        features = get_effective_feature_catalogue()
+        integration_categories = get_effective_integration_categories()
+        integrations = [
+            {**integ, "categoryLabel": cat["label"]}
+            for cat in integration_categories
+            for integ in cat.get("integrations", [])
+        ]
+        return {
+            "currency": "INR",
+            "features": features,
+            "integrationCategories": integration_categories,
+            "integrations": integrations,
+        }
+
+    def get(self, request):
+        with bypass_rls_context():
+            return Response(self._serialize())
+
+    def _save(self, request):
+        from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
+
+        data = request.data if isinstance(request.data, dict) else {}
+        feature_prices_in = data.get("featurePrices") or {}
+        integration_prices_in = data.get("integrationPrices") or {}
+        apply_to_plans = bool(data.get("applyToPlans", False))
+
+        if not isinstance(feature_prices_in, dict):
+            raise ValidationFailed("featurePrices must be an object mapping feature keys to prices.")
+        if not isinstance(integration_prices_in, dict):
+            raise ValidationFailed("integrationPrices must be an object mapping integration keys to prices.")
+
+        valid_feature_keys = {item["key"] for item in SAAS_FEATURE_CATALOGUE}
+        valid_integration_keys = set(DEFAULT_INTEGRATION_PRICES.keys())
+
+        feature_updates = {}
+        for key, raw_price in feature_prices_in.items():
+            if key not in valid_feature_keys:
+                continue
+            try:
+                val = Decimal(str(raw_price))
+            except Exception:
+                raise ValidationFailed(f"Invalid price for module '{key}'.")
+            if val < 0:
+                raise ValidationFailed(f"Price for module '{key}' cannot be negative.")
+            feature_updates[key] = val.quantize(Decimal("0.01"))
+
+        integration_updates = {}
+        for key, raw_price in integration_prices_in.items():
+            if key not in valid_integration_keys:
+                continue
+            try:
+                val = Decimal(str(raw_price))
+            except Exception:
+                raise ValidationFailed(f"Invalid price for integration '{key}'.")
+            if val < 0:
+                raise ValidationFailed(f"Price for integration '{key}' cannot be negative.")
+            integration_updates[key] = val.quantize(Decimal("0.01"))
+
+        with bypass_rls_context(), transaction.atomic():
+            for key, val in feature_updates.items():
+                CatalogItemPrice.objects.update_or_create(
+                    item_type="feature",
+                    item_key=key,
+                    defaults={"price_monthly": val},
+                )
+            for key, val in integration_updates.items():
+                CatalogItemPrice.objects.update_or_create(
+                    item_type="integration",
+                    item_key=key,
+                    defaults={"price_monthly": val},
+                )
+
+            updated_plans_count = 0
+            if apply_to_plans and (feature_updates or integration_updates):
+                for plan in Plan.objects.filter(currency__iexact="INR"):
+                    changed = False
+                    fp = dict(plan.feature_prices or {})
+                    for key, val in feature_updates.items():
+                        fp[key] = float(val)
+                        changed = True
+                    ip = dict(plan.integration_prices or {})
+                    for key, val in integration_updates.items():
+                        ip[key] = float(val)
+                        changed = True
+                    if changed:
+                        plan.feature_prices = fp
+                        plan.integration_prices = ip
+                        plan.save(update_fields=["feature_prices", "integration_prices", "updated_at"])
+                        updated_plans_count += 1
+
+            payload = self._serialize()
+            payload["updatedFeatures"] = len(feature_updates)
+            payload["updatedIntegrations"] = len(integration_updates)
+            payload["updatedPlansCount"] = updated_plans_count
+            return Response(payload)
+
+    def patch(self, request):
+        return self._save(request)
+
+    def put(self, request):
+        return self._save(request)
 
 
 class SuperAdminTenantIntegrationsView(APIView):

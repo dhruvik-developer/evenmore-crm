@@ -211,6 +211,60 @@ DEFAULT_FEATURE_PRICES = {
 }
 
 
+def get_effective_feature_prices():
+    """Return ``{feature_key: price}`` with DB overrides applied."""
+    from .models import CatalogItemPrice
+
+    prices = {k: float(v) for k, v in DEFAULT_FEATURE_PRICES.items()}
+    for row in CatalogItemPrice.objects.filter(item_type="feature"):
+        if row.item_key in prices:
+            prices[row.item_key] = float(row.price_monthly)
+    return prices
+
+
+def get_effective_feature_catalogue():
+    """Return ``SAAS_FEATURE_CATALOGUE`` with DB-overridden ``defaultPrice`` values."""
+    prices = get_effective_feature_prices()
+    return [
+        {**item, "defaultPrice": prices.get(item["key"], item["defaultPrice"])}
+        for item in SAAS_FEATURE_CATALOGUE
+    ]
+
+
+def get_effective_integration_prices():
+    """Return ``{integration_key: price}`` with DB overrides applied."""
+    from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
+    from .models import CatalogItemPrice
+
+    prices = {k: float(v) for k, v in DEFAULT_INTEGRATION_PRICES.items()}
+    for row in CatalogItemPrice.objects.filter(item_type="integration"):
+        if row.item_key in prices:
+            prices[row.item_key] = float(row.price_monthly)
+    return prices
+
+
+def get_effective_integration_categories():
+    """Return integration categories with DB-overridden ``defaultPrice`` values."""
+    from apps.crm.integrations.catalog import get_categories
+
+    prices = get_effective_integration_prices()
+    categories = []
+    for cat in get_categories():
+        categories.append(
+            {
+                **cat,
+                "integrations": [
+                    {
+                        **integ,
+                        "defaultPrice": prices.get(integ["key"], integ.get("defaultPrice", 0)),
+                    }
+                    for integ in cat.get("integrations", [])
+                ],
+            }
+        )
+    return categories
+
+
 def ensure_default_plans():
     """Seed or update Starter, Growth, and Enterprise plans.
 
@@ -261,6 +315,8 @@ def ensure_default_plans():
     }
     enterprise_features = {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
+    from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
+
     Plan.objects.update_or_create(
         code="starter",
         defaults={
@@ -275,6 +331,7 @@ def ensure_default_plans():
             "max_storage_mb": 1024,
             "features": starter_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 1,
         },
@@ -293,6 +350,7 @@ def ensure_default_plans():
             "max_storage_mb": 10240,
             "features": growth_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 2,
         },
@@ -312,6 +370,7 @@ def ensure_default_plans():
             "features": enterprise_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
             "allowed_integrations": ["*"],
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 3,
         },

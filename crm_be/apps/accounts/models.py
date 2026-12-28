@@ -475,6 +475,7 @@ class Plan(UUIDModel):
     features = models.JSONField(default=dict, blank=True)
     feature_prices = models.JSONField(default=dict, blank=True)
     allowed_integrations = models.JSONField(default=list, blank=True)
+    integration_prices = models.JSONField(default=dict, blank=True)
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -486,6 +487,28 @@ class Plan(UUIDModel):
 
     def __str__(self):
         return f"{self.name} ({self.code})"
+
+
+class CatalogItemPrice(UUIDModel):
+    """Global default monthly pricing overrides for SaaS modules and integrations."""
+
+    ITEM_TYPES = [
+        ("feature", "Module / Feature"),
+        ("integration", "Integration"),
+    ]
+
+    item_type = models.CharField(max_length=20, choices=ITEM_TYPES)
+    item_key = models.CharField(max_length=100)
+    price_monthly = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "saas_catalog_item_prices"
+        unique_together = [("item_type", "item_key")]
+        ordering = ["item_type", "item_key"]
+
+    def __str__(self):
+        return f"{self.item_type}:{self.item_key} = {self.price_monthly}"
 
 
 class Subscription(UUIDModel):

@@ -61,6 +61,7 @@ const SuperAdminLayout = lazy(() => import('../features/superadmin/SuperAdminLay
 const SuperAdminDashboardPage = lazy(() => import('../features/superadmin/SuperAdminDashboardPage'));
 const SuperAdminTenantsPage = lazy(() => import('../features/superadmin/SuperAdminTenantsPage'));
 const SuperAdminPlansPage = lazy(() => import('../features/superadmin/SuperAdminPlansPage'));
+const SuperAdminPricingCataloguePage = lazy(() => import('../features/superadmin/SuperAdminPricingCataloguePage'));
 const SuperAdminIntegrationsPage = lazy(() => import('../features/superadmin/SuperAdminIntegrationsPage'));
 const SuperAdminAccessControlPage = lazy(() =>
   import('../features/superadmin/SuperAdminDirectoryPages').then((m) => ({ default: m.SuperAdminAccessControlPage }))
@@ -274,6 +275,7 @@ const router = createBrowserRouter([
           { path: 'dashboard', element: <Page component={SuperAdminDashboardPage} /> },
           { path: 'tenants', element: <Page component={SuperAdminTenantsPage} /> },
           { path: 'plans', element: <Page component={SuperAdminPlansPage} /> },
+          { path: 'pricing-catalogue', element: <Page component={SuperAdminPricingCataloguePage} /> },
           { path: 'integrations', element: <Page component={SuperAdminIntegrationsPage} /> },
           { path: 'access-control', element: <Page component={SuperAdminAccessControlPage} /> },
           { path: 'users', element: <Page component={SuperAdminUsersPage} /> },
