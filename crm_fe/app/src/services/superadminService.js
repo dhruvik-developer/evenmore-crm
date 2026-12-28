@@ -21,6 +21,12 @@ export const superadminService = {
   getFeatureCatalogue() {
     return api.get('/superadmin/plans/feature-catalogue/');
   },
+  getPricingCatalogue() {
+    return api.get('/superadmin/pricing-catalogue/');
+  },
+  updatePricingCatalogue(payload) {
+    return api.patch('/superadmin/pricing-catalogue/', payload);
+  },
 
   // Tenants / Customers
   listTenants(params = {}) {
@@ -55,6 +61,12 @@ export const superadminService = {
   },
   rejectRenewalRequest(id, payload = {}) {
     return api.post(`/superadmin/renewal-requests/${id}/reject/`, payload);
+  },
+  listSubscriptionHistory(params = {}) {
+    return api.get(`/superadmin/subscription-history/${buildQuery(params)}`);
+  },
+  getTenantSubscriptionHistory(id, params = {}) {
+    return api.get(`/superadmin/clients/${id}/subscription-history/${buildQuery(params)}`);
   },
   listTenantUsers(id) {
     return api.get(`/superadmin/clients/${id}/users/`);

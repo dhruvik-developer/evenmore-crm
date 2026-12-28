@@ -75,7 +75,11 @@ export default function AddStageTaskModal({
   }
 
   let placeholder = "Select Task Name";
-  if (!available.length) placeholder = masterStatus === "loading" ? "Loading tasks..." : "No master tasks available";
+  if (!available.length) {
+    if (masterStatus === "loading") placeholder = "Loading tasks...";
+    else if (masterOptions.length > 0) placeholder = "All master tasks are already added to this stage";
+    else placeholder = "No master tasks available";
+  }
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center z-50 p-2 sm:p-4" role="presentation" onMouseDown={onClose}>

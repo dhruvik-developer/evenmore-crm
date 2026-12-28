@@ -85,6 +85,8 @@ if DEBUG and _DEV_ONLY_SECRET_KEY != SECRET_KEY:
     SECRET_KEY_FALLBACKS.append(_DEV_ONLY_SECRET_KEY)
 
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,testserver")
+if DEBUG and "*" not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append("*")
 
 INSTALLED_APPS = [
     # First, so `manage.py runserver` serves the ASGI app -- Django plus the
@@ -277,8 +279,13 @@ SPECTACULAR_SETTINGS = {
 # --------------------------------------------------------------------------
 CORS_ALLOWED_ORIGINS = env_list(
     "CORS_ALLOWED_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://192.168.1.26:5174,http://localhost:3000,http://127.0.0.1:3000",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://192.168.1.26:5174,http://localhost:3000,http://127.0.0.1:3000,http://localhost:8080",
 )
+if DEBUG:
+    CORS_ALLOWED_ORIGIN_REGEXES = [
+        r"^http://localhost:\d+$",
+        r"^http://127\.0\.0\.1:\d+$",
+    ]
 CORS_ALLOW_CREDENTIALS = False
 CORS_ALLOW_HEADERS = (
     "accept",
@@ -287,6 +294,7 @@ CORS_ALLOW_HEADERS = (
     "origin",
     "user-agent",
     "x-requested-with",
+    "x-tenant-id",
     "idempotency-key",
     "if-unmodified-since",
     # The proof viewer probes a signed file URL with a 1-byte Range GET.

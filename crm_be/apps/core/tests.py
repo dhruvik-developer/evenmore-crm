@@ -43,6 +43,7 @@ from apps.core.validators import (
     validate_pincode_format,
 )
 from apps.crm.models import Lead, Stage
+from apps.masters.party_validators import validate_party_phone
 
 API = "/api/v1"
 
@@ -828,6 +829,10 @@ class SupportTicketTests(TestCase):
             {"status": "Resolved", "resolution": "Increased file download TTL."},
             format="json",
         )
+        self.assertEqual(patched.status_code, 200, patched.content)
+        ticket.refresh_from_db()
+        self.assertEqual(ticket.status, "Resolved")
+        self.assertIsNotNone(ticket.resolved_at)
 
 
 # =====================================================================
@@ -894,9 +899,5 @@ class PartyPhoneRuleTests(SimpleTestCase):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValidationError):
                     validate_party_phone(bad)
-        self.assertEqual(patched.status_code, 200, patched.content)
-        ticket.refresh_from_db()
-        self.assertEqual(ticket.status, "Resolved")
-        self.assertIsNotNone(ticket.resolved_at)
 
 

@@ -973,6 +973,13 @@ class UserViewSet(TenantModelViewSet):
         "stats": ["view_staff"],
     }
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        # Platform SuperAdmins live outside tenant staff lists, dropdowns, and seat stats.
+        if self.action in ("list", "stats"):
+            qs = qs.exclude(is_superuser=True)
+        return qs
+
     # -- no-escalation rules -------------------------------------------------
     # ``edit_staff`` is an HR permission, not an access-control one. Without
     # these checks it could hand out the Administrator role or overwrite an

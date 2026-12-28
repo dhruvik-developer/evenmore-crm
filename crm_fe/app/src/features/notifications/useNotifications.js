@@ -175,8 +175,8 @@ function useNotificationFeedState() {
       const dueTime = r.dueDate instanceof Date ? r.dueDate.getTime() : now;
       list.push({
         id: r.id,
-        type: r.tone === 'overdue' ? 'alert' : 'task',
-        isAlert: r.tone === 'overdue',
+        type: 'task',
+        isAlert: false,
         isTask: true,
         title: r.title,
         desc: `${r.subtitle ? `${r.subtitle} • ` : ''}${r.desc || ''}`.trim(),

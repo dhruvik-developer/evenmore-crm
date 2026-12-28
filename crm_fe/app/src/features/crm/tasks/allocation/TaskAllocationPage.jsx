@@ -379,7 +379,7 @@ export default function TaskAllocationPage() {
                 <th className="px-4 py-2.5">
                   <button type="button" onClick={() => toggleSort('status')} className="inline-flex items-center gap-1.5 uppercase tracking-wider hover:text-primary transition cursor-pointer">Status {sortIcon('status')}</button>
                 </th>
-                <th className="px-4 py-2.5 text-right sticky right-0 bg-table-head shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">Action</th>
+                <th className="px-4 py-2.5 text-right bg-table-head whitespace-nowrap">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -437,7 +437,7 @@ export default function TaskAllocationPage() {
                         {shownStatus}
                       </span>
                     </td>
-                    <td className="px-4 py-3 sticky right-0 bg-card group-hover:bg-card-hover shadow-[-6px_0_6px_-6px_rgba(15,23,42,0.18)]">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <div className="flex items-center justify-end gap-1.5">
                         <button type="button" onClick={() => openDetail(t)} title="View details" aria-label={`View ${t.title}`} className="w-8 h-8 grid place-items-center bg-card text-muted hover:text-blue-600 hover:border-blue-200 hover:bg-blue-50 border border-slate-200 rounded-lg transition">
                           <Eye size={15} />

@@ -101,7 +101,7 @@ function ContractActivitiesTimeline({ activities }) {
         const { Icon, background, color } = activityStyle(kind);
         const detail = [item.title, item.description].filter(Boolean).filter((value, position, list) => list.indexOf(value) === position).join(' — ');
         return (
-          <li key={item.id || index}>
+          <li key={`${item.id || 'act'}-${index}`}>
             <div className="contract-activity-stamp"><strong>{dateText}</strong><span>{timeText}</span></div>
             <span className="contract-activity-icon" style={{ background, color }}><Icon size={13} /></span>
             <div className="contract-activity-detail"><strong>{kind}</strong><p>{detail || kind}</p><p>{item.actor || 'CRM User'}{item.previousStatus && item.newStatus ? ` · ${item.previousStatus} → ${item.newStatus}` : ''}</p></div>
@@ -436,7 +436,7 @@ export default function ContractDetailPage() {
     }
     return list;
   }, [dealActivities, contract]);
-  const relatedCount = Number(Boolean(contract?.customer)) + Number(Boolean(deal)) + Number(deal?.leadId != null);
+  const relatedCount = Number(Boolean(contract?.customer)) + Number(Boolean(deal));
 
   const tabs = useMemo(() => [
     { name: 'Overview' },
@@ -445,6 +445,16 @@ export default function ContractDetailPage() {
     { name: 'Terms & Conditions' },
     { name: 'Related', count: relatedCount },
   ], [attachments.length, activities.length, relatedCount]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && moreMenuRef.current?.hasAttribute('open')) {
+        moreMenuRef.current.removeAttribute('open');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   if (record.loading) return <div className="card p-8"><h1 className="font-bold">Loading contract…</h1></div>;
   if (!contract) return (
@@ -1044,6 +1054,9 @@ export default function ContractDetailPage() {
               <select required value={form.contractType || ''} onChange={(e) => setForm({ ...form, contractType: e.target.value })}
                 className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
                 <option value="">Select type</option>
+                {form.contractType && !CONTRACT_TYPES.includes(form.contractType) && (
+                  <option value={form.contractType}>{form.contractType}</option>
+                )}
                 {CONTRACT_TYPES.map((type) => <option key={type} value={type}>{type}</option>)}
               </select>
             </label>
@@ -1051,7 +1064,7 @@ export default function ContractDetailPage() {
               Status
               <select value={form.status || 'Active'} onChange={(e) => setForm({ ...form, status: e.target.value })}
                 className="block w-full border border-slate-200 rounded-lg px-3 py-2 text-xs outline-none focus:border-blue-400 bg-white">
-                {['Draft', 'Active', 'Closed', 'Cancelled'].map((status) => <option key={status} value={status}>{status}</option>)}
+                {['Draft', 'Active', 'Expiring Soon', 'Closed', 'Cancelled'].map((status) => <option key={status} value={status}>{status}</option>)}
               </select>
             </label>
             <label className="space-y-1.5 font-semibold text-slate-600">

@@ -27,6 +27,7 @@ def _active_employees_qs(client_id):
             client_id=client_id,
             is_active=True,
             status="Active",
+            is_superuser=False,
             party_id__isnull=True,
         )
         .exclude(role__code="CU")

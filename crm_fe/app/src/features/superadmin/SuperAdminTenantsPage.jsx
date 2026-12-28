@@ -1000,7 +1000,7 @@ export default function SuperAdminTenantsPage() {
 
           <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] text-left border-collapse">
+              <table className="w-full min-w-[1120px] text-left border-collapse">
                 <thead>
                   <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
                     <th className="py-3.5 px-5">Tenant</th>
@@ -1159,7 +1159,7 @@ export default function SuperAdminTenantsPage() {
       {/* Tenants Table */}
       <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[980px] text-left border-collapse">
+          <table className="w-full min-w-[1120px] text-left border-collapse">
             <thead>
               <tr className="bg-table-head border-b border-border text-[11px] font-bold uppercase tracking-wider text-muted">
                 <th className="py-3.5 px-3">Tenant / Customer</th>

@@ -42,6 +42,7 @@ const EMPTY_FORM = {
   features: {},
   featurePrices: {},
   allowedIntegrations: [],
+  integrationPrices: {},
 };
 
 export default function SuperAdminPlansPage() {
@@ -86,6 +87,9 @@ export default function SuperAdminPlansPage() {
   /** A catalogue default price (INR) expressed in `code`. */
   const defaultPriceIn = (feature, code) =>
     convertAmount(feature?.defaultPrice || 0, CATALOGUE_CURRENCY, code);
+  /** An integration catalogue default price (INR) expressed in `code`. */
+  const defaultIntegrationPriceIn = (integ, code) =>
+    convertAmount(integ?.defaultPrice || 0, CATALOGUE_CURRENCY, code);
   const currencySymbol = currencySymbolFor(form.currency);
 
   /** Switch the plan form's currency, converting every price it holds. */
@@ -107,6 +111,19 @@ export default function SuperAdminPlansPage() {
           nextFeaturePrices[key] = convertAmount(prev.featurePrices[key], from, to);
         }
       });
+      const nextIntegrationPrices = {};
+      integrationCatalogue.forEach((integ) => {
+        const current = prev.integrationPrices?.[integ.key];
+        nextIntegrationPrices[integ.key] =
+          current !== undefined && current !== null
+            ? convertAmount(current, from, to)
+            : defaultIntegrationPriceIn(integ, to);
+      });
+      Object.keys(prev.integrationPrices || {}).forEach((key) => {
+        if (!(key in nextIntegrationPrices)) {
+          nextIntegrationPrices[key] = convertAmount(prev.integrationPrices[key], from, to);
+        }
+      });
       return {
         ...prev,
         currency: nextCurrency,
@@ -114,6 +131,7 @@ export default function SuperAdminPlansPage() {
         priceYearly: convertAmount(prev.priceYearly, from, to),
         pricePerExtraUser: convertAmount(prev.pricePerExtraUser, from, to),
         featurePrices: nextFeaturePrices,
+        integrationPrices: nextIntegrationPrices,
       };
     });
   };
@@ -148,6 +166,10 @@ export default function SuperAdminPlansPage() {
       defaultFeatures[f.key] = Boolean(f.core);
       defaultPrices[f.key] = f.defaultPrice || 0;
     });
+    const defaultIntPrices = {};
+    integrationCatalogue.forEach((integ) => {
+      defaultIntPrices[integ.key] = integ.defaultPrice || 0;
+    });
     const calcMonthly = catalogue
       .filter((f) => defaultFeatures[f.key])
       .reduce((sum, f) => sum + Number(defaultPrices[f.key] || 0), 0);
@@ -160,6 +182,7 @@ export default function SuperAdminPlansPage() {
       features: defaultFeatures,
       featurePrices: defaultPrices,
       allowedIntegrations: [],
+      integrationPrices: defaultIntPrices,
       priceMonthly: calcMonthly,
       priceYearly: calcMonthly * 10,
     });
@@ -177,6 +200,13 @@ export default function SuperAdminPlansPage() {
         plan.featurePrices?.[f.key] !== undefined
           ? Number(plan.featurePrices[f.key])
           : defaultPriceIn(f, plan.currency || 'INR');
+    });
+    const mergedIntPrices = {};
+    integrationCatalogue.forEach((integ) => {
+      mergedIntPrices[integ.key] =
+        plan.integrationPrices?.[integ.key] !== undefined
+          ? Number(plan.integrationPrices[integ.key])
+          : defaultIntegrationPriceIn(integ, plan.currency || 'INR');
     });
     setModalError('');
     setEditingId(plan.id);
@@ -196,15 +226,29 @@ export default function SuperAdminPlansPage() {
       features: mergedFeatures,
       featurePrices: mergedPrices,
       allowedIntegrations: Array.isArray(plan.allowedIntegrations) ? plan.allowedIntegrations : [],
+      integrationPrices: mergedIntPrices,
     });
     setModalOpen(true);
   };
 
-  const computePlanPrices = (featuresMap, pricesMap, currencyCode = form.currency) => {
-    const monthly = catalogue.reduce((sum, f) => {
+  const computePlanPrices = (
+    featuresMap,
+    pricesMap,
+    currencyCode = form.currency,
+    integrationsList = form.allowedIntegrations,
+    intPricesMap = form.integrationPrices
+  ) => {
+    const featureMonthly = catalogue.reduce((sum, f) => {
       if (!featuresMap[f.key]) return sum;
       return sum + Number(pricesMap[f.key] ?? f.defaultPrice ?? 0);
     }, 0);
+    const list = Array.isArray(integrationsList) ? integrationsList : [];
+    const allowAll = list.includes('*');
+    const integrationMonthly = integrationCatalogue.reduce((sum, integ) => {
+      if (!allowAll && !list.includes(integ.key)) return sum;
+      return sum + Number(intPricesMap?.[integ.key] ?? integ.defaultPrice ?? 0);
+    }, 0);
+    const monthly = featureMonthly + integrationMonthly;
     return {
       priceMonthly: roundPlanAmount(monthly, currencyCode),
       priceYearly: roundPlanAmount(monthly * 10, currencyCode),
@@ -214,7 +258,13 @@ export default function SuperAdminPlansPage() {
   const toggleFeature = (key) => {
     setForm((prev) => {
       const nextFeatures = { ...prev.features, [key]: !prev.features[key] };
-      const { priceMonthly, priceYearly } = computePlanPrices(nextFeatures, prev.featurePrices, prev.currency);
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        nextFeatures,
+        prev.featurePrices,
+        prev.currency,
+        prev.allowedIntegrations,
+        prev.integrationPrices
+      );
       return {
         ...prev,
         features: nextFeatures,
@@ -230,7 +280,13 @@ export default function SuperAdminPlansPage() {
       catalogue.forEach((f) => {
         next[f.key] = enabled;
       });
-      const { priceMonthly, priceYearly } = computePlanPrices(next, prev.featurePrices, prev.currency);
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        next,
+        prev.featurePrices,
+        prev.currency,
+        prev.allowedIntegrations,
+        prev.integrationPrices
+      );
       return { ...prev, features: next, priceMonthly, priceYearly };
     });
   };
@@ -238,7 +294,13 @@ export default function SuperAdminPlansPage() {
   const updateFeaturePrice = (key, val) => {
     setForm((prev) => {
       const nextPrices = { ...prev.featurePrices, [key]: roundPlanAmount(val, prev.currency) };
-      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, nextPrices, prev.currency);
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        prev.features,
+        nextPrices,
+        prev.currency,
+        prev.allowedIntegrations,
+        prev.integrationPrices
+      );
       return {
         ...prev,
         featurePrices: nextPrices,
@@ -248,9 +310,82 @@ export default function SuperAdminPlansPage() {
     });
   };
 
+  const setAllowedIntegrationsWithPrice = (nextList) => {
+    setForm((prev) => {
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        prev.features,
+        prev.featurePrices,
+        prev.currency,
+        nextList,
+        prev.integrationPrices
+      );
+      return {
+        ...prev,
+        allowedIntegrations: nextList,
+        priceMonthly,
+        priceYearly,
+      };
+    });
+  };
+
+  const toggleIntegration = (key) => {
+    setForm((prev) => {
+      const list = prev.allowedIntegrations || [];
+      let nextList;
+      if (list.includes('*')) {
+        nextList = integrationCatalogue.map((i) => i.key).filter((k) => k !== key);
+      } else if (list.includes(key)) {
+        nextList = list.filter((k) => k !== key);
+      } else {
+        nextList = [...list, key];
+      }
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        prev.features,
+        prev.featurePrices,
+        prev.currency,
+        nextList,
+        prev.integrationPrices
+      );
+      return {
+        ...prev,
+        allowedIntegrations: nextList,
+        priceMonthly,
+        priceYearly,
+      };
+    });
+  };
+
+  const updateIntegrationPrice = (key, val) => {
+    setForm((prev) => {
+      const nextIntPrices = {
+        ...prev.integrationPrices,
+        [key]: roundPlanAmount(val, prev.currency),
+      };
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        prev.features,
+        prev.featurePrices,
+        prev.currency,
+        prev.allowedIntegrations,
+        nextIntPrices
+      );
+      return {
+        ...prev,
+        integrationPrices: nextIntPrices,
+        priceMonthly,
+        priceYearly,
+      };
+    });
+  };
+
   const calculatePriceFromFeatures = () => {
     setForm((prev) => {
-      const { priceMonthly, priceYearly } = computePlanPrices(prev.features, prev.featurePrices, prev.currency);
+      const { priceMonthly, priceYearly } = computePlanPrices(
+        prev.features,
+        prev.featurePrices,
+        prev.currency,
+        prev.allowedIntegrations,
+        prev.integrationPrices
+      );
       return {
         ...prev,
         priceMonthly,
@@ -360,6 +495,14 @@ export default function SuperAdminPlansPage() {
           {plans.map((plan) => {
             const enabledFeatures = catalogue.filter((f) => Boolean(plan.features?.[f.key]));
             const enabledCount = enabledFeatures.length;
+            const planAllowedIntegrations = Array.isArray(plan.allowedIntegrations)
+              ? plan.allowedIntegrations
+              : [];
+            const enabledIntegrations = planAllowedIntegrations.includes('*')
+              ? integrationCatalogue
+              : integrationCatalogue.filter((integ) =>
+                  planAllowedIntegrations.includes(integ.key)
+                );
             const planCurrency = normalizeCurrencyCode(plan.currency || 'INR');
             return (
               <div
@@ -482,6 +625,38 @@ export default function SuperAdminPlansPage() {
                       )}
                     </div>
                   </div>
+
+                  {/* Enabled Integrations */}
+                  {enabledIntegrations.length > 0 && (
+                    <div className="space-y-1.5 mt-3">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-muted">
+                        Included Integrations ({planAllowedIntegrations.includes('*') ? 'All' : enabledIntegrations.length})
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1 pr-1">
+                        {enabledIntegrations.map((integ) => {
+                          const integPrice =
+                            plan.integrationPrices?.[integ.key] !== undefined &&
+                            plan.integrationPrices?.[integ.key] !== null
+                              ? Number(plan.integrationPrices[integ.key])
+                              : defaultIntegrationPriceIn(integ, planCurrency);
+                          return (
+                            <div
+                              key={integ.key}
+                              className="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg text-text bg-emerald-500/5"
+                            >
+                              <span className="flex items-center gap-2 truncate">
+                                <Check size={13} className="text-success shrink-0" />
+                                <span className="truncate">{integ.label}</span>
+                              </span>
+                              <span className="text-[11px] font-semibold text-muted shrink-0">
+                                {formatMoney(integPrice, planCurrency, normalizeCurrencyCode(planCurrency) === 'USD' ? { maxDecimals: 0 } : undefined)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-5 pt-3 border-t border-border-subtle flex items-center justify-between text-xs text-muted">
@@ -692,7 +867,7 @@ export default function SuperAdminPlansPage() {
                       className="inline-flex items-center gap-1.5 text-xs font-bold text-primary-text bg-soft hover:bg-primary/15 border border-primary/20 px-3 py-2 rounded-xl cursor-pointer"
                     >
                       <Calculator size={14} />
-                      Auto-Calculate Price from Features
+                      Auto-Calculate Price (Features &amp; Integrations)
                     </button>
                   </div>
                 </div>
@@ -752,70 +927,86 @@ export default function SuperAdminPlansPage() {
                 </div>
               </div>
 
-              {/* Allowed Lead Integrations */}
+              {/* Allowed Lead Integrations & Pricing */}
               <div className="border border-border rounded-2xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-bold uppercase tracking-wider text-primary-text">
-                      Included Lead Integrations
+                      Included Lead Integrations &amp; Pricing
                     </div>
                     <div className="text-[11px] text-muted">
-                      Select specific integrations for this plan (e.g. Meta Ads only), or Allow All.
+                      Select integrations and set individual monthly prices. Selected integration prices are automatically added to the plan price.
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() =>
-                        setForm((prev) => ({ ...prev, allowedIntegrations: ['meta', 'facebook_lead'] }))
-                      }
+                      onClick={() => setAllowedIntegrationsWithPrice(['meta', 'facebook_lead'])}
                       className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
                     >
                       Meta Ads Only
                     </button>
                     <button
                       type="button"
-                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: ['*'] }))}
+                      onClick={() => setAllowedIntegrationsWithPrice(['*'])}
                       className="px-2 py-1 rounded-lg border border-border bg-soft text-[11px] font-semibold text-text hover:bg-card-hover cursor-pointer"
                     >
                       All
                     </button>
                     <button
                       type="button"
-                      onClick={() => setForm((prev) => ({ ...prev, allowedIntegrations: [] }))}
+                      onClick={() => setAllowedIntegrationsWithPrice([])}
                       className="px-2 py-1 rounded-lg border border-border bg-card text-[11px] font-semibold text-muted hover:bg-soft cursor-pointer"
                     >
                       None / Feature-based
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {integrationCatalogue.map((integ) => {
                     const list = form.allowedIntegrations || [];
                     const selected = list.includes('*') || list.includes(integ.key);
                     return (
-                      <button
+                      <div
                         key={integ.key}
-                        type="button"
-                        onClick={() => {
-                          let next;
-                          if (list.includes('*')) {
-                            next = integrationCatalogue.map((i) => i.key).filter((k) => k !== integ.key);
-                          } else if (list.includes(integ.key)) {
-                            next = list.filter((k) => k !== integ.key);
-                          } else {
-                            next = [...list, integ.key];
-                          }
-                          setForm((prev) => ({ ...prev, allowedIntegrations: next }));
-                        }}
-                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                        className={`flex items-center justify-between gap-3 p-2.5 rounded-xl border transition-colors ${
                           selected
-                            ? 'bg-emerald-500/10 text-success-text border-emerald-500/30'
-                            : 'bg-card text-muted border-border hover:bg-soft'
+                            ? 'bg-soft border-primary/30'
+                            : 'bg-card-alt border-border-subtle'
                         }`}
                       >
-                        {integ.label}
-                      </button>
+                        <label className="flex items-start gap-2.5 cursor-pointer flex-1 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={() => toggleIntegration(integ.key)}
+                            className="mt-1 accent-[var(--primary)] rounded"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-text truncate">
+                              {integ.label}
+                            </div>
+                            <div className="text-[11px] text-muted truncate">
+                              {integ.description}
+                            </div>
+                          </div>
+                        </label>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-muted">{currencySymbol}</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step={normalizeCurrencyCode(form.currency) === 'USD' || normalizeCurrencyCode(form.currency) === 'INR' ? '1' : '0.01'}
+                            value={
+                              form.integrationPrices?.[integ.key] ??
+                              defaultIntegrationPriceIn(integ, form.currency)
+                            }
+                            onChange={(e) => updateIntegrationPrice(integ.key, e.target.value)}
+                            className="w-16 px-2 py-1 text-xs font-semibold rounded-lg border border-border bg-card text-text text-right"
+                            title="Monthly integration price"
+                          />
+                        </div>
+                      </div>
                     );
                   })}
                 </div>

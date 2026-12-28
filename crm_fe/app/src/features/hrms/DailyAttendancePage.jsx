@@ -340,6 +340,10 @@ export default function DailyAttendancePage() {
     setModalError('');
     const checkInIso = combineDateAndTime(form.date, form.checkInTime);
     const checkOutIso = combineDateAndTime(form.date, form.checkOutTime);
+    if (!editingRow && ['Present', 'Late', 'Half Day'].includes(form.status) && !checkInIso) {
+      setModalError('Check-in time is required for Present, Late, or Half Day attendance.');
+      return;
+    }
     if (checkInIso && checkOutIso && new Date(checkOutIso) < new Date(checkInIso)) {
       setModalError('Check-out time cannot be earlier than check-in time.');
       return;
@@ -665,7 +669,9 @@ export default function DailyAttendancePage() {
                     </td>
                     <td className="px-4 py-3 tabular-nums font-medium text-text">
                       {row.checkIn && !row.checkOut
-                        ? `${formatDuration(computeLiveMinutes(row, nowClock.getTime()))} (live)`
+                        ? row.date === todayISO()
+                          ? `${formatDuration(computeLiveMinutes(row, nowClock.getTime()))} (live)`
+                          : <span className="text-amber-700 dark:text-amber-400">Missed check-out</span>
                         : row.workingMinutes != null
                           ? formatDuration(row.workingMinutes)
                           : row.workingHours != null

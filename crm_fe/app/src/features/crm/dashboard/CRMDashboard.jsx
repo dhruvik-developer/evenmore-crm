@@ -201,7 +201,7 @@ export default function DashboardView() {
     { label: "New Leads", value: isInitialLoading ? "—" : String(crmKpis.newLeads), icon: UserPlus, bg: "#ecfdf5", fg: "#10b981", note: isInitialLoading ? "Loading..." : leadsThisWeek + " added this week" },
     { label: "Pending Tasks", value: isInitialLoading ? "—" : String(crmKpis.pendingTasks), icon: Clock, bg: "#fff7e8", fg: "#f59e0b", note: isInitialLoading ? "Loading..." : crmKpis.overdueTasks + " overdue" },
     { label: "Deals in Pipeline", value: isInitialLoading ? "—" : String(crmKpis.pipelineDeals), icon: TrendingUp, bg: "#f5efff", fg: "#8b5cf6", note: isInitialLoading ? "Loading..." : formatShortINR(dealsTotal) },
-    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: currencyIcon, bg: "#ffeef4", fg: "#f43f5e", note: "open deals + open leads" }
+    { label: "Expected Revenue", value: isInitialLoading ? "—" : formatCurrency(crmKpis.revenueExpected), icon: currencyIcon, bg: "#ffeef4", fg: "#f43f5e", note: "open deals" }
   ];
   const activePipelineStages = useMemo(() => {
     const configured = crmStages
@@ -214,31 +214,37 @@ export default function DashboardView() {
     return unique.length > 0 ? unique : DEFAULT_LEAD_STAGES;
   }, [crmStages]);
   const pipeline = useMemo(() => {
-    const grouped = new Map(activePipelineStages.map((stage) => [stage, { count: 0, total: 0 }]));
-    const stageByLower = new Map(activePipelineStages.map((stage) => [stage.toLowerCase(), stage]));
-    const leadStageById = new Map();
-    leads.forEach((lead) => {
-      if (!lead || lead.id == null) return;
-      const matched = stageByLower.get(String(lead.stage || lead.status || "").trim().toLowerCase());
-      if (matched) leadStageById.set(String(lead.id), matched);
+    const FIXED = ["Draft", "In Progress", "Won", "Lost"];
+    const grouped = new Map(FIXED.map((stage) => [stage, { count: 0, total: 0 }]));
+    const stageByLower = new Map();
+    crmStages.forEach((s) => {
+      if (s?.name) stageByLower.set(String(s.name).trim().toLowerCase(), s);
     });
-    const fallbackStage =
-      activePipelineStages.find((stage) => !["won", "lost"].includes(stage.toLowerCase())) ||
-      activePipelineStages[0];
+
+    const bucketDeal = (d) => {
+      const key = String(d?.stage || "").trim().toLowerCase();
+      if (!key || key === "draft" || key === "new lead" || key === "new") return "Draft";
+      if (key === "won" || key === "closed won") return "Won";
+      if (key === "lost" || key === "closed lost" || key === "deal lost" || key === "declined") return "Lost";
+      if (key === "in progress") return "In Progress";
+      const obj = stageByLower.get(key);
+      if (obj) {
+        const mapped = String(obj.dealStage || obj.deal_stage || "").trim();
+        if (FIXED.includes(mapped)) return mapped;
+        if (obj.isWon || obj.is_won) return "Won";
+        if (obj.isLost || obj.is_lost) return "Lost";
+      }
+      return "In Progress";
+    };
 
     deals.forEach((d) => {
-      const raw = String(d?.stage || "").trim().toLowerCase();
-      const resolved =
-        stageByLower.get(raw) ||
-        (d?.leadId != null ? leadStageById.get(String(d.leadId)) : undefined) ||
-        fallbackStage;
-      const entry = grouped.get(resolved);
+      const entry = grouped.get(bucketDeal(d));
       if (!entry) return;
       entry.count += 1;
       entry.total += Number(d?.value) || Number(d?.price) || 0;
     });
 
-    return activePipelineStages.map((stage, i) => {
+    return FIXED.map((stage, i) => {
       const entry = grouped.get(stage) || { count: 0, total: 0 };
       return {
         label: stage,
@@ -248,7 +254,11 @@ export default function DashboardView() {
         fg: pipelineStageStyle(i, theme).fg
       };
     });
-  }, [activePipelineStages, deals, leads, theme]);
+  }, [crmStages, deals, theme]);
+  const allDealsTotal = useMemo(
+    () => pipeline.reduce((sum, p) => sum + (Number(p.total) || 0), 0),
+    [pipeline]
+  );
   const sourceGroups = useMemo(() => {
     const m = new Map();
     leads.forEach((l) => {
@@ -293,7 +303,8 @@ export default function DashboardView() {
   useEffect(() => { if (page > totalPages) setPage(totalPages); }, [page, totalPages]);
   const paginatedTasks = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const completeTask = (t) => {
-    if (t.status === "Completed") return;
+    const st = normaliseTaskStatus(t.status);
+    if (st === "Completed" || st === "Cancelled") return;
     setCompleteTarget(t);
   };
   async function handleComplete(outcome, nextAction, note, options = {}) {
@@ -345,7 +356,7 @@ export default function DashboardView() {
           <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
             <div className="min-w-0">
               <h3 style={{ margin: 0, fontSize: 14, fontWeight: 800, color: "var(--text)" }}>Sales Pipeline</h3>
-              <p style={{ margin: "2px 0 0", fontSize: 11, color: "var(--muted)" }}>Deals by stage from Manage Deals | {formatShortINR(dealsTotal)} total</p>
+              <p style={{ margin: "2px 0 0", fontSize: 11, color: "var(--muted)" }}>Deals by stage from Manage Deals | {formatShortINR(allDealsTotal)} total ({formatShortINR(dealsTotal)} open)</p>
             </div>
             <Link to="/crm/deals" className="shrink-0 whitespace-nowrap" style={{ fontSize: 12, fontWeight: 700, color: "var(--primary)" }}>View Pipeline</Link>
           </div>
@@ -483,6 +494,13 @@ export default function DashboardView() {
                           title="This task is already completed"
                         >
                           <CheckCircle2 size={13} /> Done
+                        </span>
+                      ) : normaliseTaskStatus(t.status) === "Cancelled" ? (
+                        <span
+                          className="inline-flex h-8 items-center gap-1.5 px-3 rounded-lg text-xs font-semibold border border-slate-500/25 bg-slate-500/10 text-slate-600 dark:text-slate-300 select-none"
+                          title="This task was cancelled"
+                        >
+                          Cancelled
                         </span>
                       ) : (
                         <button

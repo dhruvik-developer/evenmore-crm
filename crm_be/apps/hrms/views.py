@@ -385,9 +385,23 @@ class AttendanceViewSet(TenantModelViewSet):
         user_id = request.query_params.get("userId")
         search = (request.query_params.get("search") or "").strip()
 
-        users_qs = User.objects.filter(
-            client_id=client_id, deleted_at__isnull=True, status="Active"
-        ).order_by("name")
+        period_records_qs = AttendanceRecord.objects.filter(
+            client_id=client_id,
+            deleted_at__isnull=True,
+            date__gte=from_date,
+            date__lte=to_date,
+        )
+        recorded_user_ids = list(period_records_qs.values_list("user_id", flat=True).distinct())
+
+        users_qs = (
+            User.objects.filter(client_id=client_id)
+            .filter(
+                Q(deleted_at__isnull=True, status="Active", is_superuser=False)
+                | Q(id__in=recorded_user_ids)
+            )
+            .distinct()
+            .order_by("name")
+        )
         if department:
             users_qs = users_qs.filter(department__iexact=department)
         if user_id:
@@ -395,11 +409,7 @@ class AttendanceViewSet(TenantModelViewSet):
         if search:
             users_qs = users_qs.filter(Q(name__icontains=search) | Q(email__icontains=search))
 
-        records = AttendanceRecord.objects.filter(
-            client_id=client_id,
-            deleted_at__isnull=True,
-            date__gte=from_date,
-            date__lte=to_date,
+        records = period_records_qs.filter(
             user__in=users_qs,
         ).values("user_id", "status", "working_minutes", "overtime_minutes")
 

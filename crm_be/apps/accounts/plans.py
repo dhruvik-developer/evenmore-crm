@@ -211,6 +211,60 @@ DEFAULT_FEATURE_PRICES = {
 }
 
 
+def get_effective_feature_prices():
+    """Return ``{feature_key: price}`` with DB overrides applied."""
+    from .models import CatalogItemPrice
+
+    prices = {k: float(v) for k, v in DEFAULT_FEATURE_PRICES.items()}
+    for row in CatalogItemPrice.objects.filter(item_type="feature"):
+        if row.item_key in prices:
+            prices[row.item_key] = float(row.price_monthly)
+    return prices
+
+
+def get_effective_feature_catalogue():
+    """Return ``SAAS_FEATURE_CATALOGUE`` with DB-overridden ``defaultPrice`` values."""
+    prices = get_effective_feature_prices()
+    return [
+        {**item, "defaultPrice": prices.get(item["key"], item["defaultPrice"])}
+        for item in SAAS_FEATURE_CATALOGUE
+    ]
+
+
+def get_effective_integration_prices():
+    """Return ``{integration_key: price}`` with DB overrides applied."""
+    from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
+    from .models import CatalogItemPrice
+
+    prices = {k: float(v) for k, v in DEFAULT_INTEGRATION_PRICES.items()}
+    for row in CatalogItemPrice.objects.filter(item_type="integration"):
+        if row.item_key in prices:
+            prices[row.item_key] = float(row.price_monthly)
+    return prices
+
+
+def get_effective_integration_categories():
+    """Return integration categories with DB-overridden ``defaultPrice`` values."""
+    from apps.crm.integrations.catalog import get_categories
+
+    prices = get_effective_integration_prices()
+    categories = []
+    for cat in get_categories():
+        categories.append(
+            {
+                **cat,
+                "integrations": [
+                    {
+                        **integ,
+                        "defaultPrice": prices.get(integ["key"], integ.get("defaultPrice", 0)),
+                    }
+                    for integ in cat.get("integrations", [])
+                ],
+            }
+        )
+    return categories
+
+
 def ensure_default_plans():
     """Seed or update Starter, Growth, and Enterprise plans.
 
@@ -261,6 +315,8 @@ def ensure_default_plans():
     }
     enterprise_features = {item["key"]: True for item in SAAS_FEATURE_CATALOGUE}
 
+    from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
+
     Plan.objects.update_or_create(
         code="starter",
         defaults={
@@ -275,6 +331,7 @@ def ensure_default_plans():
             "max_storage_mb": 1024,
             "features": starter_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 1,
         },
@@ -293,6 +350,7 @@ def ensure_default_plans():
             "max_storage_mb": 10240,
             "features": growth_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 2,
         },
@@ -312,6 +370,7 @@ def ensure_default_plans():
             "features": enterprise_features,
             "feature_prices": DEFAULT_FEATURE_PRICES,
             "allowed_integrations": ["*"],
+            "integration_prices": DEFAULT_INTEGRATION_PRICES,
             "is_active": True,
             "sort_order": 3,
         },
@@ -698,7 +757,7 @@ def get_user_seat_summary(client_or_id):
 
         active_users = (
             User.objects.filter(
-                client_id=client.id, deleted_at__isnull=True, status="Active"
+                client_id=client.id, deleted_at__isnull=True, status="Active", is_superuser=False
             )
             .exclude(role__code="CU")
             .count()
@@ -754,3 +813,92 @@ def check_user_seat_limit(client):
             f"Add extra staff seats{rate_hint} or upgrade your plan to add more users."
         )
     return True, ""
+
+
+def classify_plan_change_event(previous_plan, new_plan, *, is_renewal=False):
+    """Determine the SubscriptionHistory event_type for a plan assignment."""
+    if previous_plan is None:
+        return "subscribed"
+    if new_plan is None:
+        return "plan_changed"
+    if previous_plan.id == new_plan.id:
+        return "renewed" if is_renewal else "plan_changed"
+    prev_price = Decimal(str(previous_plan.price_monthly or 0))
+    new_price = Decimal(str(new_plan.price_monthly or 0))
+    if new_price > prev_price:
+        return "upgraded"
+    if new_price < prev_price:
+        return "downgraded"
+    return "plan_changed"
+
+
+def record_subscription_history(
+    *,
+    client,
+    subscription=None,
+    event_type,
+    plan=None,
+    previous_plan=None,
+    previous_status="",
+    actor=None,
+    source="superadmin",
+    notes="",
+    metadata=None,
+    price_override=None,
+):
+    """Append an immutable row to ``saas_subscription_history``.
+
+    Snapshots the effective plan, status, billing cycle, price, period dates,
+    extra users/features, allowed integrations, and acting user so historical
+    records remain accurate even if plans or subscriptions change later.
+    """
+    from .models import SubscriptionHistory
+
+    effective_plan = plan or (subscription.plan if subscription else None)
+    billing_cycle = (subscription.billing_cycle if subscription else "") or ""
+    status_val = (subscription.status if subscription else "") or ""
+    currency = (effective_plan.currency if effective_plan else None) or getattr(client, "currency", None) or "INR"
+
+    if price_override is not None:
+        price = price_override
+    elif subscription is not None and subscription.custom_price is not None:
+        price = subscription.custom_price
+    elif effective_plan is not None:
+        price = effective_plan.price_yearly if billing_cycle == "yearly" else effective_plan.price_monthly
+    else:
+        price = None
+
+    actor_obj = None
+    actor_name = "SYSTEM"
+    actor_email = ""
+    if actor is not None and getattr(actor, "is_authenticated", False):
+        actor_obj = actor
+        actor_name = getattr(actor, "name", None) or getattr(actor, "email", "") or "SYSTEM"
+        actor_email = getattr(actor, "email", "") or ""
+
+    return SubscriptionHistory.objects.create(
+        client=client,
+        subscription=subscription,
+        previous_plan=previous_plan,
+        plan=effective_plan,
+        plan_name=effective_plan.name if effective_plan else "",
+        previous_plan_name=previous_plan.name if previous_plan else "",
+        event_type=event_type,
+        status=status_val,
+        previous_status=previous_status or "",
+        billing_cycle=billing_cycle,
+        price=price,
+        currency=currency,
+        period_start=subscription.current_period_start if subscription else None,
+        period_end=subscription.current_period_end if subscription else None,
+        extra_time_until=subscription.extra_time_until if subscription else None,
+        extra_users=int(getattr(subscription, "extra_users", 0) or 0) if subscription else 0,
+        extra_features=dict(getattr(subscription, "extra_features", None) or {}) if subscription else {},
+        allowed_integrations=list(getattr(subscription, "allowed_integrations", None) or []) if subscription else [],
+        actor=actor_obj,
+        actor_name=actor_name,
+        actor_email=actor_email,
+        source=source,
+        notes=notes or "",
+        metadata=metadata or {},
+    )

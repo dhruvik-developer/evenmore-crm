@@ -585,10 +585,12 @@ export default function LiveChatPage() {
                   <MessageSquare className="w-5 h-5" />
                 </div>
                 <div className="text-sm font-medium text-slate-700 dark:text-slate-300">
-                  No conversations yet
+                  {rooms.length > 0 ? 'No matching conversations' : 'No conversations yet'}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Start a direct chat with an employee or create a department group.
+                  {rooms.length > 0
+                    ? 'Try adjusting your search or department filter.'
+                    : 'Start a direct chat with an employee or create a department group.'}
                 </p>
               </div>
             ) : (

@@ -425,7 +425,7 @@ export default function SupportTicketsPage() {
           <span className="text-xs text-muted-foreground mr-1 flex items-center gap-1 shrink-0">
             <Filter size={12} /> Status:
           </span>
-          {['ALL', 'Open', 'Resolved'].map((label) => (
+          {['ALL', 'Open', 'In Progress', 'Resolved', 'Closed'].map((label) => (
             <button
               key={label}
               onClick={() => setStatusFilter(label)}

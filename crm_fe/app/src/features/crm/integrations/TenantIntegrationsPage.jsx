@@ -641,7 +641,12 @@ export default function TenantIntegrationsPage() {
 
       {/* Connect / Configure Modal */}
       {connectModal.open && connectModal.catalogItem && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${connectModal.existing ? 'Update' : 'Connect'} ${connectModal.catalogItem.label}`}
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+        >
           <div className="bg-card border border-border rounded-2xl shadow-modal w-full max-w-md max-h-[90vh] overflow-y-auto">
             <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-table-head">
               <div className="flex items-center gap-2">
@@ -652,6 +657,7 @@ export default function TenantIntegrationsPage() {
               </div>
               <button
                 type="button"
+                aria-label="Close"
                 onClick={() =>
                   setConnectModal({
                     open: false,
@@ -872,9 +878,10 @@ export default function TenantIntegrationsPage() {
                   <button
                     type="button"
                     onClick={() => {
-                      const url =
+                      const rawUrl =
                         connectModal.existing?.webhook_url ||
                         `${getApiBaseUrl()}/webhooks/leads/${connectModal.catalogItem.key}/`;
+                      const url = rawUrl.startsWith('/') ? `${window.location.origin}${rawUrl}` : rawUrl;
                       navigator.clipboard?.writeText(url);
                       setCopiedWebhook(true);
                       setTimeout(() => setCopiedWebhook(false), 2000);
@@ -885,8 +892,12 @@ export default function TenantIntegrationsPage() {
                   </button>
                 </div>
                 <div className="text-[11px] font-mono text-muted break-all">
-                  {connectModal.existing?.webhook_url ||
-                    `${getApiBaseUrl()}/webhooks/leads/${connectModal.catalogItem.key}/`}
+                  {(() => {
+                    const rawUrl =
+                      connectModal.existing?.webhook_url ||
+                      `${getApiBaseUrl()}/webhooks/leads/${connectModal.catalogItem.key}/`;
+                    return rawUrl.startsWith('/') ? `${window.location.origin}${rawUrl}` : rawUrl;
+                  })()}
                 </div>
               </div>
               <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
