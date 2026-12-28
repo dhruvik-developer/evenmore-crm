@@ -7,9 +7,6 @@ import {
     User,
     Building2,
     ReceiptIndianRupee as Receipt,
-    Percent,
-    BookOpen,
-    CreditCard,
     MapPin,
     Plus,
     Trash2,
@@ -20,44 +17,27 @@ import {
     Check,
     AlertCircle
 } from 'lucide-react';
-import { validateEmail, validatePincode, validateAccountNumber, validateIFSC } from '../../utils/validators';
+import { validateEmail, validatePincode } from '../../utils/validators';
 import { validatePartyGSTIN, validatePartyPhone } from '../../utils/partyValidators';
-import { partiesService } from '../../services/domainServices';
 import { useERP } from '../../context/ERPContext';
-import { PartyTdsFields } from './PartyTdsFields';
 import { PartyOwnerSelect } from './PartyOwnerFields';
 import { usePartyOwnerOptions } from '../../services/partyOwners';
 import { GST_STATE_CODES, EXPORT_PLACE_OF_SUPPLY, gstStateCode, placeOfSupplyFromCode, placeOfSupplyLabel } from '../../utils/gstStates';
 
 const STEPS = [
-    { id: 1, label: 'Basic Info', sublabel: 'Identity & Type', icon: User },
+    { id: 1, label: 'Basic Info', sublabel: 'Identity & Contact', icon: User },
     { id: 2, label: 'GST & Tax', sublabel: 'GSTIN & PAN', icon: Receipt },
-    { id: 3, label: 'TDS / TCS', sublabel: 'Withholding Rules', icon: Percent },
-    { id: 4, label: 'Ledger', sublabel: 'Chart of Accounts', icon: BookOpen },
-    { id: 5, label: 'Payment & Bank', sublabel: 'Credit & Banking', icon: CreditCard },
-    { id: 6, label: 'Addresses & POC', sublabel: 'Locations & Contacts', icon: MapPin },
+    { id: 3, label: 'Addresses & POC', sublabel: 'Locations & Contacts', icon: MapPin },
 ];
 
-const PARTY_TYPES = [
-    {
-        id: 'Customer',
-        label: 'Customer',
-        subtext: 'Client / Buyer for Sales Orders & Invoices',
-        icon: User,
-        activeClass: 'bg-blue-500/10 border-blue-500 text-blue-600 dark:text-blue-400 ring-2 ring-blue-500/20',
-        activeIconClass: 'bg-blue-600 text-white',
-    },
-];
-
-// New parties default to the company's own state (no hard-coded Maharashtra:
-// it made every party of a Gujarat company inter-state / IGST).
+// New customers default to the company's own state (no hard-coded Maharashtra:
+// it made every customer of a Gujarat company inter-state / IGST).
 const getInitialFormData = (party, homeState = '') => {
     const homePlace = placeOfSupplyLabel(homeState);
     const homeStateName = homePlace ? String(homeState).trim() : '';
     if (!party) {
         return {
-            // The server allocates the CUST-/VEND- code on save (BUG-087): a
-            // client-side "PARTY-694" was shown here but never used.
+            // The server allocates the CUST- code on save (BUG-087).
             code: '',
             type: 'Customer',
             name: '',
@@ -73,28 +53,6 @@ const getInitialFormData = (party, homeState = '') => {
             pan: '',
             placeOfSupply: homePlace,
             gstNotes: '',
-            tdsApplicable: false,
-            // TDS spec Module 3: no section is pre-selected (the old '194C'
-            // default would have become every vendor's deduction section).
-            tdsSection: '',
-            tdsRate: '',
-            tdsMode: 'firm_default',
-            entityConstitution: '',
-            tdsExemptReason: '',
-            tdsPayeeCategory: 'any',
-            tcsApplicable: false,
-            tcsSection: '206C',
-            tcsRate: 0.1,
-            ledgerAccount: '1210 - Accounts Receivable',
-            creditLimit: 50000,
-            paymentTerms: 'Net 30',
-            pmsAdvancePaymentPercentage: 0,
-            bankName: '',
-            bankAccountNumber: '',
-            ifscCode: '',
-            accountHolderName: '',
-            openingBalance: '',
-            balance: 0,
             billingAddress: {
                 line1: '',
                 line2: '',
@@ -135,30 +93,6 @@ const getInitialFormData = (party, homeState = '') => {
         placeOfSupply: (party.placeOfSupply && placeOfSupplyFromCode(gstStateCode(party.placeOfSupply)))
             || party.placeOfSupply || homePlace,
         gstNotes: party.gstNotes || '',
-        tdsApplicable: party.tdsApplicable ?? false,
-        tdsSection: party.tdsSection || '',
-        tdsRate: party.tdsRate ?? '',
-        tdsMode: party.tdsMode || 'firm_default',
-        entityConstitution: party.entityConstitution || '',
-        tdsExemptReason: party.tdsExemptReason || '',
-        tdsPayeeCategory: party.tdsPayeeCategory || 'any',
-        tcsApplicable: party.tcsApplicable ?? false,
-        tcsSection: party.tcsSection || '206C',
-        tcsRate: party.tcsRate ?? 0.1,
-        ledgerAccount: party.ledgerAccount || (party.type === 'Vendor' ? '2010 - Accounts Payable' : '1210 - Accounts Receivable'),
-        creditLimit: party.creditLimit ?? 50000,
-        paymentTerms: party.paymentTerms || 'Net 30',
-        pmsAdvancePaymentPercentage: party.pmsAdvancePaymentPercentage !== undefined && party.pmsAdvancePaymentPercentage !== null
-            ? party.pmsAdvancePaymentPercentage
-            : (party.pms_advance_payment_percentage ?? 0),
-        bankName: party.bankName || '',
-        bankAccountNumber: party.bankAccountNumber || '',
-        ifscCode: party.ifscCode || '',
-        accountHolderName: party.accountHolderName || partyName,
-        openingBalance: party.openingBalance !== undefined && party.openingBalance !== null
-            ? (Number(party.openingBalance) === 0 ? '' : Math.abs(Number(party.openingBalance)))
-            : (party.opening_balance ? Math.abs(Number(party.opening_balance)) : ''),
-        balance: party.balance ?? 0,
         billingAddress: party.billingAddress ? {
             line1: party.billingAddress.line1 || '',
             line2: party.billingAddress.line2 || '',
@@ -196,8 +130,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
     const [sameAsBilling, setSameAsBilling] = useState(true);
     const [errorMsg, setErrorMsg] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const { companyProfile, currencySymbol } = useERP();
-    const activeCurrencySymbol = currencySymbol || '₹';
+    const { companyProfile } = useERP();
     const homeState = companyProfile?.state || '';
     const homeCode = gstStateCode(homeState);
     const [formData, setFormData] = useState(() => getInitialFormData(existingParty, homeState));
@@ -313,10 +246,6 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
 
     const validateStep = (currentStep) => {
         if (currentStep === 1) {
-            if (!formData.type) {
-                setErrorMsg('Entity Role (Customer) is required to proceed.');
-                return false;
-            }
             if (!formData.name || !formData.name.trim()) {
                 setErrorMsg('Legal Company / Trade Entity Name is required to proceed.');
                 return false;
@@ -353,39 +282,13 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                     return false;
                 }
             }
-        }
-        if (currentStep === 3) {
             const pan = String(formData.pan || '').trim().toUpperCase();
             if (pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan)) {
                 setErrorMsg('Enter a valid 10-character PAN (5 letters, 4 digits, 1 letter), or leave it blank.');
                 return false;
             }
-            if (formData.tdsMode === 'custom' && (formData.tdsRate === '' || formData.tdsRate === null || formData.tdsRate === undefined)) {
-                setErrorMsg('Enter the custom TDS rate.');
-                return false;
-            }
-            if (formData.tdsMode === 'exempt' && !String(formData.tdsExemptReason || '').trim()) {
-                setErrorMsg('Give the reason this party is exempt from TDS.');
-                return false;
-            }
         }
-        if (currentStep === 5) {
-            if (formData.bankAccountNumber) {
-                const accRes = validateAccountNumber(formData.bankAccountNumber);
-                if (!accRes.isValid) {
-                    setErrorMsg(accRes.message);
-                    return false;
-                }
-            }
-            if (formData.ifscCode) {
-                const ifscRes = validateIFSC(formData.ifscCode);
-                if (!ifscRes.isValid) {
-                    setErrorMsg(ifscRes.message);
-                    return false;
-                }
-            }
-        }
-        if (currentStep === 6) {
+        if (currentStep === 3) {
             if (formData.billingAddress?.pincode) {
                 const pinRes = validatePincode(formData.billingAddress.pincode);
                 if (!pinRes.isValid) {
@@ -427,7 +330,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
 
     const handleNext = () => {
         if (validateStep(step)) {
-            setStep((prev) => Math.min(6, prev + 1));
+            setStep((prev) => Math.min(3, prev + 1));
         }
     };
 
@@ -438,7 +341,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
 
     const handleSubmit = async (e) => {
         if (e && e.preventDefault) e.preventDefault();
-        for (let s = 1; s <= 6; s++) {
+        for (let s = 1; s <= 3; s++) {
             if (!validateStep(s)) {
                 setStep(s);
                 return;
@@ -457,18 +360,8 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
 
         const payload = {
             ...formData,
-            tdsRate: formData.tdsRate === '' ? null : formData.tdsRate,
+            type: 'Customer',
             contacts: validContacts.length > 0 ? validContacts : undefined,
-            openingBalance: formData.openingBalance === '' ? 0 : Math.abs(Number(formData.openingBalance) || 0),
-            balance: formData.balance !== '' && formData.balance !== undefined
-                ? Number(formData.balance)
-                : (formData.openingBalance === '' || Number(formData.openingBalance) === 0
-                    ? 0
-                    : (formData.type === 'Vendor'
-                        ? Math.abs(Number(formData.openingBalance))
-                        : -Math.abs(Number(formData.openingBalance)))),
-            pmsAdvancePaymentPercentage: Number(formData.pmsAdvancePaymentPercentage) || 0,
-            pms_advance_payment_percentage: Number(formData.pmsAdvancePaymentPercentage) || 0,
             shippingAddress: sameAsBilling ? { ...formData.billingAddress } : formData.shippingAddress,
         };
         if (submitting) return;
@@ -484,7 +377,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
         onClose();
     };
 
-    const progressPercentage = Math.round((step / 6) * 100);
+    const progressPercentage = Math.round((step / 3) * 100);
 
     return (
         <div
@@ -507,14 +400,14 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                             <div>
                                 <div className="flex items-center gap-2">
                                     <span className="text-[11px] font-mono tracking-wider uppercase text-blue-700 dark:text-primary font-bold px-2.5 py-0.5 rounded-full bg-blue-50 dark:bg-primary/10 border border-blue-200/60 dark:border-primary/20">
-                                        Commercial Registry
+                                        Customer Registry
                                     </span>
                                     <span className="text-xs text-slate-500 dark:text-muted font-medium">
-                                        Step {step} of 6
+                                        Step {step} of 3
                                     </span>
                                 </div>
                                 <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-text tracking-tight mt-0.5">
-                                    {existingParty ? `Edit Commercial Party: ${existingParty.name}` : 'Register New Commercial Party'}
+                                    {existingParty ? `Edit Customer: ${existingParty.name}` : 'Add New Customer'}
                                 </h2>
                             </div>
                         </div>
@@ -594,62 +487,21 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                     {/* STEP 1: Basic Info */}
                     {step === 1 && (
                         <div className="space-y-5 animate-in fade-in duration-150">
-                            <div>
-                                <label className="block font-bold text-text text-xs mb-2">
-                                    Entity Role & Classification <span className="text-rose-500">*</span>
-                                </label>
-                                <div className="grid grid-cols-1 gap-3">
-                                    {PARTY_TYPES.map((pt) => {
-                                        const Icon = pt.icon;
-                                        const isSelected = formData.type === pt.id;
-                                        return (
-                                            <div
-                                                key={pt.id}
-                                                onClick={() => updateField('type', pt.id)}
-                                                className={`p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
-                                                    isSelected
-                                                        ? pt.activeClass
-                                                        : 'bg-card border-border hover:border-primary/40 hover:bg-soft/40'
-                                                }`}
-                                            >
-                                                <div className="flex items-center justify-between mb-2">
-                                                    <div className={`p-2 rounded-lg ${isSelected ? pt.activeIconClass : 'bg-soft text-muted'}`}>
-                                                        <Icon size={16} />
-                                                    </div>
-                                                    {isSelected && (
-                                                        <span className="w-5 h-5 rounded-full bg-primary text-white flex items-center justify-center shadow-xs">
-                                                            <Check size={11} strokeWidth={3} />
-                                                        </span>
-                                                    )}
-                                                </div>
-                                                <div>
-                                                    <div className="font-bold text-text text-xs">{pt.label}</div>
-                                                    <div className="text-[11px] text-muted mt-0.5 leading-snug">{pt.subtext}</div>
-                                                </div>
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </div>
-
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                 <div>
                                     <label className="block font-bold text-text mb-1.5">
-                                        Partner Master Code
+                                        Customer Master Code
                                     </label>
                                     <div className="relative">
                                         <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-muted">
                                             <Hash size={14} />
                                         </div>
-                                        {/* Read-only: the server owns the code and numbers it by
-                                            party type (CUST- for customers / dual partners, VEND- for
-                                            vendors), matching every existing record (BUG-087). */}
                                         <input
                                             type="text"
-                                            value={formData.code || `${formData.type === 'Vendor' ? 'VEND' : 'CUST'}-#### (assigned on save)`}
+                                            value={formData.code || 'CUST-#### (assigned on save)'}
                                             readOnly
                                             aria-readonly="true"
-                                            title="Party codes are assigned automatically by type when the party is saved."
+                                            title="Customer codes are assigned automatically when the customer is saved."
                                             className={`w-full pl-9 pr-3 py-2.5 bg-soft border border-border rounded-xl font-mono text-xs font-bold outline-none cursor-default ${formData.code ? 'uppercase text-text' : 'text-muted'}`}
                                         />
                                     </div>
@@ -861,278 +713,8 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                         </div>
                     )}
 
-                    {/* STEP 3: TDS / TCS */}
+                    {/* STEP 3: Addresses & Contacts */}
                     {step === 3 && (
-                        <div className="space-y-4 animate-in fade-in duration-150">
-                            {/* TDS Card -- TDS spec Module 3 deductee profile */}
-                            <PartyTdsFields
-                                formData={formData}
-                                updateField={updateField}
-                                partyId={existingParty?.id && /^[0-9a-f-]{36}$/i.test(String(existingParty.id)) ? existingParty.id : null}
-                            />
-
-                            {/* TCS Card */}
-                            <div className={`p-4.5 rounded-2xl border transition-all ${formData.tcsApplicable ? 'bg-primary/5 border-primary/40 ring-1 ring-primary/20' : 'bg-soft/40 border-border'}`}>
-                                <div className="flex items-center justify-between">
-                                    <div className="flex items-center gap-3">
-                                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${formData.tcsApplicable ? 'bg-primary text-white' : 'bg-soft text-muted border border-border'}`}>
-                                            <Receipt size={18} />
-                                        </div>
-                                        <div>
-                                            <span className="font-bold text-text text-xs block">TCS Collection Applicable</span>
-                                            <p className="text-muted text-[11px]">Collect Tax at Source on outward commercial sales over thresholds</p>
-                                        </div>
-                                    </div>
-                                    <label className="relative inline-flex items-center cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={formData.tcsApplicable}
-                                            onChange={(e) => updateField('tcsApplicable', e.target.checked)}
-                                            className="sr-only peer"
-                                        />
-                                        <div className="w-11 h-6 bg-border peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                                    </label>
-                                </div>
-
-                                {formData.tcsApplicable && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3.5 mt-3.5 border-t border-border animate-in fade-in duration-150">
-                                        <div>
-                                            <label className="block font-bold text-text mb-1">TCS Section Code</label>
-                                            <select
-                                                value={formData.tcsSection}
-                                                onChange={(e) => updateField('tcsSection', e.target.value)}
-                                                className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-semibold text-text"
-                                            >
-                                                <option value="206C">206C - Collection on Sale of Goods (0.1%)</option>
-                                                <option value="206C(1H)">206C(1H) - High Turnover Sales (0.1%)</option>
-                                            </select>
-                                        </div>
-                                        <div>
-                                            <label className="block font-bold text-text mb-1">TCS Rate (%)</label>
-                                            <div className="relative">
-                                                <input
-                                                    type="number"
-                                                    step="0.01"
-                                                    value={formData.tcsRate}
-                                                    onChange={(e) => updateField('tcsRate', parseFloat(e.target.value) || 0)}
-                                                    className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-mono font-bold text-text"
-                                                />
-                                                <span className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted font-bold">%</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    )}
-
-                    {/* STEP 4: Ledger */}
-                    {step === 4 && (
-                        <div className="space-y-4 animate-in fade-in duration-150">
-                            <div className="p-4 bg-soft/50 border border-border rounded-2xl space-y-3">
-                                <label className="block font-bold text-text text-xs">
-                                    Primary Chart of Accounts Mapping <span className="text-rose-500">*</span>
-                                </label>
-                                <select
-                                    value={formData.ledgerAccount}
-                                    onChange={(e) => updateField('ledgerAccount', e.target.value)}
-                                    className="w-full p-3 bg-card border border-border rounded-xl text-xs font-semibold text-text focus:ring-2 focus:ring-primary/20"
-                                >
-                                    <option value="1210 - Accounts Receivable">1210 - Accounts Receivable (Current Asset • Sundry Debtors)</option>
-                                    <option value="2010 - Accounts Payable">2010 - Accounts Payable (Current Liability • Sundry Creditors)</option>
-                                    <option value="1220 - Advance Payments to Suppliers">1220 - Advance Payments to Suppliers (Asset Deposit)</option>
-                                    <option value="2020 - Client Advances & Deposits">2020 - Client Advances & Deposits (Liability Holding)</option>
-                                </select>
-                            </div>
-
-                            <div className="p-4 bg-primary/5 border border-primary/20 text-text rounded-2xl flex items-start gap-3">
-                                <div className="p-2 rounded-xl bg-primary text-white shrink-0 shadow-xs">
-                                    <BookOpen size={16} />
-                                </div>
-                                <div className="space-y-1">
-                                    <p className="font-bold text-xs text-primary">Real-Time Ledger Synchronization</p>
-                                    <p className="text-[11px] text-muted leading-relaxed">
-                                        All sales orders, invoices, purchase bills, debit/credit notes, and cash receipts posted for this commercial party will automatically reflect in real-time under this selected balance sheet ledger.
-                                    </p>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* STEP 5: Payment & Bank */}
-                    {step === 5 && (
-                        <div className="space-y-4 animate-in fade-in duration-150">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block font-bold text-text mb-1.5">Approved Credit Limit</label>
-                                    <div className="relative">
-                                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-muted font-bold">
-                                            {activeCurrencySymbol}
-                                        </div>
-                                        <input
-                                            type="number"
-                                            value={formData.creditLimit}
-                                            onChange={(e) => updateField('creditLimit', parseFloat(e.target.value) || 0)}
-                                            className="w-full pl-8 pr-3 py-2.5 bg-soft border border-border rounded-xl text-xs font-mono font-bold text-text focus:bg-card focus:ring-2 focus:ring-primary/20"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div>
-                                    <label className="block font-bold text-text mb-1.5">Standard Payment Terms</label>
-                                    <select
-                                        value={formData.paymentTerms}
-                                        onChange={(e) => updateField('paymentTerms', e.target.value)}
-                                        className="w-full p-2.5 bg-soft border border-border rounded-xl text-xs font-semibold text-text focus:bg-card focus:ring-2 focus:ring-primary/20"
-                                    >
-                                        <option value="Immediate">Immediate / Advance Payment</option>
-                                        <option value="Net 15">Net 15 Days</option>
-                                        <option value="Net 30">Net 30 Days (Standard)</option>
-                                        <option value="Net 45">Net 45 Days</option>
-                                        <option value="Net 60">Net 60 Days</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            {/* PMS Project Advance Payment Setting for Customers */}
-                            {(formData.type === 'Customer' || formData.type === 'Both') && (
-                                <div className="p-4 bg-gradient-to-r from-violet-500/10 via-indigo-500/10 to-blue-500/10 border border-violet-200/80 dark:border-violet-800/40 rounded-2xl space-y-2.5">
-                                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                                        <div className="space-y-0.5">
-                                            <label className="block font-bold text-text text-xs">
-                                                PMS Project Required Advance (%)
-                                            </label>
-                                            <p className="text-[11px] text-muted leading-relaxed">
-                                                Mandatory advance percentage (e.g. 10%, 20%) of sales order value required before converting order to a PMS project. Set to 0% for no advance requirement.
-                                            </p>
-                                        </div>
-                                        <div className="relative w-full sm:w-36 shrink-0">
-                                            <input
-                                                type="number"
-                                                min="0"
-                                                max="100"
-                                                step="1"
-                                                value={formData.pmsAdvancePaymentPercentage ?? 0}
-                                                onChange={(e) => updateField('pmsAdvancePaymentPercentage', Math.max(0, Math.min(100, parseFloat(e.target.value) || 0)))}
-                                                className="w-full pr-8 pl-3 py-2 bg-card border border-border rounded-xl text-xs font-mono font-bold text-text focus:ring-2 focus:ring-primary/20 text-right shadow-2xs"
-                                                placeholder="0"
-                                            />
-                                            <span className="absolute inset-y-0 right-0 pr-3 flex items-center text-muted font-bold text-xs pointer-events-none">%</span>
-                                        </div>
-                                    </div>
-                                    {Number(formData.pmsAdvancePaymentPercentage) > 0 ? (
-                                        <div className="text-[11px] font-semibold text-violet-700 dark:text-violet-300 flex items-center gap-1.5 pt-1 border-t border-violet-200/60 dark:border-violet-800/30">
-                                            <CheckCircle2 size={13} className="shrink-0 text-violet-600" />
-                                            <span>Sales Orders for this customer will require at least <strong>{formData.pmsAdvancePaymentPercentage}% advance payment</strong> before PMS Project can be initiated.</span>
-                                        </div>
-                                    ) : (
-                                        <p className="text-[11px] text-muted pt-1 border-t border-border">
-                                            0% set: Confirmed sales orders can be converted to PMS projects immediately without prior advance payment.
-                                        </p>
-                                    )}
-                                </div>
-                            )}
-
-                            <div className="p-4 bg-soft/50 border border-border rounded-2xl space-y-3">
-                                <span className="font-bold text-text text-xs uppercase tracking-wider block">
-                                    Banking & Disbursement Details
-                                </span>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">Bank Name</label>
-                                        <input
-                                            type="text"
-                                            value={formData.bankName}
-                                            onChange={(e) => updateField('bankName', e.target.value)}
-                                            className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-medium text-text"
-                                            placeholder="e.g. HDFC Bank Ltd"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">Bank Account Number</label>
-                                        <input
-                                            type="text"
-                                            inputMode="numeric"
-                                            pattern="[0-9]*"
-                                            maxLength={18}
-                                            value={formData.bankAccountNumber}
-                                            onChange={(e) => updateField('bankAccountNumber', e.target.value.replace(/\D/g, '').slice(0, 18))}
-                                            className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-mono font-bold text-text"
-                                            placeholder="992810029311"
-                                        />
-                                    </div>
-                                </div>
-
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                    <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">IFSC / Swift Routing Code</label>
-                                        <input
-                                            type="text"
-                                            value={formData.ifscCode}
-                                            onChange={(e) => updateField('ifscCode', e.target.value.toUpperCase())}
-                                            className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-mono uppercase font-bold text-text"
-                                            placeholder="HDFC0001245"
-                                        />
-                                    </div>
-                                    <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">
-                                            Opening Advance Balance ({activeCurrencySymbol}) <span className="text-emerald-600 font-semibold">(Advance Funds / Credit)</span>
-                                        </label>
-                                        <input
-                                            type="number"
-                                            step="any"
-                                            placeholder="0.00"
-                                            value={formData.openingBalance ?? ''}
-                                            onChange={(e) => {
-                                                const val = e.target.value;
-                                                const newOpening = val === '' ? 0 : Number(val);
-                                                // Opening balance represents Opening Advance Balance:
-                                                // Vendor advance is positive (+); Customer advance is negative (-)
-                                                const advBal = newOpening !== 0
-                                                    ? (formData.type === 'Vendor' ? Math.abs(newOpening) : -Math.abs(newOpening))
-                                                    : 0;
-                                                setFormData((prev) => ({
-                                                    ...prev,
-                                                    openingBalance: val,
-                                                    balance: advBal,
-                                                }));
-                                            }}
-                                            className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-mono font-bold text-text"
-                                        />
-                                        <p className="text-[11px] text-muted mt-1">
-                                            {formData.type === 'Vendor'
-                                                ? 'Opening advance paid to vendor (recorded as Advance Balance asset, not bill due).'
-                                                : 'Opening advance received from customer (recorded as Customer Advance credit, not receivable).'}
-                                        </p>
-                                    </div>
-                                    <div>
-                                        <label className="block font-semibold text-muted text-[11px] mb-1">Current Balance ({activeCurrencySymbol})</label>
-                                        <input
-                                            type="number"
-                                            step="any"
-                                            placeholder="0.00"
-                                            value={formData.balance ?? ''}
-                                            onChange={(e) => {
-                                                const val = e.target.value;
-                                                const newBal = val === '' ? 0 : Number(val);
-                                                const oldBal = Number(formData.balance || 0);
-                                                const diff = newBal - oldBal;
-                                                setFormData((prev) => ({
-                                                    ...prev,
-                                                    balance: val,
-                                                    openingBalance: Math.round(((Number(prev.openingBalance) || 0) + diff) * 100) / 100,
-                                                }));
-                                            }}
-                                            className="w-full p-2.5 bg-card border border-border rounded-xl text-xs font-mono font-bold text-text"
-                                        />
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
-                    )}
-
-                    {/* STEP 6: Addresses & Contacts */}
-                    {step === 6 && (
                         <div className="space-y-4 animate-in fade-in duration-150">
                             {/* Billing Address Card */}
                             <div className="bg-soft/50 border border-border p-4 rounded-2xl space-y-3">
@@ -1334,7 +916,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                             </button>
                         ) : (
                             <div className="text-[11px] text-muted font-medium hidden sm:block">
-                                Step 1 of 6 • Commercial Profile Setup
+                                Step 1 of 3 • Customer Profile Setup
                             </div>
                         )}
                     </div>
@@ -1346,7 +928,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                         >
                             Cancel
                         </button>
-                        {existingParty && step < 6 && (
+                        {existingParty && step < 3 && (
                             <button
                                 type="button"
                                 onClick={handleSubmit}
@@ -1357,7 +939,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                 <span>{submitting ? 'Saving...' : 'Save Changes'}</span>
                             </button>
                         )}
-                        {step < 6 ? (
+                        {step < 3 ? (
                             <button
                                 type="button"
                                 onClick={handleNext}
@@ -1374,7 +956,7 @@ export const PartyWizardModal = ({ isOpen, onClose, onSave, existingParty = null
                                 className="flex items-center gap-2 px-6 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl font-bold text-xs transition cursor-pointer shadow-md shadow-emerald-600/20"
                             >
                                 <CheckCircle2 size={16} />
-                                <span>{submitting ? 'Saving...' : (existingParty ? 'Save & Update Party' : 'Complete Registration')}</span>
+                                <span>{submitting ? 'Saving...' : (existingParty ? 'Save & Update Customer' : 'Complete Registration')}</span>
                             </button>
                         )}
                     </div>

@@ -52,7 +52,6 @@ const NotificationsPage = lazy(() => import('../features/notifications/Notificat
 const UsersPage = lazy(() => import('../features/administration/UsersPage'));
 const RolesPage = lazy(() => import('../features/administration/RolesPage'));
 const DepartmentsPage = lazy(() => import('../features/administration/DepartmentsPage'));
-const ClientsPage = lazy(() => import('../features/administration/ClientsPage'));
 const CustomFieldsPage = lazy(() => import('../features/administration/CustomFieldsPage'));
 const SupportTicketsPage = lazy(() => import('../features/administration/SupportTicketsPage'));
 
