@@ -243,7 +243,7 @@ def create_crm_lead(
         custom_owner_id = settings_dict.get("default_owner_id")
         if custom_owner_id:
             owner = User.objects.filter(
-                client_id=client_id, pk=custom_owner_id, deleted_at__isnull=True, status="Active"
+                client_id=client_id, pk=custom_owner_id, deleted_at__isnull=True, status="Active", is_superuser=False
             ).first()
 
         # 3. Resolve Source

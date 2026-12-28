@@ -143,7 +143,7 @@ export default function CalendarPage() {
   // Filters
   const [showMeetings, setShowMeetings] = useState(true);
   const [showTasks, setShowTasks] = useState(true);
-  const [showAllocations, setShowAllocations] = useState(false);
+  const [showAllocations, setShowAllocations] = useState(true);
   const [assigneeId, setAssigneeId] = useState('');
   const [search, setSearch] = useState('');
 

@@ -385,7 +385,7 @@ export const PrintProformaInvoiceModal = ({
           {/* Footer -- Replaced: the software vendor's name does not belong on the
               customer's document. Was:
           <div className="text-center text-[11px] text-slate-400 border-t border-slate-100 pt-3">
-            Commercial document • Created via Evenmore ERP Unified Platform
+            Commercial document • Created via Evenmore CRM Unified Platform
           </div> */}
           <LetterpadFooter company={companyProfile} note="Proforma invoice · not a tax invoice" />
         </div>

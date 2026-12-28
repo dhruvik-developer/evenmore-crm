@@ -4046,7 +4046,7 @@ export default function LeadDetailView({ lead, onBackToLeads }) {
             ) : 'No customer linked'}
           </span>
           <span className="ml-auto flex flex-wrap items-center gap-2">
-            {crmLoaded && canMoveLead && !isLostStage && (!isWonStage || (hasPartiesProducts && !customerId)) && (
+            {crmLoaded && canMoveLead && !isConverted && !isLostStage && (!isWonStage || (hasPartiesProducts && !customerId)) && (
               <button type="button" onClick={handleMarkWon} disabled={winning} className="btn-outline h-8 px-3 rounded-lg text-xs font-semibold disabled:opacity-50">
                 {winning ? 'Saving…' : (isWonStage ? 'Create / link customer' : 'Mark as Won')}
               </button>

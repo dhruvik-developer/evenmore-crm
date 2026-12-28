@@ -100,7 +100,13 @@ def matching_pool(client_id, *, type_key=None, role=None):
 
 def pool_members(pool):
     return list(
-        CallingPoolMember.objects.filter(pool=pool, deleted_at__isnull=True)
+        CallingPoolMember.objects.filter(
+            pool=pool,
+            deleted_at__isnull=True,
+            user__deleted_at__isnull=True,
+            user__client_id=pool.client_id,
+            user__is_superuser=False,
+        )
         .select_related("user")
         .order_by("sequence", "created_at", "id")
     )

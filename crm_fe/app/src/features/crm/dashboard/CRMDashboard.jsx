@@ -291,12 +291,27 @@ export default function DashboardView() {
     Today: tasks.filter((t) => bucket(t) === "Today").length,
     Upcoming: tasks.filter((t) => bucket(t) === "Upcoming").length
   };
-  const filtered = tasks.filter((t) => {
-    const okTab = tab === "All" || bucket(t) === tab;
-    const q = query.trim().toLowerCase();
-    const okQ = !q || text(t.title).includes(q) || text(t.lead).includes(q) || text(t.owner).includes(q);
-    return okTab && okQ;
-  });
+  const bucketRank = (t) => {
+    const st = normaliseTaskStatus(t.status);
+    if (st === "Cancelled") return 4;
+    if (st === "Completed") return 3;
+    const b = bucket(t);
+    if (b === "Overdue") return 0;
+    if (b === "Today") return 1;
+    return 2;
+  };
+  const filtered = tasks
+    .filter((t) => {
+      const okTab = tab === "All" || bucket(t) === tab;
+      const q = query.trim().toLowerCase();
+      const okQ = !q || text(t.title).includes(q) || text(t.lead).includes(q) || text(t.owner).includes(q);
+      return okTab && okQ;
+    })
+    .sort((a, b) => {
+      const rankDiff = bucketRank(a) - bucketRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return String(taskDueISO(a) || "9999-12-31").localeCompare(String(taskDueISO(b) || "9999-12-31"));
+    });
   useEffect(() => { setPage(1); }, [tab, query, pageSize]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages);

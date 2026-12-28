@@ -39,7 +39,7 @@ export default function MainLayout() {
   // Fill the module stores from the API for this session.
   useModuleHydration();
 
-  // Browser tab: "<Page> · <Client company> | Evenmore ERP" so the tab names
+  // Browser tab: "<Page> · <Client company> | Evenmore CRM" so the tab names
   // both the client's workspace and the app (author) brand.
   const brand = useCompanyBrand();
   useEffect(() => {
@@ -50,9 +50,10 @@ export default function MainLayout() {
       const heading = document.querySelector('.content h1') || document.querySelector('.content h2') || document.querySelector('.content h3');
       const fallbackTitle = pathname === '/crm/leads/create-form' ? 'Create Lead' : '';
       const page = ((heading?.textContent || '').trim() || fallbackTitle).slice(0, 60);
-      document.title = [page, brand.name].filter(Boolean).join(' · ') + (page || brand.name ? ' | ' : '') + 'Evenmore ERP';
-      // Pages render lazily; look again briefly until the heading appears.
-      if (!page && tries++ < 20) timer = setTimeout(apply, 250);
+      document.title = [page, brand.name].filter(Boolean).join(' · ') + (page || brand.name ? ' | ' : '') + 'Evenmore CRM';
+      // Pages render lazily or show transient "Loading…" headings; keep checking briefly.
+      const isLoadingTitle = /^loading\b/i.test(page);
+      if ((!page || isLoadingTitle) && tries++ < 25) timer = setTimeout(apply, 250);
     };
     timer = setTimeout(apply, 50);
     return () => clearTimeout(timer);

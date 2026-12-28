@@ -167,7 +167,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
     {
         "key": "wordpress_website",
         "label": "WordPress Website",
-        "category": "real_estate_builders",
+        "category": "web_automation",
         "description": "Implement powerful integrations on your WordPress site to improve lead capture.",
         "icon": "wordpress",
         "requires": ["webhook_secret"],
@@ -177,7 +177,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
     {
         "key": "systeme_io",
         "label": "Systeme.io",
-        "category": "real_estate_builders",
+        "category": "web_automation",
         "description": "Connect Systeme.io with your CRM for smooth lead capture, organized automation.",
         "icon": "zap",
         "requires": ["api_key"],
@@ -187,7 +187,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
     {
         "key": "pabbly",
         "label": "Pabbly",
-        "category": "real_estate_builders",
+        "category": "web_automation",
         "description": "Pabbly Integration for better lead automation and workflow connectivity.",
         "icon": "link",
         "requires": ["webhook_secret"],
@@ -202,7 +202,7 @@ INTEGRATION_CATALOGUE: List[Dict] = [
         "description": "Connect AI content generation and social lead workflows.",
         "icon": "bot",
         "requires": ["webhook_secret"],
-        "feature_key": "webhooks",
+        "feature_key": "ai_gen_post",
         "defaultPrice": 399,
     },
 ]
@@ -264,5 +264,6 @@ def _category_label(key: str) -> str:
         "leads_ads": "Leads & Ads",
         "business_directories": "Business Directories",
         "real_estate_builders": "Real Estate & Builders",
+        "web_automation": "Websites & Automation",
     }
     return labels.get(key, key)

@@ -710,7 +710,10 @@ export default function UserLocationTracking() {
                           <span><strong className="block text-slate-800 leading-tight">{s.name}</strong>{s.email && <span className="block text-[11px] text-slate-400 truncate">{s.email}</span>}</span>
                         </span>
                       </td>
-                      <td className="px-2 py-2.5 text-slate-500">{s.dept}<span className="block text-[11px] text-slate-400">{s.role}</span></td>
+                      <td className="px-2 py-2.5 text-slate-600">
+                        <span className="block font-medium leading-tight">{s.dept || '—'}</span>
+                        {s.role && <span className="block text-[11px] text-slate-400 leading-tight mt-0.5">{s.role}</span>}
+                      </td>
                       <td className="px-2 py-2.5 text-slate-500 font-mono text-[11px]">{s.phone || '—'}</td>
                       <td className="px-2 py-2.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${s.status === 'Online' ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-rose-50 text-rose-500 border-rose-200'}`}>

@@ -553,7 +553,7 @@ export function ProductsPage() {
                       <td className="py-3 px-4 font-semibold text-text">{prod.name}</td>
                       <td className="py-3 px-4 font-mono text-muted">{prod.sku || '—'}</td>
                       <td className="py-3 px-4 font-semibold text-text">
-                        {Number(price || 0).toLocaleString('en-IN')}
+                        ₹{Number(price || 0).toLocaleString('en-IN')}
                       </td>
                       <td className="py-3 px-4">
                         <span

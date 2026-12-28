@@ -976,7 +976,7 @@ class UserViewSet(TenantModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
         # Platform SuperAdmins live outside tenant staff lists, dropdowns, and seat stats.
-        if self.action in ("list", "stats"):
+        if self.action in ("list", "stats") or not getattr(self.request.user, "is_superuser", False):
             qs = qs.exclude(is_superuser=True)
         return qs
 
@@ -1147,7 +1147,13 @@ class UserViewSet(TenantModelViewSet):
             total=Count("id"),
             active=Count("id", filter=Q(status="Active")),
             inactive=Count("id", filter=Q(status="Inactive")),
-            admins=Count("id", filter=Q(role__code="AD")),
+            admins=Count(
+            "id",
+            filter=(
+                Q(role__code__in=["AD", "ADM", "ADMIN"])
+                | Q(role__name__icontains="admin")
+            ),
+        ),
         )
         return rows
 

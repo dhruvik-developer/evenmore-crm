@@ -8189,7 +8189,7 @@ export const ERPProvider = ({ children, }) => {
             const all = (key, inMemory) => pulled[key] || inMemory;
             const snapshot = {
                 metadata: {
-                    appName: 'Evenmore ERP',
+                    appName: 'Evenmore CRM',
                     version: '2.0.0',
                     exportedAt: new Date().toISOString(),
                     exportedDateFormatted: formatDisplayDateTime(new Date()),

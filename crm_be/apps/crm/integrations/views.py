@@ -314,15 +314,22 @@ class IntegrationCatalogView(APIView):
     permission_map = {"read": [("view_lead", "manage_pipeline", "manage_integrations")]}
 
     def get(self, request):
+        from apps.accounts.plans import resolve_client_features_by_id
         from .catalog import get_categories
         client = getattr(request.user, "client", None)
         allowed = get_allowed_integrations_for_client(client)
         allow_all = "*" in allowed
+        client_features = resolve_client_features_by_id(request.client_id)
+        is_super = bool(getattr(request.user, "is_superuser", False))
         categories = get_categories()
         for cat in categories:
             for item in cat.get("integrations", []):
                 key = str(item.get("key") or "").lower()
-                item["is_subscribed"] = allow_all or key in allowed
+                feature_key = item.get("feature_key") or "webhooks"
+                feature_ok = is_super or bool(client_features.get(feature_key, False))
+                sub_ok = allow_all or key in allowed
+                item["feature_enabled"] = feature_ok
+                item["is_subscribed"] = sub_ok and feature_ok
         return Response({"categories": categories, "allowed_integrations": allowed})
 
 

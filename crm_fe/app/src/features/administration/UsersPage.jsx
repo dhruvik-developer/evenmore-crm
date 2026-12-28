@@ -23,6 +23,7 @@ import DepartmentSelect, { useDepartmentNames } from './departments/DepartmentSe
 import { useERP } from '../../context/ERPContext';
 import { useDialogA11y } from '../../hooks/useDialogA11y';
 import { formatDisplayDate, formatDisplayDateTime } from '../../utils/dateUtils';
+import RenewPlanModal from '../../components/common/RenewPlanModal';
 import {
   Users,
   UserCheck,
@@ -292,6 +293,7 @@ function ReportingManagerSelect({ value, onChange, users, excludeUserId }) {
 }
 
 export function UsersPage() {
+  const [showRenewModal, setShowRenewModal] = useState(false);
   // ── Customer Parties from ERP Context ─────────────────────────
   const { parties = [], customers = [] } = useERP();
   const customerParties = useMemo(() => {
@@ -947,17 +949,16 @@ export function UsersPage() {
             const seatLimitReached = totalAllowed > 0 && currentSeats >= totalAllowed;
             return (
               <button
-                onClick={openCreateModal}
-                disabled={seatLimitReached}
-                title={seatLimitReached ? `User seat limit reached (${currentSeats}/${totalAllowed}). Upgrade plan or add extra seats.` : 'Create User'}
-                className={`inline-flex items-center justify-center gap-2 font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs transition-all duration-150 ${
+                onClick={() => (seatLimitReached ? setShowRenewModal(true) : openCreateModal())}
+                title={seatLimitReached ? `User seat limit reached (${currentSeats}/${totalAllowed}). Click to request an upgrade or add extra seats.` : 'Create User'}
+                className={`inline-flex items-center justify-center gap-2 font-semibold text-xs h-9 px-4 rounded-xl shadow-2xs transition-all duration-150 cursor-pointer ${
                   seatLimitReached
-                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                    : 'bg-primary hover:bg-primary-dark text-white hover:shadow active:scale-[0.99] cursor-pointer'
+                    ? 'bg-amber-500/15 text-amber-700 border border-amber-500/30 hover:bg-amber-500/25'
+                    : 'bg-primary hover:bg-primary-dark text-white hover:shadow active:scale-[0.99]'
                 }`}
               >
                 <Plus size={16} strokeWidth={2.4} />
-                <span>{seatLimitReached ? `Seat Limit Reached (${currentSeats}/${totalAllowed})` : 'Create User'}</span>
+                <span>{seatLimitReached ? `Seat Limit Reached (${currentSeats}/${totalAllowed}) — Upgrade` : 'Create User'}</span>
               </button>
             );
           })()}
@@ -995,16 +996,25 @@ export function UsersPage() {
               {tenantSubscription.extraUsers > 0 ? ` + ${tenantSubscription.extraUsers} extra` : ''})
             </span>
           </div>
-          <div className="font-semibold text-primary">
-            {(() => {
-              const cur = tenantSubscription.currency || 'INR';
-              const sym = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' }[cur] || `${cur} `;
-              return tenantSubscription.extraUsersMonthlyCost > 0
-                ? `Extra Staff Payment: +${sym}${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
-                : tenantSubscription.pricePerExtraUser > 0
-                ? `Additional staff: ${sym}${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
-                : '';
-            })()}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="font-semibold text-primary">
+              {(() => {
+                const cur = tenantSubscription.currency || 'INR';
+                const sym = { INR: '₹', USD: '$', EUR: '€', GBP: '£', AED: 'AED ' }[cur] || `${cur} `;
+                return tenantSubscription.extraUsersMonthlyCost > 0
+                  ? `Extra Staff Payment: +${sym}${Number(tenantSubscription.extraUsersMonthlyCost).toLocaleString('en-IN')}/mo`
+                  : tenantSubscription.pricePerExtraUser > 0
+                  ? `Additional staff: ${sym}${Number(tenantSubscription.pricePerExtraUser).toLocaleString('en-IN')}/user/mo`
+                  : '';
+              })()}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRenewModal(true)}
+              className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-primary/10 text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+            >
+              Upgrade / Add Seats
+            </button>
           </div>
         </div>
       )}
@@ -2095,6 +2105,7 @@ export function UsersPage() {
           </div>
         </div>
       )}
+      <RenewPlanModal isOpen={showRenewModal} onClose={() => setShowRenewModal(false)} />
     </div>
   );
 }

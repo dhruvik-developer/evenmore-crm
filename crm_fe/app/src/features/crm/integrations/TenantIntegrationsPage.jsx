@@ -24,6 +24,7 @@ import {
   CheckCircle2,
   Trash2,
   ExternalLink,
+  Lock,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { integrationService } from '../../../services/domainServices';
@@ -31,11 +32,13 @@ import { getApiBaseUrl } from '../../../services/api';
 import { PageHeader } from '../../../components/ui/PageHeader';
 import { useCrmStore } from '../../../stores/crmStore';
 import { useAsyncConfirm } from '../../../components/ui/useAsyncConfirm';
+import RenewPlanModal from '../../../components/common/RenewPlanModal';
 
 const CATEGORY_LABELS = {
   leads_ads: 'LEADS & ADS',
   business_directories: 'BUSINESS DIRECTORIES',
-  real_estate_builders: 'REAL ESTATE, WEB & AUTOMATION',
+  real_estate_builders: 'REAL ESTATE & BUILDERS',
+  web_automation: 'WEBSITES & AUTOMATION',
 };
 
 const PROVIDER_ICONS = {
@@ -92,6 +95,7 @@ export default function TenantIntegrationsPage() {
   const [saving, setSaving] = useState(false);
   const [syncingId, setSyncingId] = useState('');
   const [notice, setNotice] = useState('');
+  const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [capiEvents, setCapiEvents] = useState([]);
   const [capiLoading, setCapiLoading] = useState(false);
@@ -366,11 +370,10 @@ export default function TenantIntegrationsPage() {
     .map((cat) => {
       const items = (cat.integrations || []).filter(
         (i) =>
-          Boolean(i.is_subscribed) &&
-          (!q ||
-            i.label.toLowerCase().includes(q) ||
-            i.description.toLowerCase().includes(q) ||
-            i.key.toLowerCase().includes(q))
+          !q ||
+          i.label.toLowerCase().includes(q) ||
+          i.description.toLowerCase().includes(q) ||
+          i.key.toLowerCase().includes(q)
       );
       return { ...cat, items };
     })
@@ -446,20 +449,30 @@ export default function TenantIntegrationsPage() {
                 <div className="space-y-2">
                   {cat.items.map((integ) => {
                     const existing = connectedByProvider[integ.key];
+                    const isEntitled = Boolean(integ.is_subscribed) && integ.feature_enabled !== false;
                     return (
                       <div
                         key={integ.key}
-                        onClick={() => openConnectModal(integ, existing)}
-                        className="p-3 rounded-xl border border-border bg-card hover:bg-soft cursor-pointer transition-colors"
+                        onClick={() => (isEntitled ? openConnectModal(integ, existing) : setShowUpgradeModal(true))}
+                        className={`p-3 rounded-xl border bg-card transition-colors cursor-pointer ${
+                          isEntitled ? 'border-border hover:bg-soft' : 'border-amber-500/30 bg-amber-500/[0.03] hover:bg-amber-500/[0.07]'
+                        }`}
                       >
                         <div className="flex items-start gap-3">
-                          <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 mt-0.5">
-                            <ProviderIcon providerKey={integ.key} />
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+                            isEntitled ? 'bg-primary/10 text-primary' : 'bg-amber-500/10 text-amber-600'
+                          }`}>
+                            {isEntitled ? <ProviderIcon providerKey={integ.key} /> : <Lock size={15} />}
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold text-sm text-text truncate">{integ.label}</span>
-                              {existing?.is_active ? (
+                              {!isEntitled ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 border border-amber-500/25 shrink-0">
+                                  <Lock size={9} />
+                                  Upgrade Required
+                                </span>
+                              ) : existing?.is_active ? (
                                 <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/10 text-success-text border border-emerald-500/20 shrink-0">
                                   <CheckCircle2 size={10} />
                                   Active
@@ -483,6 +496,7 @@ export default function TenantIntegrationsPage() {
         )}
       </div>
 
+      <RenewPlanModal isOpen={showUpgradeModal} onClose={() => setShowUpgradeModal(false)} />
       {/* Connected Integrations List */}
       {integrations.length > 0 && (
         <div className="bg-card rounded-2xl border border-border shadow-card overflow-hidden">

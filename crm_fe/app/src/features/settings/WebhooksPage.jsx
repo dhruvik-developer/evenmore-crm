@@ -481,19 +481,19 @@ export default function WebhooksPage() {
             <div className="text-xs text-slate-500 space-y-2 pt-2 border-t border-slate-100">
               <div className="flex justify-between py-1">
                 <span>In-App Gateway:</span>
-                <span className="font-semibold text-emerald-600">Online</span>
+                <span className="font-semibold text-emerald-600">Built-in</span>
               </div>
               <div className="flex justify-between py-1">
                 <span>SMTP Email Gateway:</span>
-                <span className="font-semibold text-emerald-600">Ready</span>
+                <span className="font-semibold text-slate-500">Unverified</span>
               </div>
               <div className="flex justify-between py-1">
                 <span>Twilio / Fast2SMS:</span>
-                <span className="font-semibold text-emerald-600">Connected</span>
+                <span className="font-semibold text-amber-600">Not configured</span>
               </div>
               <div className="flex justify-between py-1">
                 <span>Meta WhatsApp Cloud API:</span>
-                <span className="font-semibold text-emerald-600">Active</span>
+                <span className="font-semibold text-amber-600">Not configured</span>
               </div>
             </div>
           </div>

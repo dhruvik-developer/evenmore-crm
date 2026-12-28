@@ -230,7 +230,7 @@ export function SuperAdminUsersPage() {
           <option value="">All Tenants</option>
           {tenants.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.name}
+              {t.slug ? `${t.name} (${t.slug})` : t.name}
             </option>
           ))}
         </select>
@@ -498,7 +498,7 @@ export function SuperAdminLeadsPage() {
           <option value="">All Tenants</option>
           {tenants.map((t) => (
             <option key={t.id} value={t.id}>
-              {t.name}
+              {t.slug ? `${t.name} (${t.slug})` : t.name}
             </option>
           ))}
         </select>

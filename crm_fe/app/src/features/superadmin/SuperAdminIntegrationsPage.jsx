@@ -471,7 +471,7 @@ export default function SuperAdminIntegrationsPage() {
               <option value="">Select Tenant to Manage...</option>
               {tenants.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.name} ({t.plan || 'Standard'})
+                  {t.slug ? `${t.name} [${t.slug}]` : t.name} ({t.plan || 'Standard'})
                 </option>
               ))}
             </select>
@@ -892,7 +892,7 @@ export default function SuperAdminIntegrationsPage() {
                   <option value="">Select tenant...</option>
                   {tenants.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} ({t.plan || 'Standard'})
+                      {t.slug ? `${t.name} [${t.slug}]` : t.name} ({t.plan || 'Standard'})
                     </option>
                   ))}
                 </select>

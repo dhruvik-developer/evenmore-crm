@@ -2,7 +2,8 @@ import React, { useEffect, useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useERP } from '../../context/ERPContext';
 import { Button } from '../../components/ui/Button';
-import { Building, ImagePlus, Trash2, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight } from 'lucide-react';
+import { Building, ImagePlus, Trash2, Database, Save, Check, RotateCcw, AlertTriangle, MapPin, Phone, Hash, AlertCircle, Headphones, HelpCircle, ChevronRight, CreditCard } from 'lucide-react';
+import RenewPlanModal from '../../components/common/RenewPlanModal';
 import { validatePhone, validateGSTIN, validatePAN, validateEmail } from '../../utils/validators';
 import { api } from '../../services/api';
 import { uploadFileToBackend } from '../../services/fileUploadService';
@@ -34,11 +35,13 @@ const GST_STATES = {
 export const SettingsPage = () => {
     const hasPermissionFn = useAppStore((st) => st.hasPermission);
     const currentUser = useAppStore((st) => st.currentUser);
+    const tenantSubscription = useAppStore((st) => st.tenantSubscription);
     const permissions = useAppStore((st) => st.permissions) || [];
     const planFeatures = useAppStore((st) => st.planFeatures);
     const canOpenSupportTickets = canOpenPath('/administration/support-tickets', permissions, currentUser, planFeatures);
     const canSeeTds = ['view_tds', 'manage_tds_settings', 'manage_financial_year'].some((code) => hasPermissionFn?.(code));
     const [settingsTab, setSettingsTab] = useState('general');
+    const [showRenewModal, setShowRenewModal] = useState(false);
     const {
         resetBusinessData,
         exportDatabaseSnapshot,
@@ -673,6 +676,74 @@ export const SettingsPage = () => {
           </div>
         </div>
 
+        {/* Billing & Plan Section */}
+        <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border mb-4">
+            <div className="flex items-center gap-2">
+              <CreditCard className="text-primary" size={18} />
+              <div>
+                <h3 className="font-bold text-sm text-primary">Billing &amp; Subscription Plan</h3>
+                <p className="text-[11px] text-muted mt-0.5">
+                  View your active plan, seat allowance, and submit renewal or upgrade requests.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRenewModal(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-primary text-white hover:bg-primary-dark transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <CreditCard size={14} />
+              Upgrade / Renew Plan
+            </button>
+          </div>
+          {tenantSubscription ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-soft border border-border">
+                <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">Current Plan</div>
+                <div className="text-sm font-bold text-text mt-1">{tenantSubscription.planName || tenantSubscription.plan || 'Standard'}</div>
+              </div>
+              <div className="p-3 rounded-lg bg-soft border border-border">
+                <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">Staff Seats</div>
+                <div className="text-sm font-bold text-text mt-1">
+                  {tenantSubscription.activeUsers ?? 0} / {tenantSubscription.totalAllowedUsers || tenantSubscription.maxUsers || '∞'}
+                </div>
+                {tenantSubscription.extraUsers > 0 && (
+                  <div className="text-[11px] text-muted mt-0.5">
+                    {tenantSubscription.maxUsers} included + {tenantSubscription.extraUsers} extra
+                  </div>
+                )}
+              </div>
+              <div className="p-3 rounded-lg bg-soft border border-border">
+                <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">Status</div>
+                <div className="mt-1">
+                  <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                    tenantSubscription.isExpired
+                      ? 'bg-rose-500/10 text-rose-600'
+                      : 'bg-emerald-500/10 text-emerald-600'
+                  }`}>
+                    {tenantSubscription.isExpired ? 'Expired' : (tenantSubscription.status || 'Active')}
+                  </span>
+                </div>
+              </div>
+              <div className="p-3 rounded-lg bg-soft border border-border">
+                <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">Renewal</div>
+                <div className="text-sm font-bold text-text mt-1">
+                  {typeof tenantSubscription.daysRemaining === 'number'
+                    ? tenantSubscription.daysRemaining <= 0
+                      ? 'Due now'
+                      : `${tenantSubscription.daysRemaining} days left`
+                    : '—'}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              Subscription details are unavailable for this session. Use <strong>Upgrade / Renew Plan</strong> to request plan changes or additional seats.
+            </p>
+          )}
+        </div>
+
         {/* Helpdesk & Support Desk Configuration Section */}
         <div className="bg-card border border-border rounded-xl p-5 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-border mb-4">
@@ -875,6 +946,7 @@ export const SettingsPage = () => {
         </div>
       </div>
       */}
+      <RenewPlanModal isOpen={showRenewModal} onClose={() => setShowRenewModal(false)} />
     </div>
     </div>);
 };

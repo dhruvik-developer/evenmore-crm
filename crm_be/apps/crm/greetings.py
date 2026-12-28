@@ -248,6 +248,7 @@ def send_greeting_to_recipient(
     rendered = render_template_content(template, ctx)
     channel = template.channel
     errors = []
+    skipped_reasons = []
     sent_any = False
 
     if channel in ("email", "both"):
@@ -268,7 +269,7 @@ def send_greeting_to_recipient(
                 logger.warning("Greeting email failed for %s: %s", recipient_email, exc)
                 errors.append(f"Email: {exc}")
         else:
-            errors.append("No email address on file")
+            skipped_reasons.append("No email address on file")
 
     if channel in ("in_app", "both"):
         if user_obj is not None:
@@ -291,9 +292,11 @@ def send_greeting_to_recipient(
                 logger.warning("Greeting in-app notification failed for %s: %s", user_obj.id, exc)
                 errors.append(f"In-app: {exc}")
         elif channel == "in_app":
-            errors.append("In-app channel requires an internal user recipient")
+            skipped_reasons.append("In-app channel requires an internal user recipient")
 
     status = "sent" if sent_any else ("failed" if errors else "skipped")
+    if not errors and skipped_reasons:
+        errors = skipped_reasons
     return GreetingLog.objects.create(
         client_id=client_id,
         created_by=actor,

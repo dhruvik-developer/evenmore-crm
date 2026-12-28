@@ -102,7 +102,7 @@ def owner_options(user):
         raise PermissionDenied("The owner list is only available to staff.")
 
     staff = (
-        User.objects.filter(client_id=user.client_id, deleted_at__isnull=True, status="Active")
+        User.objects.filter(client_id=user.client_id, deleted_at__isnull=True, status="Active", is_superuser=False)
         .exclude(role__code="CU")
         .exclude(party__isnull=False)
         .order_by("name")

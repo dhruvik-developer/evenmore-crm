@@ -70,7 +70,7 @@ def team_roster(client_id):
     roster = {}
     users = (
         User.objects.filter(
-            client_id=client_id, deleted_at__isnull=True, status="Active"
+            client_id=client_id, deleted_at__isnull=True, status="Active", is_superuser=False
         )
         .exclude(role__code="CU")
         .exclude(party__isnull=False)
@@ -130,7 +130,7 @@ def _candidates_for_role(client_id, role, department=None):
     """Active users for a task role: by ``crm_roles``, else by Administration role name/code, else by mapped RBAC role."""
     from apps.accounts.models import User
 
-    base = User.objects.filter(client_id=client_id, deleted_at__isnull=True, status="Active")
+    base = User.objects.filter(client_id=client_id, deleted_at__isnull=True, status="Active", is_superuser=False)
     if not role:
         queryset = base
     else:

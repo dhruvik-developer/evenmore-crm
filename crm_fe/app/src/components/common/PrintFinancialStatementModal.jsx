@@ -314,7 +314,7 @@ export const PrintFinancialStatementModal = ({
             {/* Preparation Notes & Verification */}
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-[11px] text-slate-600 space-y-1">
               <p className="font-semibold text-slate-800">Statement Notes & Legal Compliance:</p>
-              <p>1. Financial figures are extracted directly from Evenmore ERP certified sales invoices, bills of supply, and verified expense vouchers.</p>
+              <p>1. Financial figures are extracted directly from Evenmore CRM certified sales invoices, bills of supply, and verified expense vouchers.</p>
               <p>2. Cost of Goods Sold (COGS) reflects the actual unit procurement cost of inventory items dispatched against finalized commercial invoices.</p>
               <p>3. This document is system-generated and serves as an official accounting transcript for internal audit, tax assessment, and management review.</p>
             </div>
@@ -325,7 +325,7 @@ export const PrintFinancialStatementModal = ({
                 <p className="text-slate-500">Prepared & Certified By:</p>
                 <div className="mt-8 border-t border-slate-400 pt-1.5">
                   <p className="font-bold text-slate-900">Finance & Accounts Department</p>
-                  <p className="text-slate-500 text-[11px]">Evenmore ERP Automated Audit Ledger</p>
+                  <p className="text-slate-500 text-[11px]">Evenmore CRM Automated Audit Ledger</p>
                 </div>
               </div>
               <div className="text-right">
@@ -338,7 +338,7 @@ export const PrintFinancialStatementModal = ({
             </div>
 
             {/* Letterpad Footer */}
-            <LetterpadFooter company={companyProfile} note="Evenmore ERP · Verified Corporate Financial Ledger" />
+            <LetterpadFooter company={companyProfile} note="Evenmore CRM · Verified Corporate Financial Ledger" />
           </div>
         </div>
 

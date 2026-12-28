@@ -10,7 +10,7 @@ import Modal from '../../../components/ui/Modal';
 import './ContractDetailPage.css';
 import { printContract, downloadContractAsPdf } from '../../../utils/contractPrint';
 import { useAppStore } from '../../../stores/appStore';
-import { describeError, pullDealActivities } from '../../../services/crmSync';
+import { describeError, pullDealActivities, crmSync } from '../../../services/crmSync';
 import { uploadFileToBackend } from '../../../services/fileUploadService';
 import { api, resolveFileUrl } from '../../../services/api';
 import { useCrmStore } from '../../../stores/crmStore';
@@ -390,20 +390,45 @@ export default function ContractDetailPage() {
     }
   };
 
+  const storeContracts = useCrmStore((s) => s.contracts);
+  const storeDeals = useCrmStore((s) => s.deals);
+  const storeLoaded = useCrmStore((s) => s.loaded);
+
   function refresh({ keepError = false } = {}) {
     try {
       const found = findContract(id);
-      setRecord({ contract: found.contract, deal: found.deal, loading: false });
-      // Store-driven re-reads keep the current error: a failed update rolls
-      // the store back, which would otherwise wipe the message it just set.
+      if (found.contract) {
+        setRecord({ contract: found.contract, deal: found.deal, loading: false });
+        if (!keepError) setError('');
+        return;
+      }
+      if (!storeLoaded) {
+        setRecord((prev) => ({ ...prev, loading: true }));
+        return;
+      }
+      setRecord({ contract: null, deal: null, loading: false });
       if (!keepError) setError('');
     } catch (failure) { setRecord({ contract: null, deal: null, loading: false }); setError(describeError(failure)); }
   }
 
-  // Contracts and deals live in the CRM store; re-read whenever they change.
-  const storeContracts = useCrmStore((s) => s.contracts);
-  const storeDeals = useCrmStore((s) => s.deals);
-  useEffect(() => { refresh({ keepError: true }); }, [id, storeContracts, storeDeals]);
+  // Contracts and deals live in the CRM store; re-read whenever they change,
+  // and fall back to fetching the single contract by ID when absent from the
+  // initial bulk page (e.g. records beyond page_size=200).
+  useEffect(() => {
+    refresh({ keepError: true });
+    if (id && !findContract(id).contract) {
+      let cancelled = false;
+      setRecord((prev) => (prev.contract ? prev : { ...prev, loading: true }));
+      crmSync.pullOne('contracts', id).then(() => {
+        if (!cancelled) refresh({ keepError: true });
+      }).catch(() => {
+        if (!cancelled && storeLoaded) {
+          setRecord({ contract: null, deal: null, loading: false });
+        }
+      });
+      return () => { cancelled = true; };
+    }
+  }, [id, storeContracts, storeDeals, storeLoaded]);
 
   // The deal's activity feed is its own endpoint (`/crm/deals/{id}/activities/`).
   const [dealActivities, setDealActivities] = useState([]);

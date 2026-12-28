@@ -394,9 +394,10 @@ class AttendanceViewSet(TenantModelViewSet):
         recorded_user_ids = list(period_records_qs.values_list("user_id", flat=True).distinct())
 
         users_qs = (
-            User.objects.filter(client_id=client_id)
+            User.objects.filter(client_id=client_id, is_superuser=False, party__isnull=True)
+            .exclude(role__code="CU")
             .filter(
-                Q(deleted_at__isnull=True, status="Active", is_superuser=False)
+                Q(deleted_at__isnull=True, status="Active")
                 | Q(id__in=recorded_user_ids)
             )
             .distinct()

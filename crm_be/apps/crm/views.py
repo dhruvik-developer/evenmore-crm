@@ -1810,7 +1810,12 @@ class CallingReportView(APIView):
         )
         names = {
             u.pk: u.name
-            for u in User.objects.filter(pk__in=[r["assignee_id"] for r in rows if r["assignee_id"]])
+            for u in User.objects.filter(
+                client_id=client_id,
+                is_superuser=False,
+                deleted_at__isnull=True,
+                pk__in=[r["assignee_id"] for r in rows if r["assignee_id"]],
+            )
         }
         results = []
         for row in rows:
@@ -3180,7 +3185,7 @@ class CalendarFeedView(APIView):
 
         start = request.query_params.get("start")
         end = request.query_params.get("end")
-        types_raw = request.query_params.get("types", "meeting,task")
+        types_raw = request.query_params.get("types", "meeting,task,allocation")
         wanted_types = {t.strip().lower() for t in types_raw.split(",") if t.strip()}
         assignee_id = request.query_params.get("assigneeId")
         client_id = request.client_id
@@ -3416,6 +3421,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
                 deleted_at__isnull=True,
                 is_active=True,
                 status="Active",
+                is_superuser=False,
                 party__isnull=True,
             ).order_by("name")
         ]
@@ -3541,6 +3547,7 @@ class GreetingTemplateViewSet(TenantModelViewSet):
                         deleted_at__isnull=True,
                         is_active=True,
                         status="Active",
+                        is_superuser=False,
                         greeting_opt_out=False,
                         party__isnull=True,
                     )
@@ -3554,6 +3561,11 @@ class GreetingTemplateViewSet(TenantModelViewSet):
                         party__status="Active",
                         party__type__in=["Customer", "Both"],
                     )
+                    if template.channel == "email":
+                        contacts_qs = contacts_qs.exclude(
+                            Q(email__isnull=True) | Q(email=""),
+                            Q(party__email__isnull=True) | Q(party__email=""),
+                        )
                     contact_ids = list(contacts_qs.values_list("id", flat=True))
 
         if user_ids:
@@ -3685,6 +3697,7 @@ class UpcomingCelebrationsView(APIView):
             deleted_at__isnull=True,
             is_active=True,
             status="Active",
+            is_superuser=False,
             party__isnull=True,
         ):
             if u.date_of_birth:
