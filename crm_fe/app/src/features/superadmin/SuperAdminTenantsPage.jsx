@@ -691,6 +691,10 @@ export default function SuperAdminTenantsPage() {
       setAddEmployeeError('Name and email are required.');
       return;
     }
+    if (!addEmployeeForm.roleId) {
+      setAddEmployeeError('Please select a role for this user.');
+      return;
+    }
     const employeePhoneRes = validatePhone(addEmployeeForm.phone, false);
     if (!employeePhoneRes.isValid) {
       setAddEmployeeError(employeePhoneRes.message);
@@ -2467,11 +2471,12 @@ export default function SuperAdminTenantsPage() {
                       </button>
                     </div>
                     <select
+                      required
                       value={addEmployeeForm.roleId}
                       onChange={(e) => setAddEmployeeForm((f) => ({ ...f, roleId: e.target.value }))}
                       className="px-3 py-2 text-xs rounded-lg border border-border bg-card text-text"
                     >
-                      <option value="">Default Role (Staff)</option>
+                      <option value="">Select a role</option>
                       {usersModal.roles.map((r) => (
                         <option key={r.id} value={r.id}>
                           {r.name}

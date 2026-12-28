@@ -260,13 +260,12 @@ def api_exception_handler(exc, context):
         # A database constraint caught what the handler should have. db.md calls
         # these out explicitly (over-dispatch checks, unique document numbers):
         # the constraint is the guarantee, this is the friendly surface.
+        # Raw database text (table/constraint names) is logged server-side only.
         logger.warning("IntegrityError surfaced to the API: %s", exc)
         return Response(
             Conflict(
                 message="That change conflicts with an existing record.",
                 code=Codes.VERSION_CONFLICT,
-                # Constraint and table names stay server-side outside development.
-                detail=str(exc).split("\n")[0] if settings.DEBUG else None,
             ).body(),
             status=http_status.HTTP_409_CONFLICT,
         )

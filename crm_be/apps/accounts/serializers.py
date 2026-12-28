@@ -71,8 +71,23 @@ class MeUserSerializer(BaseModelSerializer):
     def get_isAdmin(self, user):
         return bool(user.is_superuser or (user.role and user.role.code in ("AD", "FC")))
 
+    def _linked_employee(self, user):
+        if not user.employee_id:
+            return None
+        cache_key = "_cached_linked_employee"
+        if hasattr(user, cache_key):
+            return getattr(user, cache_key)
+        try:
+            from apps.hrms import user_link
+            emp = user_link.linked_employee(user)
+        except Exception:
+            emp = None
+        setattr(user, cache_key, emp)
+        return emp
+
     def get_employeeId(self, user):
-        return user.employee.employee_code if user.employee_id else None
+        emp = self._linked_employee(user)
+        return emp.employee_code if emp is not None else None
 
     def get_employeeRecordId(self, user):
         # `employeeId` is the human code (EMP-012); `?employeeId=` filters take
@@ -82,9 +97,10 @@ class MeUserSerializer(BaseModelSerializer):
     def get_managesTeam(self, user):
         # Someone reports to this user: they may read their team's leave
         # (hrms OwnEmployeeScopeMixin.manager_read_scope).
-        if not user.employee_id:
+        emp = self._linked_employee(user)
+        if emp is None:
             return False
-        return user.employee.reports.filter(deleted_at__isnull=True).exists()
+        return emp.reports.filter(deleted_at__isnull=True).exists()
 
     def get_avatar(self, user):
         return user.avatar_url
@@ -103,10 +119,14 @@ class TenantSerializer(BaseModelSerializer):
     features = serializers.SerializerMethodField()
     subscription = serializers.SerializerMethodField()
     allowedIntegrations = serializers.SerializerMethodField()
+    dateFormat = serializers.SerializerMethodField()
 
     class Meta:
         model = Client
-        fields = ["id", "name", "plan", "features", "subscription", "allowedIntegrations"]
+        fields = [
+            "id", "name", "plan", "features", "subscription",
+            "allowedIntegrations", "dateFormat",
+        ]
 
     def get_features(self, client):
         from .plans import resolve_client_features
@@ -119,6 +139,21 @@ class TenantSerializer(BaseModelSerializer):
     def get_allowedIntegrations(self, client):
         from .plans import get_allowed_integrations_for_client
         return get_allowed_integrations_for_client(client)
+
+    def get_dateFormat(self, client):
+        from apps.core.models import Setting
+        from apps.core.views import DEFAULT_PREFERENCES
+
+        default_fmt = DEFAULT_PREFERENCES["dateFormat"]
+        if client is None:
+            return default_fmt
+        with bypass_rls_context():
+            row = Setting.objects.filter(client_id=client.id, key="preferences").first()
+        if row and isinstance(row.value, dict):
+            fmt = row.value.get("dateFormat")
+            if isinstance(fmt, str) and fmt.strip():
+                return fmt.strip()
+        return default_fmt
 
 
 class LoginSerializer(BaseSerializer):
@@ -395,18 +430,6 @@ class UserSerializer(BaseModelSerializer):
     def create(self, validated_data):
         password = validated_data.pop("password", None)
         user = User(**validated_data)
-        if user.role_id is None and user.party_id is None:
-            client_id = user.client_id or self.context.get("client_id")
-            if client_id:
-                default_role = (
-                    Role.objects.filter(client_id=client_id, code="SE").first()
-                    or Role.objects.filter(client_id=client_id)
-                    .exclude(code="AD")
-                    .order_by("created_at")
-                    .first()
-                )
-                if default_role is not None:
-                    user.role = default_role
         if password and str(password).strip():
             user.set_password(str(password).strip())
         else:

@@ -1196,6 +1196,21 @@ class ItemSerializer(BaseModelSerializer):
         ]
         read_only_fields = ["created_at", "updated_at"]
 
+    def validate_selling_price(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
+    def validate_cost_price(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
+    def validate_tax_pct(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
     def to_internal_value(self, data):
         data = dict(ensure_mapping(data))
         camel_map = {

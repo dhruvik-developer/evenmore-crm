@@ -537,7 +537,8 @@ class Subscription(UUIDModel):
     extra_time_note = models.TextField(blank=True, default="")
     extra_users = models.PositiveIntegerField(default=0)
     extra_features = models.JSONField(default=dict, blank=True)
-    allowed_integrations = models.JSONField(default=list, blank=True)
+    # None means "inherit the plan's allowed_integrations"; [] means "no integrations allowed".
+    allowed_integrations = models.JSONField(default=None, null=True, blank=True)
     notes = models.TextField(blank=True, default="")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

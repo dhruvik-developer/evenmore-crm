@@ -317,7 +317,7 @@ def ensure_default_plans():
 
     from apps.crm.integrations.catalog import DEFAULT_INTEGRATION_PRICES
 
-    Plan.objects.update_or_create(
+    Plan.objects.get_or_create(
         code="starter",
         defaults={
             "name": "Starter",
@@ -336,7 +336,7 @@ def ensure_default_plans():
             "sort_order": 1,
         },
     )
-    Plan.objects.update_or_create(
+    Plan.objects.get_or_create(
         code="growth",
         defaults={
             "name": "Growth",
@@ -355,7 +355,7 @@ def ensure_default_plans():
             "sort_order": 2,
         },
     )
-    Plan.objects.update_or_create(
+    Plan.objects.get_or_create(
         code="enterprise",
         defaults={
             "name": "Enterprise",
@@ -473,6 +473,11 @@ def plan_allowed_permission_ids(client_or_id):
 def get_allowed_integrations_for_client(client):
     """Return allowed integration provider keys for ``client``.
 
+    Subscription semantics:
+        - ``None``: inherit the plan's ``allowed_integrations``.
+        - ``[]`` or containing ``"none"``: no integrations allowed.
+        - ``["*"]`` or list of keys: explicit override.
+
     Returns:
         ``["*"]`` when all integrations are allowed,
         a list of allowed provider keys (e.g. ``["meta", "facebook_lead"]``),
@@ -497,17 +502,19 @@ def get_allowed_integrations_for_client(client):
         if sub:
             if sub.status not in ("active", "trialing"):
                 return []
-            sub_allowed = getattr(sub, "allowed_integrations", None) or []
-            if isinstance(sub_allowed, list) and len(sub_allowed) > 0:
-                if "none" in sub_allowed:
+            sub_allowed = getattr(sub, "allowed_integrations", None)
+            if isinstance(sub_allowed, list):
+                cleaned = [str(k).strip().lower() for k in sub_allowed if str(k).strip()]
+                if not cleaned or "none" in cleaned:
                     return []
-                return [str(k).strip().lower() for k in sub_allowed if str(k).strip()]
+                return cleaned
             if sub.plan:
                 plan_allowed = getattr(sub.plan, "allowed_integrations", None) or []
                 if isinstance(plan_allowed, list) and len(plan_allowed) > 0:
-                    if "none" in plan_allowed:
+                    cleaned = [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                    if not cleaned or "none" in cleaned:
                         return []
-                    return [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                    return cleaned
                 sub_extra = getattr(sub, "extra_features", None) or {}
                 if (isinstance(sub.plan.features, dict) and sub.plan.features.get("webhooks")) or (
                     isinstance(sub_extra, dict) and sub_extra.get("webhooks")
@@ -523,14 +530,39 @@ def get_allowed_integrations_for_client(client):
             if plan_obj:
                 plan_allowed = getattr(plan_obj, "allowed_integrations", None) or []
                 if isinstance(plan_allowed, list) and len(plan_allowed) > 0:
-                    if "none" in plan_allowed:
+                    cleaned = [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                    if not cleaned or "none" in cleaned:
                         return []
-                    return [str(k).strip().lower() for k in plan_allowed if str(k).strip()]
+                    return cleaned
                 if isinstance(plan_obj.features, dict) and plan_obj.features.get("webhooks"):
                     return ["*"]
                 return []
 
     return []
+
+
+def calendar_days_delta(target_dt, now=None, tz_name=None):
+    """Calendar-day difference ``(target_date - today).days`` in a single timezone.
+
+    Returns ``0`` for any time today, ``-1`` for yesterday, ``1`` for tomorrow.
+    Falls back to the server's active timezone when ``tz_name`` is missing/invalid.
+    """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    from django.utils import timezone as dj_tz
+
+    if target_dt is None:
+        return 0
+    if now is None:
+        now = dj_tz.now()
+    tz = dj_tz.get_current_timezone()
+    if tz_name:
+        try:
+            tz = ZoneInfo(str(tz_name).strip())
+        except (ZoneInfoNotFoundError, ValueError, KeyError):
+            pass
+    target_date = dj_tz.localtime(target_dt, tz).date()
+    today_date = dj_tz.localtime(now, tz).date()
+    return (target_date - today_date).days
 
 
 def is_integration_allowed_for_client(client, provider_key: str):

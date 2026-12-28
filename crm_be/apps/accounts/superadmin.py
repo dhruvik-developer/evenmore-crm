@@ -24,6 +24,7 @@ from .models import CatalogItemPrice, Client, Permission, Plan, PlanRenewalReque
 from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
 from .plans import (
     SAAS_FEATURE_CATALOGUE,
+    calendar_days_delta,
     classify_plan_change_event,
     ensure_default_plans,
     get_effective_feature_catalogue,
@@ -74,7 +75,7 @@ class PlanSerializer(serializers.ModelSerializer):
     maxStorageMb = serializers.IntegerField(source="max_storage_mb")
     featurePrices = serializers.JSONField(source="feature_prices", required=False)
     allowedIntegrations = serializers.ListField(
-        child=serializers.CharField(), source="allowed_integrations", required=False
+        child=serializers.CharField(), source="allowed_integrations", required=False, allow_null=True
     )
     integrationPrices = serializers.JSONField(source="integration_prices", required=False)
     isActive = serializers.BooleanField(source="is_active", required=False)
@@ -159,7 +160,7 @@ class SubscriptionSerializer(serializers.ModelSerializer):
     effectiveEnd = serializers.SerializerMethodField()
     effectiveStatus = serializers.SerializerMethodField()
     allowedIntegrations = serializers.ListField(
-        child=serializers.CharField(), source="allowed_integrations", required=False
+        child=serializers.CharField(), source="allowed_integrations", required=False, allow_null=True
     )
 
     class Meta:
@@ -326,7 +327,7 @@ class SuperAdminClientCreateSerializer(serializers.Serializer):
     admin_email = serializers.EmailField()
     admin_password = serializers.CharField(write_only=True, min_length=8)
     allowed_integrations = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(), required=False, allow_null=True, default=None
     )
 
     def validate_name(self, value):
@@ -401,7 +402,7 @@ class AssignPlanSerializer(serializers.Serializer):
         child=serializers.BooleanField(), required=False, default=dict
     )
     allowed_integrations = serializers.ListField(
-        child=serializers.CharField(), required=False, default=list
+        child=serializers.CharField(), required=False, allow_null=True, default=None
     )
 
 
@@ -464,10 +465,13 @@ def provision_tenant(validated_data, actor=None):
             )
 
             if plan:
-                raw_allowed = validated_data.get("allowed_integrations") or []
-                allowed_integrations = [
-                    str(k).strip().lower() for k in raw_allowed if str(k).strip()
-                ]
+                raw_allowed = validated_data.get("allowed_integrations")
+                if raw_allowed is None:
+                    allowed_integrations = None
+                else:
+                    cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+                    # On tenant creation, [] keeps its historical meaning: inherit the plan's list.
+                    allowed_integrations = cleaned if cleaned else None
                 sub = Subscription.objects.create(
                     client=client,
                     plan=plan,
@@ -572,7 +576,9 @@ class SuperAdminDashboardView(APIView):
                     if eff_status in ("expired", "past_due", "suspended", "cancelled") or c.status != "Active":
                         need_attention += 1
                         days_delta = (
-                            (sub.current_period_end - now).days if sub.current_period_end else 0
+                            calendar_days_delta(sub.current_period_end, now=now, tz_name=c.timezone)
+                            if sub.current_period_end
+                            else 0
                         )
                         expiring_and_expired.append({
                             "id": str(c.id),
@@ -585,7 +591,7 @@ class SuperAdminDashboardView(APIView):
                         })
                     elif sub.current_period_end and now <= sub.current_period_end <= soon_cutoff:
                         expiring_soon += 1
-                        days_delta = (sub.current_period_end - now).days
+                        days_delta = calendar_days_delta(sub.current_period_end, now=now, tz_name=c.timezone)
                         expiring_and_expired.append({
                             "id": str(c.id),
                             "name": c.name,
@@ -617,7 +623,9 @@ class SuperAdminDashboardView(APIView):
                 role__code__in=["AD", "CEO"],
             ).count()
             plans_available = Plan.objects.filter(is_active=True).count()
-            pending_renewals = PlanRenewalRequest.objects.filter(status="pending").count()
+            pending_renewals = PlanRenewalRequest.objects.filter(
+                status="pending", client__deleted_at__isnull=True
+            ).count()
 
             expiring_and_expired.sort(key=lambda item: item["daysDelta"])
 
@@ -795,29 +803,39 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         client = self.get_object()
-        client.deleted_at = timezone.now()
-        client.status = "Cancelled"
-        client.save(update_fields=["deleted_at", "status", "updated_at"])
-        # Deactivate subscription and revoke all active user sessions for this tenant.
-        sub = getattr(client, "subscription", None)
-        if sub:
-            prev_status = sub.status
-            sub.status = "cancelled"
-            sub.save(update_fields=["status", "updated_at"])
-            record_subscription_history(
-                client=client,
-                subscription=sub,
-                event_type="cancelled",
-                previous_plan=sub.plan,
-                previous_status=prev_status,
-                actor=request.user,
-                source="superadmin_delete_tenant",
-                notes="Tenant deleted / cancelled by SuperAdmin",
+        now = timezone.now()
+        with transaction.atomic():
+            client.deleted_at = now
+            client.status = "Cancelled"
+            client.save(update_fields=["deleted_at", "status", "updated_at"])
+            # Close any pending renewal requests while keeping history.
+            PlanRenewalRequest.objects.filter(client=client, status="pending").update(
+                status="rejected",
+                admin_notes="Tenant deleted",
+                reviewed_by=request.user,
+                reviewed_at=now,
+                updated_at=now,
             )
-        UserSession.objects.filter(client=client, revoked_at__isnull=True).update(
-            revoked_at=timezone.now(),
-            revoked_reason="tenant_cancelled",
-        )
+            # Deactivate subscription and revoke all active user sessions for this tenant.
+            sub = getattr(client, "subscription", None)
+            if sub:
+                prev_status = sub.status
+                sub.status = "cancelled"
+                sub.save(update_fields=["status", "updated_at"])
+                record_subscription_history(
+                    client=client,
+                    subscription=sub,
+                    event_type="cancelled",
+                    previous_plan=sub.plan,
+                    previous_status=prev_status,
+                    actor=request.user,
+                    source="superadmin_delete_tenant",
+                    notes="Tenant deleted / cancelled by SuperAdmin",
+                )
+            UserSession.objects.filter(client=client, revoked_at__isnull=True).update(
+                revoked_at=now,
+                revoked_reason="tenant_cancelled",
+            )
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=True, methods=["post"], url_path="assign-plan")
@@ -861,10 +879,13 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                 k: True for k, v in raw_extra.items() if v and k in valid_keys
             }
         if "allowed_integrations" in request.data:
-            raw_allowed = data.get("allowed_integrations") or []
-            sub_defaults["allowed_integrations"] = [
-                str(k).strip().lower() for k in raw_allowed if str(k).strip()
-            ]
+            raw_allowed = data.get("allowed_integrations")
+            if raw_allowed is None:
+                sub_defaults["allowed_integrations"] = None
+            else:
+                cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+                # On plan assignment, [] keeps its historical meaning: inherit the plan's list.
+                sub_defaults["allowed_integrations"] = cleaned if cleaned else None
         existing_sub = Subscription.objects.filter(client=client).select_related("plan").first()
         prev_plan = existing_sub.plan if existing_sub else None
         prev_status = existing_sub.status if existing_sub else ""
@@ -1047,13 +1068,12 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
 
         with tenant_context(client.id, push_to_db=True):
             data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data or {})
-            if not data.get("roleId"):
-                default_role = (
-                    Role.objects.filter(client=client, code="ST", is_active=True, deleted_at__isnull=True).first()
-                    or Role.objects.filter(client=client, is_active=True, deleted_at__isnull=True).exclude(code="CU").first()
+            raw_role_id = data.get("roleId")
+            if raw_role_id is None or str(raw_role_id).strip() == "":
+                raise ValidationFailed(
+                    "Please select a role for this user.",
+                    field_errors={"roleId": ["This field is required."]},
                 )
-                if default_role is not None:
-                    data["roleId"] = str(default_role.id)
             serializer = UserSerializer(data=data, context={"request": request, "client_id": client.id})
             serializer.is_valid(raise_exception=True)
             with transaction.atomic():
@@ -1087,8 +1107,8 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                         user_link.reconcile(user, employee)
                     elif data.get("createEmployee", True) not in (False, "false", "0", 0):
                         employee = user_link.create_employee_for(user, actor=request.user)
-                        user.employee = employee
-                        user.save(update_fields=["employee", "updated_at"])
+                        user.employee_id = employee.id
+                        user.save(update_fields=["employee_id", "updated_at"])
             return Response(
                 UserSerializer(user, context={"request": request, "client_id": client.id}).data,
                 status=status.HTTP_201_CREATED,
@@ -1701,7 +1721,16 @@ class SuperAdminTenantIntegrationsView(APIView):
                 if subscribe_tenant:
                     sub = Subscription.objects.filter(client_id=client_id).select_related("plan").first()
                     if sub:
-                        current = [str(k).strip().lower() for k in (sub.allowed_integrations or []) if str(k).strip()]
+                        raw_sub = sub.allowed_integrations
+                        if raw_sub is None:
+                            plan_list = [
+                                str(k).strip().lower()
+                                for k in (getattr(sub.plan, "allowed_integrations", None) or [])
+                                if str(k).strip()
+                            ]
+                            current = plan_list
+                        else:
+                            current = [str(k).strip().lower() for k in raw_sub if str(k).strip()]
                         if "*" not in current and provider not in current:
                             if "none" in current:
                                 current = [k for k in current if k != "none"]
@@ -1734,9 +1763,12 @@ class SuperAdminTenantIntegrationSubscriptionsView(APIView):
 
     def post(self, request, client_id):
         raw_allowed = request.data.get("allowed_integrations")
-        if not isinstance(raw_allowed, list):
-            raise ValidationFailed("allowed_integrations must be a list of provider keys.")
-        cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+        if raw_allowed is None:
+            cleaned = None
+        elif isinstance(raw_allowed, list):
+            cleaned = [str(k).strip().lower() for k in raw_allowed if str(k).strip()]
+        else:
+            raise ValidationFailed("allowed_integrations must be a list of provider keys or null.")
 
         with bypass_rls_context():
             client = Client.objects.filter(id=client_id, deleted_at__isnull=True).first()
@@ -1764,7 +1796,9 @@ class SuperAdminTenantIntegrationSubscriptionsView(APIView):
                     metadata={"allowedIntegrations": cleaned},
                 )
             else:
-                prev_integrations = list(sub.allowed_integrations or [])
+                prev_integrations = (
+                    list(sub.allowed_integrations) if isinstance(sub.allowed_integrations, list) else None
+                )
                 sub.allowed_integrations = cleaned
                 sub.save(update_fields=["allowed_integrations", "updated_at"])
                 record_subscription_history(
@@ -2006,6 +2040,7 @@ class SuperAdminRenewalRequestListView(APIView):
                 PlanRenewalRequest.objects.select_related(
                     "client", "plan", "subscription", "requested_by", "reviewed_by"
                 )
+                .filter(client__deleted_at__isnull=True)
                 .order_by("-created_at")
             )
             status_filter = (request.query_params.get("status") or "").strip().lower()
@@ -2016,7 +2051,9 @@ class SuperAdminRenewalRequestListView(APIView):
             if client_id:
                 qs = qs.filter(client_id=client_id)
 
-            pending_count = PlanRenewalRequest.objects.filter(status="pending").count()
+            pending_count = PlanRenewalRequest.objects.filter(
+                status="pending", client__deleted_at__isnull=True
+            ).count()
             results = [serialize_renewal_request(req) for req in qs[:200]]
 
         return Response({"results": results, "pendingCount": pending_count})
@@ -2038,6 +2075,11 @@ class SuperAdminRenewalRequestApproveView(APIView):
             )
             if not req:
                 raise NotFound("Renewal request not found.")
+            if req.client is None or req.client.deleted_at is not None:
+                raise ValidationFailed(
+                    "Cannot approve a renewal request for a deleted tenant.",
+                    code="TENANT_DELETED",
+                )
             if req.status != "pending":
                 raise ValidationFailed(
                     f"This renewal request has already been {req.status}."
@@ -2176,6 +2218,11 @@ class SuperAdminRenewalRequestRejectView(APIView):
             )
             if not req:
                 raise NotFound("Renewal request not found.")
+            if req.client is None or req.client.deleted_at is not None:
+                raise ValidationFailed(
+                    "Cannot approve a renewal request for a deleted tenant.",
+                    code="TENANT_DELETED",
+                )
             if req.status != "pending":
                 raise ValidationFailed(
                     f"This renewal request has already been {req.status}."

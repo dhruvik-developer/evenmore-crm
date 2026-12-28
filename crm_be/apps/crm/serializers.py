@@ -323,6 +323,11 @@ class LeadSerializer(ApprovalFieldsMixin, BaseModelSerializer):
             self.lead_form = form
         return super().validate(attrs)
 
+    def validate_amount(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
     def validate_name(self, value):
         if value and re.search(r"<\s*/?\s*(script|iframe|object|embed|svg)\b|on\w+\s*=", value, re.I):
             raise serializers.ValidationError("HTML/script tags are not allowed.")
@@ -782,6 +787,14 @@ class TaskSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
             "completed_at", "follow_up_task", "created_at", "updated_at",
         ]
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        lead = attrs.get("lead") if "lead" in attrs else getattr(self.instance, "lead", None)
+        deal = attrs.get("deal") if "deal" in attrs else getattr(self.instance, "deal", None)
+        if lead is None and deal is None:
+            raise serializers.ValidationError("Choose a lead or a deal for this task.")
+        return attrs
+
     def get_isForwarded(self, obj):
         flag = getattr(obj, "is_forwarded", None)
         if flag is not None:
@@ -1127,6 +1140,21 @@ class DealSerializer(VisibleLeadDealMixin, ApprovalFieldsMixin, BaseModelSeriali
         ]
         read_only_fields = ["deal_number", "closed_at", "created_at", "updated_at"]
 
+    def validate_value(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
+    def validate_discount(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
+    def validate_tax_rate(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
+
     def _product_names(self, deal):
         cache = getattr(deal, "_product_names_cache", None)
         if cache is not None:
@@ -1231,6 +1259,11 @@ class ContractSerializer(BaseModelSerializer):
             "customerEmail", "created_at", "updated_at",
         ]
         read_only_fields = ["contract_number", "deal", "created_at", "updated_at"]
+
+    def validate_value(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
 
     def get_displayStatus(self, contract):
         return contract_display_status(contract)
@@ -1344,6 +1377,11 @@ class CrmProjectSerializer(BaseModelSerializer):
             "progress", "description", "created_at", "updated_at",
         ]
         read_only_fields = ["code", "deal", "owner", "created_at", "updated_at"]
+
+    def validate_value(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("Can't be negative.")
+        return value
 
     def validate(self, attrs):
         start = attrs.get("start_date") or getattr(self.instance, "start_date", None)
