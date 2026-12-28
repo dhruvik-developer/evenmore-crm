@@ -251,6 +251,7 @@ export default function CallingPoolsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [draft, setDraft] = useState(null);
+  const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(null);
 
@@ -274,17 +275,19 @@ export default function CallingPoolsPage() {
 
   async function handleSave() {
     if (!draft.name.trim()) {
-      showToast?.('Team name is required.');
+      setFormError('Team name is required.');
       return;
     }
+    setFormError('');
     setSaving(true);
     try {
       await saveCallingPool(toPayload(draft));
       setDraft(null);
+      setFormError('');
       showToast?.('Calling pool saved.');
       await load();
     } catch (err) {
-      showToast?.(`Pool not saved — ${describeError(err)}`);
+      setFormError(`Pool not saved — ${describeError(err)}`);
     } finally {
       setSaving(false);
     }
@@ -416,16 +419,21 @@ export default function CallingPoolsPage() {
 
       <Modal
         isOpen={Boolean(draft)}
-        onClose={() => setDraft(null)}
+        onClose={() => { setDraft(null); setFormError(''); }}
         title={draft?.id ? 'Edit Calling Pool' : 'New Calling Pool'}
         size="lg"
         footer={(
           <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setDraft(null)} className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold">Cancel</button>
+            <button type="button" onClick={() => { setDraft(null); setFormError(''); }} className="btn-outline h-9 px-4 rounded-xl text-xs font-semibold">Cancel</button>
             <button type="button" onClick={handleSave} disabled={saving} className="btn-primary h-9 px-4 rounded-xl text-xs font-semibold disabled:opacity-50">{saving ? 'Saving…' : 'Save Pool'}</button>
           </div>
         )}
       >
+        {formError && (
+          <div role="alert" className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+            {formError}
+          </div>
+        )}
         {draft && <PoolEditor draft={draft} setDraft={setDraft} taskTypes={types.types} roles={types.roles} employees={employees} />}
       </Modal>
 

@@ -301,11 +301,12 @@ export function SuperAdminUsersPage() {
             </tbody>
           </table>
         </div>
-        <div className="border-t border-border-subtle px-3">
-          <Pagination
-            total={totalUsers}
-            page={page}
-            pageSize={pageSize}
+        {!loading && (
+          <div className="border-t border-border-subtle px-3">
+            <Pagination
+              total={totalUsers}
+              page={page}
+              pageSize={pageSize}
             pageSizeOptions={[10, 20, 50, 100]}
             onPageSizeChange={(sz) => {
               setPageSize(sz);
@@ -313,7 +314,8 @@ export function SuperAdminUsersPage() {
             }}
             onChange={(nextPage) => setPage(nextPage)}
           />
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

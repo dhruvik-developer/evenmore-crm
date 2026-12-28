@@ -90,6 +90,8 @@ export default function MasterTasksPage() {
   // generates a lead's stage tasks reads the same rows.
   const storeTasks = useCrmStore((s) => s.masterTasks);
   const storeStages = useCrmStore((s) => s.stages);
+  const crmStatus = useCrmStore((s) => s.status);
+  const isInitialLoading = Boolean(crmStatus?.loading && !crmStatus?.loaded);
   const activeStageIds = useMemo(
     () => new Set(storeStages.filter((s) => s.isActive !== false && s.status !== 'Inactive').map((s) => String(s.id))),
     [storeStages]
@@ -487,8 +489,12 @@ export default function MasterTasksPage() {
               {pageItems.length === 0 && (
                 <tr>
                   <td colSpan={9} className="px-4 py-10 text-left sm:text-center">
-                    <p className="text-sm font-semibold text-text">No tasks found</p>
-                    <p className="text-xs text-muted mt-1">Try a different search or reset filters.</p>
+                    <p className="text-sm font-semibold text-text">
+                      {isInitialLoading ? 'Loading tasks...' : 'No tasks found'}
+                    </p>
+                    {!isInitialLoading && (
+                      <p className="text-xs text-muted mt-1">Try a different search or reset filters.</p>
+                    )}
                   </td>
                 </tr>
               )}

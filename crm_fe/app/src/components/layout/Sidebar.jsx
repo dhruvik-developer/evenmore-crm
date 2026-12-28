@@ -129,7 +129,10 @@ const NAV = [
       { label: 'Users', to: '/administration/users' },
       { label: 'Roles', to: '/administration/roles' },
       { label: 'Departments', to: '/administration/departments' },
+      { label: 'Custom Fields', to: '/administration/custom-fields' },
       { label: 'Support Tickets', to: '/administration/support-tickets' },
+      { label: 'Webhooks', to: '/settings/webhooks' },
+      { label: 'System Settings', to: '/administration/settings' },
     ],
   },
   {

@@ -52,6 +52,8 @@ function allocationTaskRow(allocation) {
 
 export default function TasksPage() {
   const crmTasks = useCrmStore((s) => s.tasks);
+  const crmStatus = useCrmStore((s) => s.status);
+  const isLoading = Boolean(crmStatus?.loading && !crmStatus?.loaded);
   const taskAllocations = useCrmStore((s) => s.taskAllocations);
   const tasks = useMemo(
     () => [...crmTasks, ...taskAllocations.map(allocationTaskRow)],
@@ -495,7 +497,7 @@ export default function TasksPage() {
             aria-label="Filter tasks by status"
             className="flex flex-wrap gap-1.5 pb-0.5"
           >
-            {['All', 'Open', 'In Progress', 'Waiting', 'Overdue', 'Completed', 'Forwarded'].map((status) => (
+            {['All', 'Open', 'In Progress', 'Waiting', 'Overdue', 'Completed', 'Cancelled', 'Forwarded'].map((status) => (
               <button
                 key={status}
                 type="button"
@@ -542,7 +544,7 @@ export default function TasksPage() {
           columns={columns}
           data={filteredTasks}
           rowKey="id"
-          emptyMessage="No tasks found matching your filters."
+          emptyMessage={isLoading ? 'Loading tasks...' : 'No tasks found matching your filters.'}
           embedded
         />
       </div>

@@ -280,8 +280,17 @@ export default function LeavePage() {
             </div>
             <div className="mt-3 flex items-baseline justify-between">
               <div>
-                <span className="text-2xl font-bold text-text">{b.available}</span>
-                <span className="text-[11px] text-muted ml-1">days left</span>
+                {b.isPaid === false || /without pay|\blwp\b/i.test(String(b.name || b.code || '')) ? (
+                  <>
+                    <span className="text-lg font-bold text-text">Unlimited</span>
+                    <span className="text-[11px] text-muted ml-1">(Unpaid)</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="text-2xl font-bold text-text">{b.available}</span>
+                    <span className="text-[11px] text-muted ml-1">days left</span>
+                  </>
+                )}
               </div>
               <div className="text-[11px] text-muted text-right space-x-2">
                 <span>Used: <strong className="text-text">{b.used}</strong></span>

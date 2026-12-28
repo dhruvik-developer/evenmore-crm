@@ -237,7 +237,7 @@ export default function SuperAdminIntegrationsPage() {
   };
 
   const openAssignModal = (presetProvider = 'meta', presetTenantId = '') => {
-    const tenantId = presetTenantId || selectedTenant?.id || tenants[0]?.id || '';
+    const tenantId = presetTenantId || selectedTenant?.id || '';
     const entry = getCatalogEntry(presetProvider);
     setAssignModal({
       open: true,
@@ -957,8 +957,8 @@ export default function SuperAdminIntegrationsPage() {
                 </div>
                 {credentialFields(assignModal.provider).map((field) => (
                   <div key={field} className="space-y-1">
-                    <label className="text-xs font-bold text-text-secondary block capitalize">
-                      {field.replace(/_/g, ' ')}
+                    <label className="text-xs font-bold text-text-secondary block">
+                      {field.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).replace(/\bId\b/g, 'ID').replace(/\bApi\b/g, 'API').replace(/\bUrl\b/g, 'URL')}
                     </label>
                     <input
                       type={

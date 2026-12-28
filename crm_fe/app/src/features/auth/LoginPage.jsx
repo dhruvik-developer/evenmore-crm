@@ -186,7 +186,9 @@ export default function LoginPage() {
       );
       const permissions = useAppStore.getState().permissions || [];
       const userCanUseDashboard = canUseDashboard(currentUser, permissions);
-      const defaultDest = isCustomer
+      const defaultDest = currentUser?.isSuperuser
+        ? '/superadmin/dashboard'
+        : isCustomer
         ? '/customer/projects'
         : userCanUseDashboard
         ? '/dashboard'
