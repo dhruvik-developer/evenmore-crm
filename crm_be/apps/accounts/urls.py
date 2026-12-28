@@ -15,6 +15,7 @@ from .superadmin import (
     SuperAdminRenewalRequestListView,
     SuperAdminRenewalRequestRejectView,
     SuperAdminSetIntegrationCredentialsView,
+    SuperAdminSubscriptionHistoryListView,
     SuperAdminTenantIntegrationSubscriptionsView,
     SuperAdminTenantIntegrationsView,
     SuperAdminSyncIntegrationView,
@@ -72,5 +73,6 @@ superadmin_urlpatterns = [
     path("renewal-requests/", SuperAdminRenewalRequestListView.as_view(), name="superadmin-renewal-requests"),
     path("renewal-requests/<uuid:pk>/approve/", SuperAdminRenewalRequestApproveView.as_view(), name="superadmin-renewal-request-approve"),
     path("renewal-requests/<uuid:pk>/reject/", SuperAdminRenewalRequestRejectView.as_view(), name="superadmin-renewal-request-reject"),
+    path("subscription-history/", SuperAdminSubscriptionHistoryListView.as_view(), name="superadmin-subscription-history"),
     path("", include(superadmin_router.urls)),
 ]

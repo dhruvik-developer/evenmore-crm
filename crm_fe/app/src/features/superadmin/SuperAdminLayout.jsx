@@ -9,11 +9,14 @@ import {
   Shield,
   Mail,
   Link2,
+  History,
   ChevronDown,
   LogOut,
   ExternalLink,
   Menu,
   X,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useAppStore } from '../../stores/appStore';
 import { logout } from '../../services/authService';
@@ -22,6 +25,7 @@ const NAV_ITEMS = [
   { to: '/superadmin/dashboard', label: 'Dashboard', icon: LayoutGrid },
   { to: '/superadmin/tenants', label: 'Tenants', icon: Users },
   { to: '/superadmin/plans', label: 'Subscription Plans', icon: FileSpreadsheet },
+  { to: '/superadmin/subscription-history', label: 'Subscription History', icon: History },
   { to: '/superadmin/pricing-catalogue', label: 'Pricing Catalogue', icon: Tag },
   { to: '/superadmin/integrations', label: 'Integrations', icon: Link2 },
   { to: '/superadmin/access-control', label: 'Access Control', icon: KeyRound },
@@ -33,6 +37,8 @@ export default function SuperAdminLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const currentUser = useAppStore((s) => s.currentUser);
+  const theme = useAppStore((s) => s.theme) || 'light';
+  const setTheme = useAppStore((s) => s.setTheme);
   const mobileSidebarOpen = useAppStore((s) => s.mobileSidebarOpen);
   const setMobileSidebarOpen = useAppStore((s) => s.setMobileSidebarOpen);
   const toggleMobileSidebar = useAppStore((s) => s.toggleMobileSidebar);
@@ -206,6 +212,16 @@ export default function SuperAdminLayout() {
             </div>
           </div>
 
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              className="p-2 rounded-lg text-muted hover:text-text hover:bg-soft transition-colors cursor-pointer"
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
           <div className="relative" ref={menuRef}>
             <button
               type="button"
@@ -254,6 +270,7 @@ export default function SuperAdminLayout() {
                   </button>
                 </div>
             )}
+          </div>
           </div>
         </header>
 

@@ -20,16 +20,18 @@ from apps.core.validators import validate_email_format, validate_phone_number
 from apps.crm.models import Lead
 
 from .authentication import build_tokens
-from .models import CatalogItemPrice, Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, User, UserSession
+from .models import CatalogItemPrice, Client, Permission, Plan, PlanRenewalRequest, Role, Subscription, SubscriptionHistory, User, UserSession
 from .permission_catalogue import grouped_catalogue, seed_roles, sync_permissions
 from .plans import (
     SAAS_FEATURE_CATALOGUE,
+    classify_plan_change_event,
     ensure_default_plans,
     get_effective_feature_catalogue,
     get_effective_feature_prices,
     get_effective_integration_categories,
     get_effective_integration_prices,
     get_subscription_state,
+    record_subscription_history,
     serialize_renewal_request,
 )
 from .serializers import ClientSerializer, DUPLICATE_EMAIL_MESSAGE, RoleSerializer, UserSerializer
@@ -429,7 +431,7 @@ def _resolve_plan(plan_id=None, plan_name=None):
     return Plan.objects.order_by("sort_order", "price_monthly").first()
 
 
-def provision_tenant(validated_data):
+def provision_tenant(validated_data, actor=None):
     """Create a Client, Subscription, seed roles/permissions/config, and create its tenant admin."""
     with bypass_rls_context():
         slug = validated_data.get("slug") or _unique_slug(validated_data["name"])
@@ -466,7 +468,7 @@ def provision_tenant(validated_data):
                 allowed_integrations = [
                     str(k).strip().lower() for k in raw_allowed if str(k).strip()
                 ]
-                Subscription.objects.create(
+                sub = Subscription.objects.create(
                     client=client,
                     plan=plan,
                     status=sub_status,
@@ -477,6 +479,16 @@ def provision_tenant(validated_data):
                     current_period_start=now,
                     current_period_end=period_end,
                     allowed_integrations=allowed_integrations,
+                )
+                record_subscription_history(
+                    client=client,
+                    subscription=sub,
+                    event_type="subscribed",
+                    plan=plan,
+                    actor=actor,
+                    source="superadmin_create_tenant",
+                    notes=validated_data.get("notes") or f"Initial plan assigned on tenant creation ({billing_cycle}, {duration_days}d)",
+                    metadata={"durationDays": duration_days},
                 )
 
             with tenant_context(client.id, push_to_db=True):
@@ -632,7 +644,7 @@ class SuperAdminDashboardView(APIView):
                     "plansAvailable": plans_available,
                     "pendingRenewalRequests": pending_renewals,
                 },
-                "expiringAndExpired": expiring_and_expired[:20],
+                "expiringAndExpired": expiring_and_expired,
                 "planDistribution": plan_distribution,
             })
 
@@ -766,7 +778,7 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         serializer = SuperAdminClientCreateSerializer(data=request.data)
         if not serializer.is_valid():
             raise ValidationFailed("Invalid tenant payload.", field_errors=serializer.errors)
-        client, admin_user = provision_tenant(serializer.validated_data)
+        client, admin_user = provision_tenant(serializer.validated_data, actor=request.user)
         client = Client.objects.select_related("subscription", "subscription__plan").get(pk=client.pk)
         payload = SuperAdminClientDetailSerializer(client).data
         payload["adminEmail"] = admin_user.email
@@ -789,8 +801,19 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         # Deactivate subscription and revoke all active user sessions for this tenant.
         sub = getattr(client, "subscription", None)
         if sub:
+            prev_status = sub.status
             sub.status = "cancelled"
             sub.save(update_fields=["status", "updated_at"])
+            record_subscription_history(
+                client=client,
+                subscription=sub,
+                event_type="cancelled",
+                previous_plan=sub.plan,
+                previous_status=prev_status,
+                actor=request.user,
+                source="superadmin_delete_tenant",
+                notes="Tenant deleted / cancelled by SuperAdmin",
+            )
         UserSession.objects.filter(client=client, revoked_at__isnull=True).update(
             revoked_at=timezone.now(),
             revoked_reason="tenant_cancelled",
@@ -842,9 +865,25 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             sub_defaults["allowed_integrations"] = [
                 str(k).strip().lower() for k in raw_allowed if str(k).strip()
             ]
-        sub, _ = Subscription.objects.update_or_create(
+        existing_sub = Subscription.objects.filter(client=client).select_related("plan").first()
+        prev_plan = existing_sub.plan if existing_sub else None
+        prev_status = existing_sub.status if existing_sub else ""
+        sub, created = Subscription.objects.update_or_create(
             client=client,
             defaults=sub_defaults,
+        )
+        event_type = classify_plan_change_event(prev_plan, plan, is_renewal=False)
+        record_subscription_history(
+            client=client,
+            subscription=sub,
+            event_type=event_type,
+            plan=plan,
+            previous_plan=prev_plan,
+            previous_status=prev_status,
+            actor=request.user,
+            source="superadmin_assign_plan",
+            notes=data.get("notes") or f"Assigned {plan.name} ({billing_cycle}, {duration_days}d)",
+            metadata={"durationDays": duration_days, "created": created},
         )
         client.plan = plan.name
         if sub_status in ("active", "trialing"):
@@ -863,8 +902,19 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         client.status = "Suspended"
         client.save(update_fields=["status", "updated_at"])
         if hasattr(client, "subscription"):
+            prev_status = client.subscription.status
             client.subscription.status = "suspended"
             client.subscription.save(update_fields=["status", "updated_at"])
+            record_subscription_history(
+                client=client,
+                subscription=client.subscription,
+                event_type="suspended",
+                previous_plan=client.subscription.plan,
+                previous_status=prev_status,
+                actor=request.user,
+                source="superadmin_suspend",
+                notes="Tenant suspended by SuperAdmin",
+            )
         return Response(SuperAdminClientDetailSerializer(client).data)
 
     @action(detail=True, methods=["post"])
@@ -873,8 +923,19 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
         client.status = "Active"
         client.save(update_fields=["status", "updated_at"])
         if hasattr(client, "subscription"):
+            prev_status = client.subscription.status
             client.subscription.status = "active"
             client.subscription.save(update_fields=["status", "updated_at"])
+            record_subscription_history(
+                client=client,
+                subscription=client.subscription,
+                event_type="activated",
+                previous_plan=client.subscription.plan,
+                previous_status=prev_status,
+                actor=request.user,
+                source="superadmin_activate",
+                notes="Tenant activated by SuperAdmin",
+            )
         return Response(SuperAdminClientDetailSerializer(client).data)
 
     @action(detail=True, methods=["post"], url_path="grant-extra-time")
@@ -901,6 +962,16 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             sub.extra_time_until = None
             sub.extra_time_note = ""
             sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+            record_subscription_history(
+                client=client,
+                subscription=sub,
+                event_type="extra_time_cleared",
+                previous_plan=sub.plan,
+                previous_status=sub.status,
+                actor=request.user,
+                source="superadmin_extra_time",
+                notes=note or "Extra grace time cleared by SuperAdmin",
+            )
         else:
             try:
                 extra_days = int(raw_days)
@@ -915,6 +986,17 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
             sub.extra_time_until = base + timedelta(days=extra_days)
             sub.extra_time_note = note or f"Granted {extra_days} extra day(s) by SuperAdmin"
             sub.save(update_fields=["extra_time_until", "extra_time_note", "updated_at"])
+            record_subscription_history(
+                client=client,
+                subscription=sub,
+                event_type="extra_time_granted",
+                previous_plan=sub.plan,
+                previous_status=sub.status,
+                actor=request.user,
+                source="superadmin_extra_time",
+                notes=sub.extra_time_note,
+                metadata={"extraDays": extra_days},
+            )
 
             if client.status != "Active":
                 client.status = "Active"
@@ -922,6 +1004,24 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
 
         client.refresh_from_db()
         return Response(SuperAdminClientDetailSerializer(client).data)
+
+    @action(detail=True, methods=["get"], url_path="subscription-history")
+    def subscription_history(self, request, pk=None):
+        """Return subscription & plan lifecycle history for a single tenant."""
+        client = self.get_object()
+        rows = (
+            SubscriptionHistory.objects.filter(client=client)
+            .select_related("client", "plan", "previous_plan", "actor")
+            .order_by("-created_at")[:200]
+        )
+        return Response(
+            {
+                "clientId": str(client.id),
+                "clientName": client.name,
+                "results": [serialize_subscription_history(r) for r in rows],
+                "count": len(rows),
+            }
+        )
 
     @action(detail=True, methods=["get", "post"])
     def users(self, request, pk=None):
@@ -963,6 +1063,17 @@ class SuperAdminClientViewSet(viewsets.ModelViewSet):
                         if sub and sub.plan and sub.plan.max_users > 0:
                             sub.extra_users = int(sub.extra_users or 0) + 1
                             sub.save(update_fields=["extra_users", "updated_at"])
+                            record_subscription_history(
+                                client=client,
+                                subscription=sub,
+                                event_type="extra_seat_added",
+                                previous_plan=sub.plan,
+                                previous_status=sub.status,
+                                actor=request.user,
+                                source="superadmin_add_user",
+                                notes=f"Added 1 extra user seat (total extra: {sub.extra_users})",
+                                metadata={"extraUsers": sub.extra_users},
+                            )
                         else:
                             raise PermissionDenied(reason, code="USER_SEAT_LIMIT")
                 user = serializer.save(client=client, created_by=request.user)
@@ -1173,7 +1284,7 @@ class SuperAdminUserListView(APIView):
                 except (TypeError, ValueError):
                     page = 1
                 try:
-                    page_size = min(200, max(1, int(page_size_param or 25)))
+                    page_size = min(1000, max(1, int(page_size_param or 25)))
                 except (TypeError, ValueError):
                     page_size = 25
                 offset = (page - 1) * page_size
@@ -1244,7 +1355,7 @@ class SuperAdminLeadListView(APIView):
                 except (TypeError, ValueError):
                     page = 1
                 try:
-                    page_size = min(200, max(1, int(page_size_param or 25)))
+                    page_size = min(1000, max(1, int(page_size_param or 25)))
                 except (TypeError, ValueError):
                     page_size = 25
                 offset = (page - 1) * page_size
@@ -1642,9 +1753,31 @@ class SuperAdminTenantIntegrationSubscriptionsView(APIView):
                     status="active",
                     allowed_integrations=cleaned,
                 )
+                record_subscription_history(
+                    client=client,
+                    subscription=sub,
+                    event_type="subscribed",
+                    plan=plan,
+                    actor=request.user,
+                    source="superadmin_integrations",
+                    notes="Subscription created while configuring allowed integrations",
+                    metadata={"allowedIntegrations": cleaned},
+                )
             else:
+                prev_integrations = list(sub.allowed_integrations or [])
                 sub.allowed_integrations = cleaned
                 sub.save(update_fields=["allowed_integrations", "updated_at"])
+                record_subscription_history(
+                    client=client,
+                    subscription=sub,
+                    event_type="integrations_updated",
+                    previous_plan=sub.plan,
+                    previous_status=sub.status,
+                    actor=request.user,
+                    source="superadmin_integrations",
+                    notes="Updated allowed integrations",
+                    metadata={"previousIntegrations": prev_integrations, "allowedIntegrations": cleaned},
+                )
 
             from .plans import get_allowed_integrations_for_client
             effective = get_allowed_integrations_for_client(client)
@@ -1950,7 +2083,9 @@ class SuperAdminRenewalRequestApproveView(APIView):
 
             now = timezone.now()
             with transaction.atomic():
-                sub = Subscription.objects.filter(client=req.client).first()
+                sub = Subscription.objects.filter(client=req.client).select_related("plan").first()
+                prev_plan = sub.plan if sub else None
+                prev_status = sub.status if sub else ""
                 base_start = (
                     sub.current_period_end
                     if (sub and sub.current_period_end and sub.current_period_end > now)
@@ -1974,6 +2109,19 @@ class SuperAdminRenewalRequestApproveView(APIView):
                 sub, _ = Subscription.objects.update_or_create(
                     client=req.client,
                     defaults=sub_defaults,
+                )
+                event_type = classify_plan_change_event(prev_plan, plan, is_renewal=True)
+                record_subscription_history(
+                    client=req.client,
+                    subscription=sub,
+                    event_type=event_type,
+                    plan=plan,
+                    previous_plan=prev_plan,
+                    previous_status=prev_status,
+                    actor=request.user,
+                    source="renewal_approved",
+                    notes=admin_notes or req.tenant_notes or f"Renewal approved for {plan.name} ({billing_cycle}, {duration_days}d)",
+                    metadata={"renewalRequestId": str(req.id), "durationDays": duration_days},
                 )
 
                 req.client.plan = plan.name
@@ -2053,4 +2201,130 @@ class SuperAdminRenewalRequestRejectView(APIView):
                     "updated_at",
                 ]
             )
+            sub = Subscription.objects.filter(client=req.client).select_related("plan").first()
+            record_subscription_history(
+                client=req.client,
+                subscription=sub,
+                event_type="renewal_rejected",
+                plan=req.plan,
+                previous_plan=sub.plan if sub else None,
+                previous_status=sub.status if sub else "",
+                actor=request.user,
+                source="renewal_rejected",
+                notes=admin_notes or req.tenant_notes or f"Renewal request rejected for {req.plan.name}",
+                metadata={"renewalRequestId": str(req.id)},
+            )
             return Response({"renewalRequest": serialize_renewal_request(req)})
+
+
+def serialize_subscription_history(row):
+    """Serialize a SubscriptionHistory instance to camelCase dict for the API."""
+    return {
+        "id": str(row.id),
+        "clientId": str(row.client_id),
+        "clientName": row.client.name if row.client_id and row.client else "",
+        "clientSlug": row.client.slug if row.client_id and row.client else "",
+        "subscriptionId": str(row.subscription_id) if row.subscription_id else None,
+        "eventType": row.event_type,
+        "eventLabel": row.get_event_type_display(),
+        "previousPlanId": str(row.previous_plan_id) if row.previous_plan_id else None,
+        "previousPlanName": row.previous_plan_name or (row.previous_plan.name if row.previous_plan_id and row.previous_plan else ""),
+        "planId": str(row.plan_id) if row.plan_id else None,
+        "planName": row.plan_name or (row.plan.name if row.plan_id and row.plan else ""),
+        "status": row.status,
+        "previousStatus": row.previous_status,
+        "billingCycle": row.billing_cycle,
+        "price": float(row.price) if row.price is not None else None,
+        "currency": row.currency or "INR",
+        "periodStart": row.period_start.isoformat() if row.period_start else None,
+        "periodEnd": row.period_end.isoformat() if row.period_end else None,
+        "extraTimeUntil": row.extra_time_until.isoformat() if row.extra_time_until else None,
+        "extraUsers": row.extra_users,
+        "extraFeatures": row.extra_features or {},
+        "allowedIntegrations": row.allowed_integrations or [],
+        "actorId": str(row.actor_id) if row.actor_id else None,
+        "actorName": row.actor_name or "SYSTEM",
+        "actorEmail": row.actor_email or "",
+        "source": row.source,
+        "notes": row.notes or "",
+        "metadata": row.metadata or {},
+        "createdAt": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+class SuperAdminSubscriptionHistoryListView(APIView):
+    """Global subscription & plan history feed across all tenants for SuperAdmin.
+
+    GET /api/v1/superadmin/subscription-history/
+    Query params: client_id, plan_id, event_type, search, date_from, date_to, page, page_size
+    """
+
+    permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        with bypass_rls_context():
+            qs = SubscriptionHistory.objects.select_related(
+                "client", "plan", "previous_plan", "actor"
+            ).all()
+
+            client_id = request.query_params.get("client_id") or request.query_params.get("clientId")
+            plan_id = request.query_params.get("plan_id") or request.query_params.get("planId")
+            event_type = (request.query_params.get("event_type") or request.query_params.get("eventType") or "").strip()
+            search = (request.query_params.get("search") or "").strip()
+            date_from = (request.query_params.get("date_from") or request.query_params.get("dateFrom") or "").strip()
+            date_to = (request.query_params.get("date_to") or request.query_params.get("dateTo") or "").strip()
+
+            if client_id:
+                qs = qs.filter(client_id=client_id)
+            if plan_id:
+                qs = qs.filter(Q(plan_id=plan_id) | Q(previous_plan_id=plan_id))
+            if event_type:
+                qs = qs.filter(event_type=event_type)
+            if search:
+                qs = qs.filter(
+                    Q(client__name__icontains=search)
+                    | Q(plan_name__icontains=search)
+                    | Q(previous_plan_name__icontains=search)
+                    | Q(actor_name__icontains=search)
+                    | Q(actor_email__icontains=search)
+                    | Q(notes__icontains=search)
+                )
+            if date_from:
+                qs = qs.filter(created_at__date__gte=date_from)
+            if date_to:
+                qs = qs.filter(created_at__date__lte=date_to)
+
+            summary = {
+                "total": qs.count(),
+                "subscribed": qs.filter(event_type="subscribed").count(),
+                "renewed": qs.filter(event_type="renewed").count(),
+                "planChanges": qs.filter(event_type__in=["plan_changed", "upgraded", "downgraded"]).count(),
+                "statusChanges": qs.filter(event_type__in=["suspended", "activated", "cancelled", "expired"]).count(),
+            }
+
+            try:
+                page = max(1, int(request.query_params.get("page") or 1))
+            except (TypeError, ValueError):
+                page = 1
+            try:
+                page_size = min(100, max(1, int(request.query_params.get("page_size") or request.query_params.get("pageSize") or 20)))
+            except (TypeError, ValueError):
+                page_size = 20
+
+            total_count = summary["total"]
+            offset = (page - 1) * page_size
+            rows = list(qs[offset : offset + page_size])
+
+            return Response(
+                {
+                    "results": [serialize_subscription_history(r) for r in rows],
+                    "count": total_count,
+                    "page": page,
+                    "pageSize": page_size,
+                    "summary": summary,
+                    "eventTypes": [
+                        {"value": code, "label": label}
+                        for code, label in SubscriptionHistory.EVENT_TYPES
+                    ],
+                }
+            )

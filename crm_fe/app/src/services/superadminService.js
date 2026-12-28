@@ -62,6 +62,12 @@ export const superadminService = {
   rejectRenewalRequest(id, payload = {}) {
     return api.post(`/superadmin/renewal-requests/${id}/reject/`, payload);
   },
+  listSubscriptionHistory(params = {}) {
+    return api.get(`/superadmin/subscription-history/${buildQuery(params)}`);
+  },
+  getTenantSubscriptionHistory(id, params = {}) {
+    return api.get(`/superadmin/clients/${id}/subscription-history/${buildQuery(params)}`);
+  },
   listTenantUsers(id) {
     return api.get(`/superadmin/clients/${id}/users/`);
   },

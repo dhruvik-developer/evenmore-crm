@@ -586,3 +586,70 @@ class PlanRenewalRequest(UUIDModel):
         return f"{self.client.name} -> {self.plan.name} ({self.status})"
 
 
+class SubscriptionHistory(UUIDModel):
+    """Immutable log of every tenant subscription & plan lifecycle change."""
+
+    EVENT_TYPES = [
+        ("subscribed", "Subscribed"),
+        ("renewed", "Renewed"),
+        ("plan_changed", "Plan Changed"),
+        ("upgraded", "Upgraded"),
+        ("downgraded", "Downgraded"),
+        ("suspended", "Suspended"),
+        ("activated", "Activated"),
+        ("cancelled", "Cancelled"),
+        ("expired", "Expired"),
+        ("extra_time_granted", "Extra Time Granted"),
+        ("extra_time_cleared", "Extra Time Cleared"),
+        ("extra_seat_added", "Extra Seat Added"),
+        ("integrations_updated", "Integrations Updated"),
+        ("renewal_rejected", "Renewal Rejected"),
+    ]
+
+    client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="subscription_history")
+    subscription = models.ForeignKey(
+        Subscription, on_delete=models.SET_NULL, null=True, blank=True, related_name="history"
+    )
+    previous_plan = models.ForeignKey(
+        Plan, on_delete=models.SET_NULL, null=True, blank=True, related_name="previous_subscription_history"
+    )
+    plan = models.ForeignKey(
+        Plan, on_delete=models.SET_NULL, null=True, blank=True, related_name="subscription_history"
+    )
+    plan_name = models.TextField(blank=True, default="")
+    previous_plan_name = models.TextField(blank=True, default="")
+    event_type = models.CharField(max_length=40, choices=EVENT_TYPES)
+    status = models.TextField(blank=True, default="")
+    previous_status = models.TextField(blank=True, default="")
+    billing_cycle = models.TextField(blank=True, default="")
+    price = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    currency = models.CharField(max_length=3, default="INR")
+    period_start = models.DateTimeField(null=True, blank=True)
+    period_end = models.DateTimeField(null=True, blank=True)
+    extra_time_until = models.DateTimeField(null=True, blank=True)
+    extra_users = models.PositiveIntegerField(default=0)
+    extra_features = models.JSONField(default=dict, blank=True)
+    allowed_integrations = models.JSONField(default=list, blank=True)
+    actor = models.ForeignKey(
+        User, on_delete=models.SET_NULL, null=True, blank=True, related_name="subscription_history_actions"
+    )
+    actor_name = models.TextField(blank=True, default="")
+    actor_email = models.TextField(blank=True, default="")
+    source = models.CharField(max_length=40, default="superadmin")
+    notes = models.TextField(blank=True, default="")
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "saas_subscription_history"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["client", "-created_at"], name="saas_subhist_client_idx"),
+            models.Index(fields=["event_type", "-created_at"], name="saas_subhist_event_idx"),
+            models.Index(fields=["plan", "-created_at"], name="saas_subhist_plan_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.client.name}: {self.event_type} -> {self.plan_name or 'N/A'}"
+
+

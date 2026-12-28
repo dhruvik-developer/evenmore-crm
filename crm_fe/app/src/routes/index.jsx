@@ -61,6 +61,7 @@ const SuperAdminLayout = lazy(() => import('../features/superadmin/SuperAdminLay
 const SuperAdminDashboardPage = lazy(() => import('../features/superadmin/SuperAdminDashboardPage'));
 const SuperAdminTenantsPage = lazy(() => import('../features/superadmin/SuperAdminTenantsPage'));
 const SuperAdminPlansPage = lazy(() => import('../features/superadmin/SuperAdminPlansPage'));
+const SuperAdminSubscriptionHistoryPage = lazy(() => import('../features/superadmin/SuperAdminSubscriptionHistoryPage'));
 const SuperAdminPricingCataloguePage = lazy(() => import('../features/superadmin/SuperAdminPricingCataloguePage'));
 const SuperAdminIntegrationsPage = lazy(() => import('../features/superadmin/SuperAdminIntegrationsPage'));
 const SuperAdminAccessControlPage = lazy(() =>
@@ -172,6 +173,35 @@ function CustomerGuardedDashboard() {
   return <CrmHomeRedirect />;
 }
 
+function NotFoundPage() {
+  return (
+    <div style={{ minHeight: '60vh', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <div style={{ background: 'var(--card, #fff)', borderRadius: 12, padding: 32, maxWidth: 480, width: '100%', border: '1px solid var(--border, #e2e8f0)', textAlign: 'center' }}>
+        <div style={{ fontSize: 48, fontWeight: 800, color: 'var(--primary, #1f6bff)', lineHeight: 1.1, marginBottom: 8 }}>404</div>
+        <h1 style={{ fontSize: 20, fontWeight: 700, color: 'var(--text, #0f172a)', marginBottom: 8 }}>Page Not Found</h1>
+        <p style={{ fontSize: 13, color: 'var(--muted, #64748b)', marginBottom: 20 }}>
+          The page you are looking for does not exist or may have been moved.
+        </p>
+        <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => window.history.back()}
+            style={{ background: 'var(--soft, #f1f5f9)', color: 'var(--text, #334155)', border: '1px solid var(--border, #cbd5e1)', borderRadius: 8, padding: '9px 18px', fontWeight: 600, fontSize: 13, cursor: 'pointer' }}
+          >
+            Go Back
+          </button>
+          <a
+            href="/crm/dashboard"
+            style={{ background: 'var(--primary, #1f6bff)', color: '#fff', borderRadius: 8, padding: '9px 18px', fontWeight: 600, fontSize: 13, textDecoration: 'none' }}
+          >
+            Return to Dashboard
+          </a>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const router = createBrowserRouter([
   // ── Authentication ────────────────────────────────────────
   {
@@ -257,9 +287,7 @@ const router = createBrowserRouter([
       { path: 'administration/webhooks', element: <Navigate to="/settings/webhooks" replace /> },
 
       // ── Catch-all ─────────────────────────────────────────
-      // An unknown address inside the tenant shell lands on the user's CRM home
-      // (never kicking a SuperAdmin impersonating a tenant out to /superadmin).
-      { path: '*', element: <CrmHomeRedirect /> },
+      { path: '*', element: <NotFoundPage /> },
     ],
   },
       // ── SuperAdmin Portal Shell ─────────────────────────────
@@ -275,6 +303,7 @@ const router = createBrowserRouter([
           { path: 'dashboard', element: <Page component={SuperAdminDashboardPage} /> },
           { path: 'tenants', element: <Page component={SuperAdminTenantsPage} /> },
           { path: 'plans', element: <Page component={SuperAdminPlansPage} /> },
+          { path: 'subscription-history', element: <Page component={SuperAdminSubscriptionHistoryPage} /> },
           { path: 'pricing-catalogue', element: <Page component={SuperAdminPricingCataloguePage} /> },
           { path: 'integrations', element: <Page component={SuperAdminIntegrationsPage} /> },
           { path: 'access-control', element: <Page component={SuperAdminAccessControlPage} /> },
